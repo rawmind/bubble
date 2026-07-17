@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -325,6 +326,136 @@ func TestResumeStartTimeoutIsShorterThanCreateStartTimeout(t *testing.T) {
 	createDur, err := time.ParseDuration(createStartTimeout)
 	require.NoError(t, err)
 	require.Less(t, resumeDur, createDur)
+}
+
+// TestEnsure_StoppedWithAbsentSentinelYieldsRecoveryHint covers D-09 on
+// the resume path: a Stopped VM that starts successfully but whose
+// sentinel is absent (the interrupted-earlier-run scenario) returns the
+// exact recovery-hint error -- containing the sandbox name and the exact
+// substring "limactl delete " immediately followed by that name -- and
+// never calls buildImage.
+func TestEnsure_StoppedWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Stopped"}`), nil }
+	runStart = func(n string, timeout string) ([]byte, error) { return nil, nil }
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		if len(args) >= 2 && args[0] == "test" && args[1] == "-f" {
+			return nil, fakeExitError(1)
+		}
+		t.Fatalf("unexpected runShellExec call with args %v", args)
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the sentinel is absent")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := Ensure(name, cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), name)
+	require.Contains(t, err.Error(), "limactl delete "+name)
+}
+
+// TestEnsure_RunningWithAbsentSentinelYieldsRecoveryHint proves the D-09
+// recovery hint fires regardless of whether the VM had to be resumed or
+// was already Running -- no runStart call is expected at all.
+func TestEnsure_RunningWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runStart = func(n string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called when state is already Running")
+		return nil, nil
+	}
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		if len(args) >= 2 && args[0] == "test" && args[1] == "-f" {
+			return nil, fakeExitError(1)
+		}
+		t.Fatalf("unexpected runShellExec call with args %v", args)
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the sentinel is absent")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := Ensure(name, cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), name)
+	require.Contains(t, err.Error(), "limactl delete "+name)
+}
+
+// assertNoDeleteArg fails the test immediately if any of the given string
+// arguments contains the literal substring "delete" -- used by
+// TestEnsure_NeverIssuesDeleteSubprocessCall to prove Ensure itself never
+// issues a delete subprocess call under any exercised state combination.
+func assertNoDeleteArg(t *testing.T, label string, args ...string) {
+	t.Helper()
+	for _, a := range args {
+		if strings.Contains(a, "delete") {
+			t.Fatalf("%s must never receive a 'delete' argument, got %v", label, args)
+		}
+	}
+}
+
+// TestEnsure_NeverIssuesDeleteSubprocessCall is a table-driven test
+// iterating over four state combinations -- nonexistent-with-a-following-
+// absent-sentinel, stopped-with-absent-sentinel, running-with-absent-
+// sentinel, and the unexpected-status case -- with every subprocess
+// override wrapped in assertNoDeleteArg, then asserts Ensure still returns
+// an error in every case (D-09/D-10: the recovery hint is presentation-
+// only, never an actual delete subprocess call).
+func TestEnsure_NeverIssuesDeleteSubprocessCall(t *testing.T) {
+	cases := []struct {
+		name       string
+		listOutput string
+		listErr    error
+	}{
+		{name: "nonexistent-with-absent-sentinel", listErr: notFoundErr()},
+		{name: "stopped-with-absent-sentinel", listOutput: `{"name":"x","status":"Stopped"}`},
+		{name: "running-with-absent-sentinel", listOutput: `{"name":"x","status":"Running"}`},
+		{name: "unexpected-status", listOutput: `{"name":"x","status":"Broken"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			restoreEnsureVars(t)
+
+			name := "bubble-ensuretest-0000000000000000"
+			tc := tc
+			runList = func(n string) ([]byte, error) {
+				if tc.listErr != nil {
+					return nil, tc.listErr
+				}
+				return []byte(tc.listOutput), nil
+			}
+			runCreate = func(n string, yamlDoc []byte) ([]byte, error) {
+				assertNoDeleteArg(t, "runCreate", n, string(yamlDoc))
+				return nil, nil
+			}
+			runStart = func(n string, timeout string) ([]byte, error) {
+				assertNoDeleteArg(t, "runStart", n, timeout)
+				return nil, nil
+			}
+			runShellExec = func(n string, args ...string) ([]byte, error) {
+				assertNoDeleteArg(t, "runShellExec", append([]string{n}, args...)...)
+				return nil, fakeExitError(1)
+			}
+			runCopy = func(src, dst string) ([]byte, error) {
+				assertNoDeleteArg(t, "runCopy", src, dst)
+				return nil, nil
+			}
+
+			cfg := ensureTestConfig(t)
+			err := Ensure(name, cfg)
+			require.Error(t, err)
+		})
+	}
 }
 
 // fakeExitError builds an *exec.ExitError with the given exit code by
