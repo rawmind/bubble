@@ -17,6 +17,16 @@ import (
 // the bubble process indefinitely (T-02-07).
 const createStartTimeout = "8m"
 
+// resumeStartTimeout bounds every resume-path (stateStopped) limactl start
+// call. Resuming an already-provisioned VM only waits for a normal VM boot
+// — it never re-runs first-run gVisor/apt-get provisioning or the
+// readiness probe's provisioning-specific wait — so a much shorter bound
+// than createStartTimeout's generous first-run window is correct and
+// intentional (VM-02). A hung or corrupted resume still surfaces as a
+// bounded, reported error rather than blocking bubble indefinitely
+// (T-02-10).
+const resumeStartTimeout = "2m"
+
 // unexpectedStateError reports an unrecognized Lima VM status (D-11). It
 // is returned immediately by Ensure, before any create/start/provision/
 // build subprocess call is attempted for this invocation.
@@ -88,7 +98,7 @@ func Ensure(name string, cfg config.Config) error {
 		}
 
 	case stateStopped:
-		if _, err := runStart(name, createStartTimeout); err != nil {
+		if _, err := runStart(name, resumeStartTimeout); err != nil {
 			return subprocess.WrapExitError("Failed to start VM", err)
 		}
 

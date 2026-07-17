@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -230,6 +231,100 @@ func TestEnsure_StartFailureWrapped(t *testing.T) {
 	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to start VM")
+}
+
+// TestEnsure_StoppedUsesResumeTimeoutNotCreateTimeout covers VM-02: a
+// stopped VM's resume call uses resumeStartTimeout (not createStartTimeout)
+// as runStart's second argument, and never calls runCreate.
+func TestEnsure_StoppedUsesResumeTimeoutNotCreateTimeout(t *testing.T) {
+	restoreEnsureVars(t)
+
+	startCalls := 0
+	runList = func(name string) ([]byte, error) { return []byte(`{"name":"x","status":"Stopped"}`), nil }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called when resuming a stopped VM")
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		startCalls++
+		require.Equal(t, resumeStartTimeout, timeout)
+		return nil, nil
+	}
+	runShellExec = alwaysSucceedShell
+	runCopy = alwaysSucceedCopy
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	require.NoError(t, err)
+	require.Equal(t, 1, startCalls)
+}
+
+// TestEnsure_StoppedStartFailureNeverProceedsToSentinelCheck covers the
+// resume-failure path: a failed runStart on the stateStopped branch
+// returns immediately via subprocess.WrapExitError and never falls through
+// to the sentinel check.
+func TestEnsure_StoppedStartFailureNeverProceedsToSentinelCheck(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return []byte(`{"name":"x","status":"Stopped"}`), nil }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called when resuming a stopped VM")
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		return nil, errors.New("resume boom")
+	}
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		t.Fatal("runShellExec (sentinel check) must never be called after a failed resume")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to start VM")
+}
+
+// TestEnsure_StoppedIdempotentResumeSkipsProvisioningAndBuild covers
+// idempotent resume: a Stopped VM that starts successfully, has its
+// sentinel present, and already has its image-built marker on disk (a
+// real, temp-dir-backed cfg.SandboxDir) returns nil without calling
+// buildImage (verified via runCopy never being invoked) -- proving
+// idempotent resume never re-provisions or rebuilds the image.
+func TestEnsure_StoppedIdempotentResumeSkipsProvisioningAndBuild(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Stopped"}`), nil }
+	runCreate = func(n string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called when resuming a stopped VM")
+		return nil, nil
+	}
+	runStart = func(n string, timeout string) ([]byte, error) { return nil, nil }
+	runShellExec = alwaysSucceedShell
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called on an idempotent resume")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("marker\n"), 0o644))
+
+	err := Ensure(name, cfg)
+	require.NoError(t, err)
+}
+
+// TestResumeStartTimeoutIsShorterThanCreateStartTimeout confirms the two
+// timeout constants are genuinely distinct (not accidentally equal), as
+// parsed time.Duration values -- resumeStartTimeout must be strictly
+// shorter than createStartTimeout.
+func TestResumeStartTimeoutIsShorterThanCreateStartTimeout(t *testing.T) {
+	resumeDur, err := time.ParseDuration(resumeStartTimeout)
+	require.NoError(t, err)
+	createDur, err := time.ParseDuration(createStartTimeout)
+	require.NoError(t, err)
+	require.Less(t, resumeDur, createDur)
 }
 
 // fakeExitError builds an *exec.ExitError with the given exit code by
