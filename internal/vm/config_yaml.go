@@ -38,10 +38,29 @@ type limaProbeEntry struct {
 type limaConfig struct {
 	Base       []string             `yaml:"base,omitempty"` // e.g. ["template:default"] to inherit images/mounts/etc.
 	CPUs       int                  `yaml:"cpus"`
-	Memory     string               `yaml:"memory"` // e.g. "28.8GiB" — Lima accepts a string with a unit suffix
+	Memory     string               `yaml:"memory"` // e.g. "29491MiB" — always a whole-MiB integer so the parsed byte count is guaranteed an exact multiple of 1 MiB, which Apple's Virtualization.framework requires (VZErrorDomain Code=2 otherwise — see 02-UAT.md gaps G-02-1/G-02-2)
 	Containerd limaContainerd       `yaml:"containerd"`
 	Provision  []limaProvisionEntry `yaml:"provision"`
 	Probes     []limaProbeEntry     `yaml:"probes"`
+}
+
+// memoryMiBString converts memGiB to a whole-MiB "<N>MiB" string. It floors
+// the byte count (via truncating int64 conversion, matching sandboxResources'
+// documented truncation semantics) down to the nearest whole MiB *after*
+// converting to bytes — not by multiplying memGiB by 1024 directly — which is
+// what guarantees the returned value's byte count is an exact multiple of
+// 1048576 (1 MiB). Apple's Virtualization.framework (Lima's macOS `vz`
+// driver) rejects non-exact Memory values outright with VZErrorDomain
+// Code=2, which is why the previous "%.1fGiB" format broke `bubble shell`
+// (02-UAT.md gaps G-02-1/G-02-2). The result is clamped to a minimum of
+// 1 MiB even for a degenerate near-zero memGiB input.
+func memoryMiBString(memGiB float64) string {
+	memBytes := int64(memGiB * 1024 * 1024 * 1024)
+	memMiB := memBytes / 1048576
+	if memMiB < 1 {
+		memMiB = 1
+	}
+	return fmt.Sprintf("%dMiB", memMiB)
 }
 
 // buildLimaConfig assembles the full Lima instance config piped to
@@ -49,10 +68,12 @@ type limaConfig struct {
 // yaml.v3 struct marshaling (never string concatenation/fmt.Sprintf into a
 // raw YAML document, T-02-04) so no field can inject YAML structure.
 func buildLimaConfig(cpus int, memGiB float64, provisionScript string) ([]byte, error) {
+	memoryStr := memoryMiBString(memGiB)
+	fmt.Printf("bubble: info: building Lima instance config with %d CPUs, %s RAM, and provision script %q\n", cpus, memoryStr, provisionScript)
 	cfg := limaConfig{
 		Base:   []string{"template:default"},
 		CPUs:   cpus,
-		Memory: fmt.Sprintf("%.1fGiB", memGiB),
+		Memory: memoryStr,
 		Containerd: limaContainerd{
 			System: true,
 			User:   false,
