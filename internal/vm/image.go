@@ -38,7 +38,6 @@ func buildImage(name string, cfg config.Config) error {
 		return subprocess.WrapExitError("Failed to prepare build context in VM", err)
 	}
 
-	fmt.Printf("bubble: info: copying Dockerfile into VM %q\n", name)
 	if _, err := runCopy(tmp.Name(), name+":/tmp/bubble-agent/Dockerfile"); err != nil {
 		return subprocess.WrapExitError("Failed to copy Dockerfile into VM", err)
 	}
