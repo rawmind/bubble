@@ -34,10 +34,11 @@ func buildImage(name string, cfg config.Config) error {
 		return fmt.Errorf("bubble: error: could not stage Dockerfile: %w", err)
 	}
 
-	if _, err := runShellExec(name, "sudo", "mkdir", "-p", "/tmp/bubble-agent"); err != nil {
+	if _, err := runShellExec(name, "sh", "-lc", "sudo mkdir -p /tmp/bubble-agent && sudo chown $(id -u):$(id -g) /tmp/bubble-agent"); err != nil {
 		return subprocess.WrapExitError("Failed to prepare build context in VM", err)
 	}
 
+	fmt.Printf("bubble: info: copying Dockerfile into VM %q\n", name)
 	if _, err := runCopy(tmp.Name(), name+":/tmp/bubble-agent/Dockerfile"); err != nil {
 		return subprocess.WrapExitError("Failed to copy Dockerfile into VM", err)
 	}

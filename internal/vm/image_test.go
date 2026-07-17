@@ -3,6 +3,7 @@ package vm
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,7 +31,8 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	var copiedFileContents []byte
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
-		if len(args) > 0 && args[0] == "sudo" && len(args) > 1 && args[1] == "mkdir" {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "mkdir -p /tmp/bubble-agent") {
 			order = append(order, "mkdir")
 		} else {
 			order = append(order, "build")

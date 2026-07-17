@@ -27,8 +27,7 @@ func WrapExitError(context string, err error) error {
 		return nil
 	}
 
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		stderr := strings.TrimSpace(string(exitErr.Stderr))
 		if stderr == "" {
 			stderr = err.Error()

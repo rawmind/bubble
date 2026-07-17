@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
+	"bubble/internal/config"
 	"bubble/internal/naming"
 )
 
@@ -82,19 +84,22 @@ func TestShellHelp_DistinctFromRoot(t *testing.T) {
 	require.NotContains(t, out, rootCmd.Long, "shell --help must not echo root's Long description")
 }
 
-// TestShellCmd_RealExecution_PrintsComputedSandboxName exercises `bubble
-// shell` against the real environment (skipped if limactl is absent from
-// PATH, mirroring 01-01-PLAN.md's integration-test guard). It confirms the
-// printed sandbox name is byte-identical to an independently computed
-// naming.Name(cwd) call — proving the printed value is the real computed
-// name, not a coincidental substring match.
+// TestShellCmd_RealExecution_EnsurePathCompletes exercises `bubble shell`
+// against the real environment (skipped if limactl is absent from PATH,
+// mirroring 01-01-PLAN.md's integration-test guard). Interactive entry is
+// stubbed so the test validates real preflight + naming + ensure behavior
+// without hanging on an attached terminal session.
 //
 // Real execution is opt-in only (BUBBLE_TEST_REAL_VM=1): now that
 // shellCmd's RunE calls vm.Ensure, running this test unconditionally
 // whenever limactl is on PATH would create and provision a REAL Lima VM
 // on the machine running `go test ./...` — unsuitable for routine test
 // runs or CI.
-func TestShellCmd_RealExecution_PrintsComputedSandboxName(t *testing.T) {
+func TestShellCmd_RealExecution_EnsurePathCompletes(t *testing.T) {
+	origEnter := enterVMShell
+	t.Cleanup(func() { enterVMShell = origEnter })
+	enterVMShell = func(name string) error { return nil }
+
 	if os.Getenv("BUBBLE_TEST_REAL_VM") == "" {
 		t.Skip("set BUBBLE_TEST_REAL_VM=1 to run this test — bubble shell now provisions a real Lima VM via vm.Ensure, which is unsuitable for routine `go test ./...` runs")
 	}
@@ -102,16 +107,58 @@ func TestShellCmd_RealExecution_PrintsComputedSandboxName(t *testing.T) {
 		t.Skip("limactl not found on PATH; skipping real integration test")
 	}
 
-	cwd, err := os.Getwd()
+	_, err := execRoot(t, []string{"shell"})
+	require.NoError(t, err)
+}
+
+func TestShellCmd_InvokesInteractiveEntryAfterEnsure(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+
+	var ensuredName string
+	var enteredName string
+	ensureVM = func(name string, cfg config.Config) error {
+		ensuredName = name
+		return nil
+	}
+	enterVMShell = func(name string) error {
+		enteredName = name
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"shell"})
 	require.NoError(t, err)
 
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
 	expectedName, err := naming.Name(cwd)
 	require.NoError(t, err)
 
-	out, err := execRoot(t, []string{"shell"})
-	require.NoError(t, err)
+	require.Equal(t, expectedName, ensuredName)
+	require.Equal(t, expectedName, enteredName)
+}
 
-	match := sandboxNameRe.FindString(out)
-	require.NotEmpty(t, match, "expected output to contain a sandbox-name-shaped string, got: %s", out)
-	require.Equal(t, expectedName, match, "printed sandbox name must equal an independently computed naming.Name(cwd)")
+func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config) error { return nil }
+	enterVMShell = func(name string) error { return errors.New("attach failed") }
+
+	_, err := execRoot(t, []string{"shell"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "attach failed")
 }

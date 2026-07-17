@@ -12,6 +12,11 @@ import (
 	"bubble/internal/vm"
 )
 
+var checkPreflight = preflight.Check
+var newConfig = config.New
+var ensureVM = vm.Ensure
+var enterVMShell = vm.EnterShell
+
 // shellCmd implements `bubble shell` (D-01). Registration happens once, in
 // root.go's init(), to keep a single registration site.
 var shellCmd = &cobra.Command{
@@ -27,7 +32,7 @@ the same sandbox.`,
 		// The preflight gate runs first — no VM work (or even
 		// naming/config computation) is attempted until limactl is
 		// confirmed present and at a supported version (ERR-01, ERR-02).
-		if err := preflight.Check(); err != nil {
+		if err := checkPreflight(); err != nil {
 			return err
 		}
 
@@ -41,16 +46,18 @@ the same sandbox.`,
 			return err
 		}
 
-		cfg, err := config.New(name)
+		cfg, err := newConfig(name)
 		if err != nil {
 			return err
 		}
 
-		if err := vm.Ensure(name, cfg); err != nil {
+		if err := ensureVM(name, cfg); err != nil {
 			return err
 		}
 
-		fmt.Fprintf(cmd.OutOrStdout(), "bubble shell: sandbox %s is ready (interactive shell entry not yet implemented)\n", name)
+		if err := enterVMShell(name); err != nil {
+			return err
+		}
 		return nil
 	},
 }
