@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,7 +23,7 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 
 	require.Equal(t, []string{"template:default"}, cfg.Base)
 	require.Equal(t, 9, cfg.CPUs)
-	require.Equal(t, "28.8GiB", cfg.Memory)
+	require.Equal(t, "29491MiB", cfg.Memory)
 	require.True(t, cfg.Containerd.System)
 	require.False(t, cfg.Containerd.User)
 
@@ -48,4 +50,65 @@ func TestProvisionScript_TargetsCorrectedCNIPath(t *testing.T) {
 // verified-correct expression.
 func TestProvisionScript_LoopbackPluginIsPrepended(t *testing.T) {
 	require.Contains(t, provisionScript, `[{"type":"loopback"}] + .plugins`)
+}
+
+// parseLimaMemoryBytes parses a Lima Memory string (e.g. "29491MiB") into a
+// byte count, using the same GiB/MiB/KiB unit conversion Lima itself
+// performs. Suffixes are checked longest-first ("GiB"/"MiB"/"KiB" before the
+// bare "B") so the trailing "B" in a multi-character unit is never matched
+// prematurely.
+func parseLimaMemoryBytes(t *testing.T, mem string) int64 {
+	t.Helper()
+
+	units := []struct {
+		suffix     string
+		multiplier float64
+	}{
+		{"GiB", 1024 * 1024 * 1024},
+		{"MiB", 1024 * 1024},
+		{"KiB", 1024},
+		{"B", 1},
+	}
+
+	for _, u := range units {
+		if strings.HasSuffix(mem, u.suffix) {
+			numStr := strings.TrimSuffix(mem, u.suffix)
+			val, err := strconv.ParseFloat(numStr, 64)
+			require.NoError(t, err, "failed to parse numeric prefix of Memory string %q", mem)
+			return int64(val * u.multiplier)
+		}
+	}
+
+	t.Fatalf("unrecognized Memory string unit suffix: %q", mem)
+	return 0
+}
+
+// TestBuildLimaConfig_MemoryIsExactMiBMultiple proves buildLimaConfig's
+// Memory field, parsed back to bytes, is always an exact multiple of
+// 1048576 (1 MiB) — for any memGiB value sandboxResources() can produce,
+// not just the one host value the old test happened to check. This closes
+// the gap TestBuildLimaConfig_RoundTripsExpectedFields missed: that test
+// only round-trips the struct field as an opaque string, it never converts
+// Memory to a byte count. A non-exact-multiple Memory value is rejected
+// outright by Apple's Virtualization.framework with VZErrorDomain Code=2
+// (02-UAT.md gaps G-02-1/G-02-2) — 32.4 is the exact host value from the
+// live reproduction that previously produced byte count 34789235097
+// (remainder 629145).
+func TestBuildLimaConfig_MemoryIsExactMiBMultiple(t *testing.T) {
+	memGiBValues := []float64{32.4, 28.8, 15.9, 7.2, 0.05, 63.999}
+
+	for _, memGiB := range memGiBValues {
+		t.Run(fmt.Sprintf("%.3fGiB", memGiB), func(t *testing.T) {
+			out, err := buildLimaConfig(4, memGiB, "sample-script-text")
+			require.NoError(t, err)
+
+			var cfg limaConfig
+			require.NoError(t, yaml.Unmarshal(out, &cfg))
+
+			memBytes := parseLimaMemoryBytes(t, cfg.Memory)
+			require.Zero(t, memBytes%1048576,
+				"Memory %q parsed to %d bytes, remainder %d mod 1048576 — Apple's Virtualization.framework rejects non-exact-MiB values with VZErrorDomain Code=2",
+				cfg.Memory, memBytes, memBytes%1048576)
+		})
+	}
 }
