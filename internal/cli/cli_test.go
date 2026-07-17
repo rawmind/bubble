@@ -14,8 +14,8 @@ import (
 )
 
 // sandboxNameRe matches bubble's collision-safe VM name format:
-// bubble-<slug>-<64-char sha256 hex digest>.
-var sandboxNameRe = regexp.MustCompile(`bubble-[a-z0-9-]+-[0-9a-f]{64}`)
+// bubble-<slug>-<16-char sha256 hex digest>.
+var sandboxNameRe = regexp.MustCompile(`bubble-[a-z0-9-]+-[0-9a-f]{16}`)
 
 // execRoot runs rootCmd with the given args against a fresh output buffer,
 // resetting rootCmd's output/args/flag state afterwards so subtests never

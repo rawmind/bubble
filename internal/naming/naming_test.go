@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var nameFormatRe = regexp.MustCompile(`^bubble-[a-z0-9-]+-[0-9a-f]{64}$`)
+var nameFormatRe = regexp.MustCompile(`^bubble-[a-z0-9-]+-[0-9a-f]{16}$`)
 
 func TestName_Deterministic(t *testing.T) {
 	dir := "/Users/a/project"
@@ -40,10 +40,10 @@ func TestName_OutputFormat(t *testing.T) {
 		require.NoError(t, err)
 		require.Regexp(t, nameFormatRe, name)
 
-		// Assert the digest segment is the full untruncated 64-char SHA256 hex.
+		// Assert the digest segment is truncated to 16 hex chars per D-01.
 		parts := strings.Split(name, "-")
 		digest := parts[len(parts)-1]
-		require.Len(t, digest, 64, "digest must be the full 64-character SHA256 hex, not truncated")
+		require.Len(t, digest, 16, "digest must be truncated to 16 hex characters per D-01")
 	})
 
 	t.Run("adversarial basename still matches strict slug charset", func(t *testing.T) {
@@ -60,9 +60,9 @@ func TestName_SlugifiesUppercaseSpacesAndPunctuation(t *testing.T) {
 	require.Regexp(t, nameFormatRe, name)
 
 	// slug is everything between the leading "bubble-" and the trailing
-	// "-<64 hex chars>".
+	// "-<16 hex chars>".
 	trimmed := strings.TrimPrefix(name, "bubble-")
-	trimmed = trimmed[:len(trimmed)-len("-")-64]
+	trimmed = trimmed[:len(trimmed)-len("-")-16]
 	require.Regexp(t, `^[a-z0-9-]+$`, trimmed)
 	require.False(t, strings.HasPrefix(trimmed, "-"), "slug must not have a leading hyphen")
 	require.False(t, strings.HasSuffix(trimmed, "-"), "slug must not have a trailing hyphen")
@@ -138,4 +138,34 @@ func TestName_AdversarialBasenamesContainNoShellMetacharacters(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestName_SlugIsCappedAtTwentyCharacters(t *testing.T) {
+	name, err := Name("/tmp/a-very-long-project-directory-name-indeed")
+	require.NoError(t, err)
+	require.Regexp(t, nameFormatRe, name)
+
+	trimmed := strings.TrimPrefix(name, "bubble-")
+	trimmed = trimmed[:len(trimmed)-len("-")-16]
+
+	require.LessOrEqual(t, len(trimmed), 20, "slug must be capped at 20 characters per D-02")
+	require.False(t, strings.HasSuffix(trimmed, "-"), "slug must not have a trailing hyphen after truncation")
+}
+
+func TestName_EmptyDirResolvesToCWD(t *testing.T) {
+	name, err := Name("")
+	require.NoError(t, err)
+	require.Regexp(t, nameFormatRe, name)
+}
+
+func TestName_NonASCIIBasenameProducesSaneSlug(t *testing.T) {
+	nameA, err := Name("/tmp/café-app-🚀")
+	require.NoError(t, err)
+	require.Regexp(t, nameFormatRe, nameA)
+
+	nameB, err := Name("/tmp/résumé-tool-✨")
+	require.NoError(t, err)
+	require.Regexp(t, nameFormatRe, nameB)
+
+	require.NotEqual(t, nameA, nameB, "two distinct non-ASCII paths must produce distinct digests")
 }
