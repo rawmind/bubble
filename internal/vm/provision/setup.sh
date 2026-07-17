@@ -23,11 +23,15 @@ fi
 # network is first used by nerdctl; it is NOT pre-seeded by package install
 # alone (Pitfall 1). Never the compose-network path
 # (/etc/cni/net.d/default/...) the ai-sandbox prototype used.
-nerdctl run --rm alpine:latest true >/dev/null 2>&1 || true
+nerdctl run --rm alpine:latest true >/dev/null 2>&1
 
 # --- CNI loopback patch (idempotent jq check, corrected path) ---
 CONFLIST=/etc/cni/net.d/nerdctl-bridge.conflist
-if [ -f "$CONFLIST" ] && ! jq -e '[.plugins[].type] | index("loopback")' "$CONFLIST" >/dev/null; then
+if [ ! -f "$CONFLIST" ]; then
+  echo >&2 "bubble: error: expected CNI conflist $CONFLIST was not created by nerdctl bootstrap"
+  exit 1
+fi
+if ! jq -e '[.plugins[].type] | index("loopback")' "$CONFLIST" >/dev/null; then
   cp "$CONFLIST" "$CONFLIST.bak"
   jq '.plugins = ([{"type":"loopback"}] + .plugins)' "$CONFLIST.bak" | tee "$CONFLIST" >/dev/null
 fi
