@@ -45,7 +45,12 @@ func notFoundErr() error {
 	return &exec.ExitError{Stderr: []byte("unmatched instances")}
 }
 
-func alwaysSucceedShell(name string, args ...string) ([]byte, error) { return nil, nil }
+// alwaysSucceedShell simulates every guest-side runShellExec call
+// succeeding. It returns "present\n" so checkSentinel's stdout-marker
+// disambiguation (WR-04) reads the sentinel as present; the mkdir/build
+// calls buildImage makes via runShellExec never inspect stdout content,
+// so the same fixed output is safe to reuse for those calls too.
+func alwaysSucceedShell(name string, args ...string) ([]byte, error) { return []byte("present\n"), nil }
 func alwaysSucceedCopy(src, dst string) ([]byte, error)              { return nil, nil }
 
 // TestEnsure_NonexistentCreatesAndStartsExactlyOnce covers VM-01: a
@@ -152,17 +157,18 @@ func TestEnsure_StoppedCallsStartOnlyNotCreate(t *testing.T) {
 }
 
 // TestEnsure_SentinelAbsentReturnsRecoveryHintAndNeverBuildsImage covers
-// D-09: an absent sentinel (simulated exit code 1) returns a recovery-hint
-// error containing the sandbox name and "limactl delete <name>", and
-// never calls buildImage (verified by leaving the image-built marker
-// absent and never triggering runCopy, which buildImage would call).
+// D-09: an absent sentinel (simulated via the guest-side check's "absent"
+// stdout marker, WR-04) returns a recovery-hint error containing the
+// sandbox name and "limactl delete <name>", and never calls buildImage
+// (verified by leaving the image-built marker absent and never
+// triggering runCopy, which buildImage would call).
 func TestEnsure_SentinelAbsentReturnsRecoveryHintAndNeverBuildsImage(t *testing.T) {
 	restoreEnsureVars(t)
 
 	name := "bubble-ensuretest-0000000000000000"
 	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
 	runShellExec = func(n string, args ...string) ([]byte, error) {
-		return nil, fakeExitError(1)
+		return []byte("absent\n"), nil
 	}
 	runCopy = func(src, dst string) ([]byte, error) {
 		t.Fatal("runCopy (part of buildImage) must never be called when the sentinel is absent")
@@ -341,8 +347,8 @@ func TestEnsure_StoppedWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
 	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Stopped"}`), nil }
 	runStart = func(n string, timeout string) ([]byte, error) { return nil, nil }
 	runShellExec = func(n string, args ...string) ([]byte, error) {
-		if len(args) >= 2 && args[0] == "test" && args[1] == "-f" {
-			return nil, fakeExitError(1)
+		if len(args) >= 2 && args[0] == "sh" && args[1] == "-c" {
+			return []byte("absent\n"), nil
 		}
 		t.Fatalf("unexpected runShellExec call with args %v", args)
 		return nil, nil
@@ -372,8 +378,8 @@ func TestEnsure_RunningWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
 		return nil, nil
 	}
 	runShellExec = func(n string, args ...string) ([]byte, error) {
-		if len(args) >= 2 && args[0] == "test" && args[1] == "-f" {
-			return nil, fakeExitError(1)
+		if len(args) >= 2 && args[0] == "sh" && args[1] == "-c" {
+			return []byte("absent\n"), nil
 		}
 		t.Fatalf("unexpected runShellExec call with args %v", args)
 		return nil, nil

@@ -1,10 +1,9 @@
 package vm
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"strings"
 
 	"bubble/internal/config"
 	"bubble/internal/subprocess"
@@ -42,22 +41,36 @@ func recoveryHintError(name string) error {
 	return fmt.Errorf("bubble: error: sandbox %q exists but setup did not finish — run `limactl delete %s` to remove it, then re-run bubble shell", name, name)
 }
 
+// sentinelCheckScript is the guest-side check run by checkSentinel. It
+// emits a distinctive "present"/"absent" marker on stdout with an
+// always-zero exit code (WR-04) — rather than relying on `test -f`'s bare
+// exit status, which is not guaranteed to be exclusively the forwarded
+// guest command's exit code across all `limactl shell` failure modes
+// (e.g. some SSH/session-establishment failures could plausibly also
+// surface as exit code 1). Disambiguating via stdout content means a
+// transient connectivity/session problem now surfaces as a genuine,
+// wrapped subprocess error instead of being silently misclassified as
+// "sentinel absent" and steering the user toward destroying a healthy VM.
+const sentinelCheckScript = `if [ -f "` + guestSentinelPath + `" ]; then echo present; else echo absent; fi`
+
 // checkSentinel reports whether the VM-side setup-complete sentinel is
-// present (D-07's idempotency guard). A sentinel-absent outcome (exit code
-// 1 from `test -f`) is an expected, non-error result — only an
-// unrecognized failure is wrapped and returned as an error.
+// present (D-07's idempotency guard). See sentinelCheckScript's doc
+// comment for why this is disambiguated via a stdout marker rather than
+// the guest command's raw exit code.
 func checkSentinel(name string) (bool, error) {
-	_, err := runShellExec(name, "test", "-f", guestSentinelPath)
-	if err == nil {
+	out, err := runShellExec(name, "sh", "-c", sentinelCheckScript)
+	if err != nil {
+		return false, subprocess.WrapExitError("Failed to check sandbox setup status", err)
+	}
+
+	switch strings.TrimSpace(string(out)) {
+	case "present":
 		return true, nil
-	}
-
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+	case "absent":
 		return false, nil
+	default:
+		return false, fmt.Errorf("bubble: error: unexpected sandbox setup-status output %q", strings.TrimSpace(string(out)))
 	}
-
-	return false, subprocess.WrapExitError("Failed to check sandbox setup status", err)
 }
 
 // Ensure is the top-level VM lifecycle orchestrator (VM-01, VM-03, VM-04).
