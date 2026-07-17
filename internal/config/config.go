@@ -12,22 +12,13 @@ import (
 	"strings"
 )
 
-// Config holds the resolved path layout for a single project's sandbox.
 type Config struct {
-	// Name is the sandbox's VM name, expected to be the already-sanitized
-	// output of internal/naming.Name().
 	Name string
-	// BaseDir is bubble's global config directory (~/.config/bubble).
 	BaseDir string
-	// SandboxDir is this sandbox's per-project directory
-	// (~/.config/bubble/sandboxes/<name>).
 	SandboxDir string
+	Debug bool
 }
 
-// BaseDir returns bubble's global config directory, ~/.config/bubble,
-// resolved against the current user's home directory. It performs no I/O
-// — the directory is not created as a side effect of calling this
-// function.
 func BaseDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -36,14 +27,6 @@ func BaseDir() (string, error) {
 	return filepath.Join(home, ".config", "bubble"), nil
 }
 
-// New computes the Config for the sandbox identified by name (expected to
-// be internal/naming.Name()'s output). It performs no I/O — no file or
-// directory is created as a side effect of calling New.
-//
-// As defense in depth against a path-traversal name reaching SandboxDir
-// (even though callers are expected to pass naming.Name()'s already-
-// sanitized output), name must not contain a path separator or a ".."
-// segment.
 func New(name string) (Config, error) {
 	if strings.ContainsRune(name, filepath.Separator) || strings.Contains(name, "..") {
 		return Config{}, fmt.Errorf("bubble: error: invalid sandbox name %q", name)
@@ -58,6 +41,7 @@ func New(name string) (Config, error) {
 		Name:       name,
 		BaseDir:    base,
 		SandboxDir: filepath.Join(base, "sandboxes", name),
+		Debug:      os.Getenv("BUBBLE_DEBUG") != "",
 	}, nil
 }
 

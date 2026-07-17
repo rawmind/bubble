@@ -63,13 +63,8 @@ func memoryMiBString(memGiB float64) string {
 	return fmt.Sprintf("%dMiB", memMiB)
 }
 
-// buildLimaConfig assembles the full Lima instance config piped to
-// `limactl create -y --name=<name> -` (Pattern 2). It is built via typed
-// yaml.v3 struct marshaling (never string concatenation/fmt.Sprintf into a
-// raw YAML document, T-02-04) so no field can inject YAML structure.
 func buildLimaConfig(cpus int, memGiB float64, provisionScript string) ([]byte, error) {
 	memoryStr := memoryMiBString(memGiB)
-	fmt.Printf("bubble: info: building Lima instance config with %d CPUs, %s RAM, and provision script %q\n", cpus, memoryStr, provisionScript)
 	cfg := limaConfig{
 		Base:   []string{"template:default"},
 		CPUs:   cpus,
