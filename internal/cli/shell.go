@@ -9,6 +9,7 @@ import (
 	"bubble/internal/config"
 	"bubble/internal/naming"
 	"bubble/internal/preflight"
+	"bubble/internal/vm"
 )
 
 // shellCmd implements `bubble shell` (D-01). Registration happens once, in
@@ -45,7 +46,11 @@ the same sandbox.`,
 			return err
 		}
 
-		fmt.Fprintf(cmd.OutOrStdout(), "bubble shell: not yet implemented (sandbox: %s, config dir: %s)\n", name, cfg.SandboxDir)
+		if err := vm.Ensure(name, cfg); err != nil {
+			return err
+		}
+
+		fmt.Fprintf(cmd.OutOrStdout(), "bubble shell: sandbox %s is ready (interactive shell entry not yet implemented)\n", name)
 		return nil
 	},
 }

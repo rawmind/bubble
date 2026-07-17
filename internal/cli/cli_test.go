@@ -88,7 +88,16 @@ func TestShellHelp_DistinctFromRoot(t *testing.T) {
 // printed sandbox name is byte-identical to an independently computed
 // naming.Name(cwd) call — proving the printed value is the real computed
 // name, not a coincidental substring match.
+//
+// Real execution is opt-in only (BUBBLE_TEST_REAL_VM=1): now that
+// shellCmd's RunE calls vm.Ensure, running this test unconditionally
+// whenever limactl is on PATH would create and provision a REAL Lima VM
+// on the machine running `go test ./...` — unsuitable for routine test
+// runs or CI.
 func TestShellCmd_RealExecution_PrintsComputedSandboxName(t *testing.T) {
+	if os.Getenv("BUBBLE_TEST_REAL_VM") == "" {
+		t.Skip("set BUBBLE_TEST_REAL_VM=1 to run this test — bubble shell now provisions a real Lima VM via vm.Ensure, which is unsuitable for routine `go test ./...` runs")
+	}
 	if _, err := exec.LookPath("limactl"); err != nil {
 		t.Skip("limactl not found on PATH; skipping real integration test")
 	}

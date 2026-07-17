@@ -1,0 +1,117 @@
+package vm
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+
+	"bubble/internal/config"
+	"bubble/internal/subprocess"
+)
+
+// createStartTimeout bounds every start-path limactl call — a generous
+// window covering first-run gVisor/apt-get provisioning plus the embedded
+// readiness probe's own internal 300s wait — so a stalled network fetch or
+// broken VM boot surfaces as a bounded, reported error rather than blocking
+// the bubble process indefinitely (T-02-07).
+const createStartTimeout = "8m"
+
+// unexpectedStateError reports an unrecognized Lima VM status (D-11). It
+// is returned immediately by Ensure, before any create/start/provision/
+// build subprocess call is attempted for this invocation.
+func unexpectedStateError(name, status string) error {
+	return fmt.Errorf("bubble: error: unexpected VM state %q for sandbox %q — inspect manually with `limactl list %s --json`", status, name, name)
+}
+
+// recoveryHintError reports a partial/interrupted first-run setup (D-09).
+// It never triggers an auto-destroy or auto-retry — the user must
+// copy-paste the suggested raw removal command themselves (D-10, bubble
+// destroy is v2 backlog).
+func recoveryHintError(name string) error {
+	return fmt.Errorf("bubble: error: sandbox %q exists but setup did not finish — run `limactl delete %s` to remove it, then re-run bubble shell", name, name)
+}
+
+// checkSentinel reports whether the VM-side setup-complete sentinel is
+// present (D-07's idempotency guard). A sentinel-absent outcome (exit code
+// 1 from `test -f`) is an expected, non-error result — only an
+// unrecognized failure is wrapped and returned as an error.
+func checkSentinel(name string) (bool, error) {
+	_, err := runShellExec(name, "test", "-f", guestSentinelPath)
+	if err == nil {
+		return true, nil
+	}
+
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+
+	return false, subprocess.WrapExitError("Failed to check sandbox setup status", err)
+}
+
+// Ensure is the top-level VM lifecycle orchestrator (VM-01, VM-03, VM-04).
+// It detects the named sandbox's current Lima state and, depending on
+// that state, creates+provisions, starts, or no-ops before confirming
+// first-run setup completed (D-07/D-09) and building the bubble-agent
+// image if it has not already been built (D-08).
+//
+// Ensure never auto-destroys, auto-deletes, or auto-retries a VM in
+// response to a create/provision/start failure (D-09) — every failure
+// returns an error to the user.
+func Ensure(name string, cfg config.Config) error {
+	state, status, err := detectState(name)
+	if err != nil {
+		return err
+	}
+
+	switch state {
+	case stateUnexpected:
+		return unexpectedStateError(name, status)
+
+	case stateNonexistent:
+		cpus, memGiB, err := sandboxResources()
+		if err != nil {
+			return err
+		}
+
+		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript)
+		if err != nil {
+			return err
+		}
+
+		if _, err := runCreate(name, yamlDoc); err != nil {
+			return subprocess.WrapExitError("Failed to create VM", err)
+		}
+		if _, err := runStart(name, createStartTimeout); err != nil {
+			return subprocess.WrapExitError("Failed to start VM", err)
+		}
+
+	case stateStopped:
+		if _, err := runStart(name, createStartTimeout); err != nil {
+			return subprocess.WrapExitError("Failed to start VM", err)
+		}
+
+	case stateRunning:
+		// no subprocess call — fall through to the sentinel check
+	}
+
+	ready, err := checkSentinel(name)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return recoveryHintError(name)
+	}
+
+	if _, statErr := os.Stat(cfg.ImageBuiltMarkerPath()); statErr != nil {
+		if !os.IsNotExist(statErr) {
+			return fmt.Errorf("bubble: error: could not check image-built marker: %w", statErr)
+		}
+		if err := buildImage(name, cfg); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}

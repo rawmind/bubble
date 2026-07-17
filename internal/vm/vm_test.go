@@ -1,0 +1,247 @@
+package vm
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"bubble/internal/config"
+)
+
+// ensureTestConfig returns a real, temp-dir-backed config.Config with no
+// image-built marker present, plus a cleanup that restores every
+// overridable package-level var this test file touches.
+func ensureTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	cfg, err := config.New("bubble-ensuretest-0000000000000000")
+	require.NoError(t, err)
+	return cfg
+}
+
+// restoreEnsureVars snapshots every overridable var Ensure touches so each
+// test can restore them, even across state.go's runList.
+func restoreEnsureVars(t *testing.T) {
+	t.Helper()
+	origList := runList
+	origCreate := runCreate
+	origStart := runStart
+	origShell := runShellExec
+	origCopy := runCopy
+	t.Cleanup(func() {
+		runList, runCreate, runStart, runShellExec, runCopy = origList, origCreate, origStart, origShell, origCopy
+	})
+}
+
+// notFoundErr simulates limactl list's nonexistent-instance signal.
+func notFoundErr() error {
+	return &exec.ExitError{Stderr: []byte("unmatched instances")}
+}
+
+func alwaysSucceedShell(name string, args ...string) ([]byte, error) { return nil, nil }
+func alwaysSucceedCopy(src, dst string) ([]byte, error)              { return nil, nil }
+
+// TestEnsure_NonexistentCreatesAndStartsExactlyOnce covers VM-01: a
+// nonexistent VM results in exactly one create call and one start call.
+func TestEnsure_NonexistentCreatesAndStartsExactlyOnce(t *testing.T) {
+	restoreEnsureVars(t)
+
+	createCalls, startCalls := 0, 0
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		createCalls++
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		startCalls++
+		require.Equal(t, createStartTimeout, timeout)
+		return nil, nil
+	}
+	runShellExec = alwaysSucceedShell
+	runCopy = alwaysSucceedCopy
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	require.NoError(t, err)
+	require.Equal(t, 1, createCalls)
+	require.Equal(t, 1, startCalls)
+}
+
+// TestEnsure_RunningNeverCallsCreateOrStart covers the running-state
+// no-op path.
+func TestEnsure_RunningNeverCallsCreateOrStart(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called when state is running")
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called when state is running")
+		return nil, nil
+	}
+	runShellExec = alwaysSucceedShell
+	runCopy = alwaysSucceedCopy
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	require.NoError(t, err)
+}
+
+// TestEnsure_UnexpectedStateReturnsErrorBeforeAnySubprocessCall covers
+// D-11 at the orchestrator level: an unrecognized status never triggers
+// create/start/shell/build.
+func TestEnsure_UnexpectedStateReturnsErrorBeforeAnySubprocessCall(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return []byte(`{"name":"x","status":"Broken"}`), nil }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called for stateUnexpected")
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called for stateUnexpected")
+		return nil, nil
+	}
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		t.Fatal("runShellExec must never be called for stateUnexpected")
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy must never be called for stateUnexpected")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unexpected VM state")
+	require.Contains(t, err.Error(), "Broken")
+}
+
+// TestEnsure_StoppedCallsStartOnlyNotCreate covers VM-02: a stopped VM
+// calls runStart exactly once, never runCreate.
+func TestEnsure_StoppedCallsStartOnlyNotCreate(t *testing.T) {
+	restoreEnsureVars(t)
+
+	startCalls := 0
+	runList = func(name string) ([]byte, error) { return []byte(`{"name":"x","status":"Stopped"}`), nil }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called when state is stopped")
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		startCalls++
+		return nil, nil
+	}
+	runShellExec = alwaysSucceedShell
+	runCopy = alwaysSucceedCopy
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	require.NoError(t, err)
+	require.Equal(t, 1, startCalls)
+}
+
+// TestEnsure_SentinelAbsentReturnsRecoveryHintAndNeverBuildsImage covers
+// D-09: an absent sentinel (simulated exit code 1) returns a recovery-hint
+// error containing the sandbox name and "limactl delete <name>", and
+// never calls buildImage (verified by leaving the image-built marker
+// absent and never triggering runCopy, which buildImage would call).
+func TestEnsure_SentinelAbsentReturnsRecoveryHintAndNeverBuildsImage(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		return nil, fakeExitError(1)
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the sentinel is absent")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := Ensure(name, cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), name)
+	require.Contains(t, err.Error(), "limactl delete "+name)
+}
+
+// TestEnsure_ImageMarkerPresentSkipsBuildImage covers the image-built
+// no-op path: with a real temp-dir-backed cfg.SandboxDir and a
+// pre-created marker file, Ensure never calls buildImage (verified via
+// runCopy never being invoked) and returns nil.
+func TestEnsure_ImageMarkerPresentSkipsBuildImage(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runShellExec = alwaysSucceedShell
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the image-built marker is present")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("marker\n"), 0o644))
+
+	err := Ensure(name, cfg)
+	require.NoError(t, err)
+}
+
+// TestEnsure_CreateFailureWrapped covers runCreate failure surfacing.
+func TestEnsure_CreateFailureWrapped(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		return nil, errors.New("create boom")
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called after a create failure")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to create VM")
+}
+
+// TestEnsure_StartFailureWrapped covers runStart failure surfacing.
+func TestEnsure_StartFailureWrapped(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) { return nil, nil }
+	runStart = func(name string, timeout string) ([]byte, error) {
+		return nil, errors.New("start boom")
+	}
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to start VM")
+}
+
+// fakeExitError builds an *exec.ExitError with the given exit code by
+// actually running a subprocess that exits with that code — the exec
+// package does not expose a public constructor for ExitError, so this is
+// the standard hermetic way to fabricate one in tests.
+func fakeExitError(code int) *exec.ExitError {
+	cmd := exec.Command("sh", "-c", "exit "+strconv.Itoa(code))
+	err := cmd.Run()
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		panic("expected *exec.ExitError from a deliberately failing subprocess")
+	}
+	return exitErr
+}
