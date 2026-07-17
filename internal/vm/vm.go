@@ -69,7 +69,20 @@ func checkSentinel(name string) (bool, error) {
 // Ensure never auto-destroys, auto-deletes, or auto-retries a VM in
 // response to a create/provision/start failure (D-09) — every failure
 // returns an error to the user.
+//
+// Ensure takes an advisory, non-blocking file lock on cfg.SandboxDir for
+// the duration of the create/start/build sequence (WR-03), so a second
+// concurrent `bubble shell` invocation against the same project (e.g. two
+// terminal tabs) fails fast with a clear "already in progress" error
+// instead of racing into limactl/nerdctl and surfacing a confusing
+// low-level subprocess failure.
 func Ensure(name string, cfg config.Config) error {
+	release, err := acquireSandboxLock(cfg.SandboxDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	state, status, err := detectState(name)
 	if err != nil {
 		return err
