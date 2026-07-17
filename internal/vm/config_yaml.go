@@ -51,9 +51,9 @@ type limaConfig struct {
 // what guarantees the returned value's byte count is an exact multiple of
 // 1048576 (1 MiB). Apple's Virtualization.framework (Lima's macOS `vz`
 // driver) rejects non-exact Memory values outright with VZErrorDomain
-// Code=2, which is why the previous "%.1fGiB" format broke `bubble shell`
-// (02-UAT.md gaps G-02-1/G-02-2). The result is clamped to a minimum of
-// 1 MiB even for a degenerate near-zero memGiB input.
+// Code=2, which is why the previous lossy 1-decimal GiB string format broke
+// `bubble shell` (02-UAT.md gaps G-02-1/G-02-2). The result is clamped to a
+// minimum of 1 MiB even for a degenerate near-zero memGiB input.
 func memoryMiBString(memGiB float64) string {
 	memBytes := int64(memGiB * 1024 * 1024 * 1024)
 	memMiB := memBytes / 1048576
