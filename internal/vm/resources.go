@@ -50,6 +50,9 @@ func hostMemoryBytes() (uint64, error) {
 // toward zero, matching that behavior for positive values).
 func sandboxResources() (cpus int, memGiB float64, err error) {
 	cpus = int(float64(hostCPUs()) * hostShare)
+	if cpus < 1 {
+		cpus = 1
+	}
 
 	memBytes, err := hostMemoryBytes()
 	if err != nil {
