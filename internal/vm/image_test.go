@@ -1,0 +1,133 @@
+package vm
+
+import (
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"bubble/internal/config"
+)
+
+func testConfig(t *testing.T) config.Config {
+	t.Helper()
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	cfg, err := config.New("bubble-testimg-0000000000000000")
+	require.NoError(t, err)
+	return cfg
+}
+
+// TestBuildImage_SuccessWritesMarkerAfterFullSequence proves buildImage
+// writes the host-side marker only after the mkdir -> copy -> build
+// sequence completes, in that call order (D-08, VM-04).
+func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	var order []string
+	var copiedFileContents []byte
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "sudo" && len(args) > 1 && args[1] == "mkdir" {
+			order = append(order, "mkdir")
+		} else {
+			order = append(order, "build")
+		}
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		order = append(order, "copy")
+		b, err := os.ReadFile(src)
+		require.NoError(t, err)
+		copiedFileContents = b
+		return nil, nil
+	}
+
+	cfg := testConfig(t)
+
+	err := buildImage("bubble-testimg-0000000000000000", cfg)
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"mkdir", "copy", "build"}, order)
+	require.Equal(t, bubbleAgentDockerfile, copiedFileContents, "staged file must be byte-identical to the embedded Dockerfile")
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.NoError(t, statErr, "marker file must exist after a successful build")
+}
+
+// TestBuildImage_MkdirFailureNeverWritesMarker proves a mkdir failure
+// surfaces the expected error and never creates the marker file.
+func TestBuildImage_MkdirFailureNeverWritesMarker(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return nil, errors.New("mkdir boom")
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy must not be called when mkdir fails")
+		return nil, nil
+	}
+
+	cfg := testConfig(t)
+	err := buildImage("bubble-testimg-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to prepare build context")
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.True(t, os.IsNotExist(statErr))
+}
+
+// TestBuildImage_CopyFailureNeverWritesMarker proves a runCopy failure
+// surfaces the expected error and never creates the marker file.
+func TestBuildImage_CopyFailureNeverWritesMarker(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	buildCalled := false
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) > 1 && args[1] == "nerdctl" {
+			buildCalled = true
+		}
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		return nil, errors.New("copy boom")
+	}
+
+	cfg := testConfig(t)
+	err := buildImage("bubble-testimg-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to copy Dockerfile")
+	require.False(t, buildCalled, "nerdctl build must never run after a copy failure")
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.True(t, os.IsNotExist(statErr))
+}
+
+// TestBuildImage_BuildFailureNeverWritesMarker proves a nerdctl build
+// failure surfaces the expected error and never creates the marker file.
+func TestBuildImage_BuildFailureNeverWritesMarker(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) > 1 && args[1] == "nerdctl" {
+			return nil, errors.New("build boom")
+		}
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		return nil, nil
+	}
+
+	cfg := testConfig(t)
+	err := buildImage("bubble-testimg-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to build bubble-agent image")
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.True(t, os.IsNotExist(statErr))
+}

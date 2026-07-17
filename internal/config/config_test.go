@@ -45,6 +45,20 @@ func TestNew_NoIOSideEffects(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "New must not create SandboxDir as a side effect")
 }
 
+func TestConfig_ImageBuiltMarkerPath(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	cfg, err := New("bubble-myproj-abc123")
+	require.NoError(t, err)
+
+	require.Equal(t, filepath.Join(cfg.SandboxDir, "image-built"), cfg.ImageBuiltMarkerPath())
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.Error(t, statErr)
+	require.True(t, os.IsNotExist(statErr), "ImageBuiltMarkerPath must not create the marker file as a side effect")
+}
+
 func TestNew_RejectsPathTraversalNames(t *testing.T) {
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)

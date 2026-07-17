@@ -60,3 +60,11 @@ func New(name string) (Config, error) {
 		SandboxDir: filepath.Join(base, "sandboxes", name),
 	}, nil
 }
+
+// ImageBuiltMarkerPath returns the host-side marker file path bubble writes
+// after the bubble-agent image has been built successfully for this
+// sandbox (D-08, VM-04). It performs no I/O — the file is not created or
+// checked for existence as a side effect of calling this method.
+func (c Config) ImageBuiltMarkerPath() string {
+	return filepath.Join(c.SandboxDir, "image-built")
+}
