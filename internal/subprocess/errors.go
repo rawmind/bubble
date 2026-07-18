@@ -37,3 +37,18 @@ func WrapExitError(context string, err error) error {
 
 	return fmt.Errorf("bubble: error: %s: %w", context, err)
 }
+
+// SilentExitError signals that a subprocess (or an interactive session
+// wrapping one) exited non-zero under its own steam — not because bubble
+// itself failed to do its job. A caller that recognizes this type (via
+// errors.As) should propagate Code as bubble's own process exit code
+// without printing a "bubble: error:" line, and must never wrap it through
+// WrapExitError.
+type SilentExitError struct {
+	Code int
+}
+
+// Error implements the error interface.
+func (e *SilentExitError) Error() string {
+	return fmt.Sprintf("exit code %d", e.Code)
+}

@@ -273,6 +273,10 @@ func EnterShell(name, projectDir string) error {
 	}
 
 	if err := runContainerShell(name, os.Stdin, os.Stdout, os.Stderr); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
+		}
 		return subprocess.WrapExitError("Failed to enter container shell", err)
 	}
 	return nil

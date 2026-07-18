@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"bubble/internal/config"
+	"bubble/internal/subprocess"
 
 	"github.com/stretchr/testify/require"
 )
@@ -89,7 +90,7 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 	require.True(t, called)
 }
 
-func TestEnterShell_WrapsExitError(t *testing.T) {
+func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -118,8 +119,11 @@ func TestEnterShell_WrapsExitError(t *testing.T) {
 
 	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "Failed to enter container shell")
-	require.Contains(t, err.Error(), "exit code 7")
+
+	var silentErr *subprocess.SilentExitError
+	require.True(t, errors.As(err, &silentErr), "expected a *subprocess.SilentExitError")
+	require.Equal(t, 7, silentErr.Code)
+	require.NotContains(t, err.Error(), "Failed to enter container shell")
 }
 
 func TestEnterShell_WrapsNonExitError(t *testing.T) {

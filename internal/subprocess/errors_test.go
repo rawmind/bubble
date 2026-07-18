@@ -47,3 +47,13 @@ func TestWrapExitError_NonExitErrorPreservesUnwrap(t *testing.T) {
 	var execErr *exec.Error
 	require.True(t, errors.As(wrapped, &execErr), "wrapped error must unwrap (errors.As) to the original *exec.Error")
 }
+
+func TestSilentExitError_ErrorMessageContainsCode(t *testing.T) {
+	err := &SilentExitError{Code: 7}
+	require.Contains(t, err.Error(), "7")
+}
+
+func TestSilentExitError_ImplementsError(t *testing.T) {
+	var err error = &SilentExitError{Code: 1}
+	require.Error(t, err)
+}
