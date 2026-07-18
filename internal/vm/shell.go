@@ -210,6 +210,54 @@ func syncWorkspace(name, projectDir string) error {
 	return nil
 }
 
+// syncClaudeAuthFile copies a present host ~/.claude.json (Claude Code's
+// OAuth/account state, a FILE that sits directly under $HOME as a sibling
+// of ~/.claude/ — never inside it, per the debug session's root-cause
+// analysis in .planning/debug/credentials-not-visible-in-container.md) into
+// the VM guest's own $HOME on every bubble shell invocation (G-03-17). A
+// host with no ~/.claude.json is not an error — it is the common case for
+// hosts that never authenticated Claude Code, or only use Cursor Agent —
+// and returns ("", nil) without calling runShellExec or runCopy at all.
+// Lima's own mounts: block only accepts directory locations, so this file
+// cannot be live-mounted the same way ~/.claude and ~/.cursor are; it is
+// instead copied via the existing limactl-copy-backed runCopy var (already
+// used by buildImage's Dockerfile staging) into the guest's own $HOME —
+// proven writable by the non-root guest login user without sudo, unlike a
+// host-path-mirrored location — and immediately chmod'd 0600, since
+// limactl copy does not guarantee preserving the host file's restrictive
+// permission bits and this file carries a live OAuth token (T-03-17).
+func syncClaudeAuthFile(name string) (string, error) {
+	hostHomeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
+	}
+
+	hostClaudeJSON := filepath.Join(hostHomeDir, ".claude.json")
+	if _, statErr := os.Stat(hostClaudeJSON); statErr != nil {
+		if os.IsNotExist(statErr) {
+			return "", nil
+		}
+		return "", fmt.Errorf("bubble: error: could not check ~/.claude.json: %w", statErr)
+	}
+
+	homeOut, err := runShellExec(name, "sh", "-c", "echo $HOME")
+	if err != nil {
+		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", err)
+	}
+	guestHome := strings.TrimSpace(string(homeOut))
+	guestClaudeJSON := guestHome + "/" + config.VMClaudeAuthFile
+
+	if _, err := runCopy(hostClaudeJSON, name+":"+guestClaudeJSON); err != nil {
+		return "", subprocess.WrapExitError("Failed to copy ~/.claude.json into sandbox", err)
+	}
+
+	if _, err := runShellExec(name, "chmod", "0600", guestClaudeJSON); err != nil {
+		return "", subprocess.WrapExitError("Failed to set permissions on sandboxed ~/.claude.json copy", err)
+	}
+
+	return guestClaudeJSON, nil
+}
+
 // credentialProbeScript is the fixed, non-interpolated literal run inside a
 // throwaway container to test whether the mounted host credential
 // directories are actually readable from inside the sandbox (D-07). It is

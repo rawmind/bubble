@@ -16,6 +16,130 @@ import (
 	"golang.org/x/term"
 )
 
+func TestSyncClaudeAuthFile_MissingHostFileReturnsEmptyPathNoError(t *testing.T) {
+	origExec := runShellExec
+	origCopy := runCopy
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runCopy = origCopy
+	})
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		t.Fatal("runShellExec must not be called when the host has no ~/.claude.json")
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy must not be called when the host has no ~/.claude.json")
+		return nil, nil
+	}
+
+	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
+	require.NoError(t, err)
+	require.Equal(t, "", path)
+}
+
+func TestSyncClaudeAuthFile_CopiesPresentFileToGuestHomeAndChmods(t *testing.T) {
+	origExec := runShellExec
+	origCopy := runCopy
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runCopy = origCopy
+	})
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpHome, ".claude.json"), []byte(`{"token":"dummy"}`), 0o600))
+
+	var copySrc, copyDst string
+	runCopy = func(src, dst string) ([]byte, error) {
+		copySrc = src
+		copyDst = dst
+		return []byte(""), nil
+	}
+
+	var chmodArgs []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "chmod":
+			chmodArgs = args
+			return []byte(""), nil
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
+	require.NoError(t, err)
+
+	expectedGuestPath := "/home/testuser/" + config.VMClaudeAuthFile
+	require.Equal(t, expectedGuestPath, path)
+	require.Equal(t, filepath.Join(tmpHome, ".claude.json"), copySrc)
+	require.Equal(t, "bubble-testshell-0000000000000000:"+expectedGuestPath, copyDst)
+	require.Equal(t, []string{"chmod", "0600", expectedGuestPath}, chmodArgs)
+}
+
+func TestSyncClaudeAuthFile_CopyFailureWrapsError(t *testing.T) {
+	origExec := runShellExec
+	origCopy := runCopy
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runCopy = origCopy
+	})
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpHome, ".claude.json"), []byte(`{"token":"dummy"}`), 0o600))
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("/home/testuser\n"), nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		return []byte("copy failed"), fakeExitError(1)
+	}
+
+	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
+	require.Error(t, err)
+	require.Equal(t, "", path)
+	require.Contains(t, err.Error(), "Failed to copy ~/.claude.json into sandbox")
+}
+
+func TestSyncClaudeAuthFile_ChmodFailureWrapsError(t *testing.T) {
+	origExec := runShellExec
+	origCopy := runCopy
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runCopy = origCopy
+	})
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpHome, ".claude.json"), []byte(`{"token":"dummy"}`), 0o600))
+
+	runCopy = func(src, dst string) ([]byte, error) {
+		return []byte(""), nil
+	}
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "chmod":
+			return []byte("chmod failed"), fakeExitError(1)
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
+	require.Error(t, err)
+	require.Equal(t, "", path)
+	require.Contains(t, err.Error(), "Failed to set permissions on sandboxed ~/.claude.json copy")
+}
+
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
 

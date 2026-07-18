@@ -24,6 +24,22 @@ import (
 // bubble's own sentinel/state files (Phase 2 convention).
 const VMWorkspaceDir = "workspace"
 
+// VMClaudeAuthFile is the single path component naming the guest-side copy
+// of the host's ~/.claude.json — the file (not a directory) that carries
+// Claude Code's OAuth/account state (G-03-17). It follows the same
+// VM-GUEST-side convention as VMWorkspaceDir: it is resolved against the
+// VM's own login user's home directory at runtime (never combined with a
+// host filesystem path via filepath.Join). Claude Code's OAuth/account
+// state lives in ~/.claude.json, a FILE that sits directly under $HOME as
+// a sibling of ~/.claude/ — never inside it — so the existing ~/.claude
+// directory mount never reaches it. Lima's own mounts: block only accepts
+// directory locations (its validation rejects any non-directory
+// mounts[].location outright), so this file cannot be live-mounted the
+// same way ~/.claude and ~/.cursor are; internal/vm/shell.go's
+// syncClaudeAuthFile instead copies it into this guest-side path via
+// `limactl copy` fresh before every `bubble shell` invocation.
+const VMClaudeAuthFile = "bubble-claude-auth.json"
+
 type Config struct {
 	Name string
 	BaseDir string
