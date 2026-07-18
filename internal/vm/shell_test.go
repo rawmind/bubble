@@ -132,11 +132,14 @@ func TestSyncClaudeAuthFile_CopiesPresentFileToGuestHomeAndChmods(t *testing.T) 
 		return []byte(""), nil
 	}
 
-	var chmodArgs []string
+	var chmodArgs, installArgs []string
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		switch {
 		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
 			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "install":
+			installArgs = args
+			return []byte(""), nil
 		case len(args) >= 1 && args[0] == "chmod":
 			chmodArgs = args
 			return []byte(""), nil
@@ -152,7 +155,45 @@ func TestSyncClaudeAuthFile_CopiesPresentFileToGuestHomeAndChmods(t *testing.T) 
 	require.Equal(t, expectedGuestPath, path)
 	require.Equal(t, filepath.Join(tmpHome, ".claude.json"), copySrc)
 	require.Equal(t, "bubble-testshell-0000000000000000:"+expectedGuestPath, copyDst)
+	require.Equal(t, []string{"install", "-m", "0600", "/dev/null", expectedGuestPath}, installArgs, "WR-01: the destination must be pre-locked to 0600 before the copy lands")
 	require.Equal(t, []string{"chmod", "0600", expectedGuestPath}, chmodArgs)
+}
+
+// TestSyncClaudeAuthFile_PreLockFailureWrapsError proves WR-01's pre-lock
+// step (install -m 0600 /dev/null <dest>) surfaces its own wrapped error and
+// never proceeds to runCopy if it fails.
+func TestSyncClaudeAuthFile_PreLockFailureWrapsError(t *testing.T) {
+	origExec := runShellExec
+	origCopy := runCopy
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runCopy = origCopy
+	})
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpHome, ".claude.json"), []byte(`{"token":"dummy"}`), 0o600))
+
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy must not be called when the pre-lock install fails")
+		return nil, nil
+	}
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "install":
+			return []byte("install failed"), fakeExitError(1)
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
+	require.Error(t, err)
+	require.Equal(t, "", path)
+	require.Contains(t, err.Error(), "Failed to pre-lock sandboxed ~/.claude.json copy destination")
+	require.Contains(t, err.Error(), "install failed")
 }
 
 func TestSyncClaudeAuthFile_CopyFailureWrapsError(t *testing.T) {
@@ -200,6 +241,8 @@ func TestSyncClaudeAuthFile_ChmodFailureWrapsError(t *testing.T) {
 		switch {
 		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
 			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "install":
+			return []byte(""), nil
 		case len(args) >= 1 && args[0] == "chmod":
 			return []byte("chmod failed"), fakeExitError(1)
 		}

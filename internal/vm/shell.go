@@ -232,9 +232,10 @@ func syncWorkspace(name, projectDir string) error {
 // existing limactl-copy-backed runCopy var (already used by buildImage's
 // Dockerfile staging) into the guest's own $HOME — proven writable by the
 // non-root guest login user without sudo, unlike a host-path-mirrored
-// location — and immediately chmod'd 0600, since limactl copy does not
-// guarantee preserving the host file's restrictive permission bits and
-// this file carries a live OAuth token (T-03-17).
+// location. The destination is pre-locked to 0600 before the copy lands
+// (WR-01) and chmod'd 0600 again immediately after, since limactl copy
+// does not guarantee preserving the host file's restrictive permission
+// bits and this file carries a live OAuth token (T-03-17).
 func syncClaudeAuthFile(name string) (string, error) {
 	hostHomeDir, err := os.UserHomeDir()
 	if err != nil {
@@ -270,6 +271,19 @@ func syncClaudeAuthFile(name string) (string, error) {
 	}
 	guestHome := strings.TrimSpace(string(homeOut))
 	guestClaudeJSON := guestHome + "/" + config.VMClaudeAuthFile
+
+	// Pre-lock the destination's permissions before any content lands in
+	// it (WR-01): limactl copy does not guarantee preserving the host
+	// file's restrictive permission bits, so without this the freshly
+	// written OAuth-bearing file could sit briefly at a guest-default
+	// (e.g. umask-derived, more permissive) mode between the copy landing
+	// and the chmod below. This narrows, but per limactl's undocumented
+	// copy-destination semantics cannot fully guarantee elimination of,
+	// that window — the chmod immediately after copy remains as a
+	// defense-in-depth second lock-down.
+	if out, err := runShellExec(name, "install", "-m", "0600", "/dev/null", guestClaudeJSON); err != nil {
+		return "", subprocess.WrapExitError("Failed to pre-lock sandboxed ~/.claude.json copy destination", out, err)
+	}
 
 	if out, err := runCopy(hostClaudeJSON, name+":"+guestClaudeJSON); err != nil {
 		return "", subprocess.WrapExitError("Failed to copy ~/.claude.json into sandbox", out, err)
