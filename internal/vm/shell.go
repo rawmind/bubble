@@ -223,15 +223,18 @@ func syncWorkspace(name, projectDir string) error {
 // the VM guest's own $HOME on every bubble shell invocation (G-03-17). A
 // host with no ~/.claude.json is not an error — it is the common case for
 // hosts that never authenticated Claude Code, or only use Cursor Agent —
-// and returns ("", nil) without calling runShellExec or runCopy at all.
-// Lima's own mounts: block only accepts directory locations, so this file
-// cannot be live-mounted the same way ~/.claude and ~/.cursor are; it is
-// instead copied via the existing limactl-copy-backed runCopy var (already
-// used by buildImage's Dockerfile staging) into the guest's own $HOME —
-// proven writable by the non-root guest login user without sudo, unlike a
-// host-path-mirrored location — and immediately chmod'd 0600, since
-// limactl copy does not guarantee preserving the host file's restrictive
-// permission bits and this file carries a live OAuth token (T-03-17).
+// and returns ("", nil) without ever calling runCopy; it does, however,
+// best-effort remove any stale guest-side copy left by an earlier session
+// in that case (CR-02), so a revoked/rotated host token never persists on
+// the VM disk after the host's own copy is gone. Lima's own mounts: block
+// only accepts directory locations, so this file cannot be live-mounted
+// the same way ~/.claude and ~/.cursor are; it is instead copied via the
+// existing limactl-copy-backed runCopy var (already used by buildImage's
+// Dockerfile staging) into the guest's own $HOME — proven writable by the
+// non-root guest login user without sudo, unlike a host-path-mirrored
+// location — and immediately chmod'd 0600, since limactl copy does not
+// guarantee preserving the host file's restrictive permission bits and
+// this file carries a live OAuth token (T-03-17).
 func syncClaudeAuthFile(name string) (string, error) {
 	hostHomeDir, err := os.UserHomeDir()
 	if err != nil {
@@ -241,6 +244,21 @@ func syncClaudeAuthFile(name string) (string, error) {
 	hostClaudeJSON := filepath.Join(hostHomeDir, ".claude.json")
 	if _, statErr := os.Stat(hostClaudeJSON); statErr != nil {
 		if os.IsNotExist(statErr) {
+			// Best-effort cleanup of any stale guest-side copy from an
+			// earlier session (CR-02). A bubble VM is resumed, not
+			// recreated, across invocations, so a guest-side copy written
+			// by an earlier session survives on the VM's persistent disk
+			// even after the host file is deleted/rotated (e.g. `claude
+			// logout`). Without this, a revoked/rotated OAuth token would
+			// remain readable on the guest disk indefinitely. Failure to
+			// clean up is deliberately non-fatal here — it must never
+			// block a shell session for a host that has no auth file at
+			// all (the common case for hosts that never authenticated
+			// Claude Code).
+			if homeOut, homeErr := runShellExec(name, "sh", "-c", "echo $HOME"); homeErr == nil {
+				guestHome := strings.TrimSpace(string(homeOut))
+				_, _ = runShellExec(name, "rm", "-f", guestHome+"/"+config.VMClaudeAuthFile)
+			}
 			return "", nil
 		}
 		return "", fmt.Errorf("bubble: error: could not check ~/.claude.json: %w", statErr)

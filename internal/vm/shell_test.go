@@ -16,6 +16,12 @@ import (
 	"golang.org/x/term"
 )
 
+// TestSyncClaudeAuthFile_MissingHostFileReturnsEmptyPathNoError proves a
+// missing host ~/.claude.json is not an error and never calls runCopy — the
+// live-copy path is only ever entered when the host file is present.
+// runShellExec IS called in this case (best-effort stale-copy cleanup, see
+// TestSyncClaudeAuthFile_MissingHostFileCleansUpStaleGuestCopy for CR-02
+// coverage of that specific behavior).
 func TestSyncClaudeAuthFile_MissingHostFileReturnsEmptyPathNoError(t *testing.T) {
 	origExec := runShellExec
 	origCopy := runCopy
@@ -28,8 +34,7 @@ func TestSyncClaudeAuthFile_MissingHostFileReturnsEmptyPathNoError(t *testing.T)
 	t.Setenv("HOME", tmpHome)
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
-		t.Fatal("runShellExec must not be called when the host has no ~/.claude.json")
-		return nil, nil
+		return []byte("/home/testuser\n"), nil
 	}
 	runCopy = func(src, dst string) ([]byte, error) {
 		t.Fatal("runCopy must not be called when the host has no ~/.claude.json")
@@ -38,6 +43,73 @@ func TestSyncClaudeAuthFile_MissingHostFileReturnsEmptyPathNoError(t *testing.T)
 
 	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
 	require.NoError(t, err)
+	require.Equal(t, "", path)
+}
+
+// TestSyncClaudeAuthFile_MissingHostFileCleansUpStaleGuestCopy proves CR-02:
+// when the host has no ~/.claude.json, any stale guest-side copy left by an
+// earlier session (before a `claude logout`/token rotation) is actively
+// removed rather than left to persist indefinitely on the VM disk.
+func TestSyncClaudeAuthFile_MissingHostFileCleansUpStaleGuestCopy(t *testing.T) {
+	origExec := runShellExec
+	origCopy := runCopy
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runCopy = origCopy
+	})
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy must not be called when the host has no ~/.claude.json")
+		return nil, nil
+	}
+
+	var rmArgs []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "rm":
+			rmArgs = args
+			return []byte(""), nil
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
+	require.NoError(t, err)
+	require.Equal(t, "", path)
+	require.Equal(t, []string{"rm", "-f", "/home/testuser/" + config.VMClaudeAuthFile}, rmArgs)
+}
+
+// TestSyncClaudeAuthFile_MissingHostFileCleanupFailureIsNonFatal proves the
+// CR-02 cleanup is best-effort: a failure to reach the guest (or to remove
+// the stale file) must never block a shell session for a host that simply
+// has no auth file at all.
+func TestSyncClaudeAuthFile_MissingHostFileCleanupFailureIsNonFatal(t *testing.T) {
+	origExec := runShellExec
+	origCopy := runCopy
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runCopy = origCopy
+	})
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy must not be called when the host has no ~/.claude.json")
+		return nil, nil
+	}
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return nil, fakeExitError(1)
+	}
+
+	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
+	require.NoError(t, err, "cleanup failure must never block a shell session for a host with no auth file")
 	require.Equal(t, "", path)
 }
 
@@ -721,6 +793,13 @@ func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {
 		case len(args) >= 1 && args[0] == "rsync":
 			order = append(order, "sync")
 			return []byte("ok"), nil
+		case len(args) >= 1 && args[0] == "rm":
+			// Best-effort stale guest-side ~/.claude.json cleanup (CR-02):
+			// the test's HOME has no .claude.json, so syncClaudeAuthFile
+			// takes the absent-host-file branch and issues this cleanup
+			// call before checkCredentialReadable runs.
+			order = append(order, "credential-cleanup")
+			return []byte("ok"), nil
 		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "run":
 			order = append(order, "credential")
 			return []byte("claude-readable\ncursor-readable\n"), nil
@@ -737,5 +816,5 @@ func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {
 	err := EnterShell("bubble-testshell-0000000000000000", t.TempDir())
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"image", "sync", "sync", "sync", "credential", "shell"}, order)
+	require.Equal(t, []string{"image", "sync", "sync", "sync", "sync", "credential-cleanup", "credential", "shell"}, order)
 }
