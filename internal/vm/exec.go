@@ -3,7 +3,6 @@ package vm
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"os/exec"
 	"time"
 )
@@ -31,6 +30,5 @@ var runShellExec = func(name string, args ...string) ([]byte, error) {
 var runCopy = func(src, dst string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	fmt.Printf("debug cmd: limactl copy %s %s\n", src, dst)
 	return exec.CommandContext(ctx, "limactl", "copy", src, dst).CombinedOutput()
 }
