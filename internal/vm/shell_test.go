@@ -141,7 +141,7 @@ func TestSyncClaudeAuthFile_ChmodFailureWrapsError(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
@@ -157,7 +157,7 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
 
 	for _, a := range args {
 		require.NotEqual(t, "--name", a)
@@ -165,17 +165,34 @@ func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
 
 	require.Contains(t, args, "/home/vmuser/workspace:/bubble")
 	require.NotContains(t, args, "/home/vmuser/workspace:/bubble:ro")
 }
 
 func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
-	first := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
-	second := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+	first := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
+	second := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
 
 	require.Equal(t, first, second)
+}
+
+func TestBuildContainerRunArgs_IncludesClaudeJSONMountWhenPathNonEmpty(t *testing.T) {
+	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "/g/bubble-claude-auth.json")
+
+	require.Equal(t, []string{
+		"shell", "bubble-x", "--",
+		"sudo", "nerdctl", "run", "--rm", "-it",
+		"--runtime", "runsc",
+		"-v", "/Users/u/.claude:/root/.claude:ro",
+		"-v", "/Users/u/.cursor:/root/.cursor:ro",
+		"-v", "/g/bubble-claude-auth.json:/root/.claude.json:ro",
+		"-v", "/home/vmuser/workspace:/bubble",
+		"-w", "/bubble",
+		"bubble-agent",
+		"bash", "-l",
+	}, args)
 }
 
 func TestRunWithTerminalRestoreOnPanic_RestoresBeforeRepanicking(t *testing.T) {
@@ -557,7 +574,7 @@ func TestCheckCredentialReadable_BothReadableReturnsNil(t *testing.T) {
 		return []byte("claude-readable\ncursor-readable\n"), nil
 	}
 
-	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
 	require.NoError(t, err)
 }
 
@@ -569,7 +586,7 @@ func TestCheckCredentialReadable_ClaudeUnreadable(t *testing.T) {
 		return []byte("claude-unreadable\ncursor-readable\n"), nil
 	}
 
-	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "~/.claude is not readable inside the sandbox")
 	require.Contains(t, err.Error(), "ls -la ~/.claude")
@@ -584,7 +601,7 @@ func TestCheckCredentialReadable_CursorUnreadable(t *testing.T) {
 		return []byte("claude-readable\ncursor-unreadable\n"), nil
 	}
 
-	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "~/.cursor is not readable inside the sandbox")
 	require.Contains(t, err.Error(), "ls -la ~/.cursor")
@@ -599,7 +616,7 @@ func TestCheckCredentialReadable_BothUnreadableAccumulatesBoth(t *testing.T) {
 		return []byte("claude-unreadable\ncursor-unreadable\n"), nil
 	}
 
-	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "~/.claude is not readable inside the sandbox")
 	require.Contains(t, err.Error(), "~/.cursor is not readable inside the sandbox")
@@ -613,10 +630,54 @@ func TestCheckCredentialReadable_ProbeSubprocessFailureWraps(t *testing.T) {
 		return []byte("permission denied"), fakeExitError(1)
 	}
 
-	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check credential readability")
 	require.NotContains(t, err.Error(), "is not readable inside the sandbox")
+}
+
+func TestCheckCredentialReadable_ClaudeJSONUnreadable(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("claude-readable\ncursor-readable\nclaude-json-unreadable\n"), nil
+	}
+
+	err := checkCredentialReadable("bubble-testshell-0000000000000000", "/g/bubble-claude-auth.json")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "~/.claude.json is not readable inside the sandbox")
+	require.Contains(t, err.Error(), "ls -la ~/.claude.json")
+}
+
+func TestCheckCredentialReadable_ClaudeJSONReadableWithOthers(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("claude-readable\ncursor-readable\nclaude-json-readable\n"), nil
+	}
+
+	err := checkCredentialReadable("bubble-testshell-0000000000000000", "/g/bubble-claude-auth.json")
+	require.NoError(t, err)
+}
+
+func TestCheckCredentialReadable_OmitsClaudeJSONMountAndProbeWhenPathEmpty(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	var capturedArgs []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		capturedArgs = args
+		return []byte("claude-readable\ncursor-readable\n"), nil
+	}
+
+	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
+	require.NoError(t, err)
+
+	for _, a := range capturedArgs {
+		require.NotContains(t, a, "/root/.claude.json")
+	}
 }
 
 func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {

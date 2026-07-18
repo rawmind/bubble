@@ -55,18 +55,24 @@ func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
 // credential mounts (vmClaudePath, vmCursorPath) are always read-only
 // (:ro, D-06); the workspace mount (vmWorkspacePath) is always read-write
 // (D-09 — a disposable VM-local copy, never the host original).
-func buildContainerRunArgs(name, vmClaudePath, vmCursorPath, vmWorkspacePath string) []string {
-	return []string{
+func buildContainerRunArgs(name, vmClaudePath, vmCursorPath, vmWorkspacePath, vmClaudeJSONPath string) []string {
+	args := []string{
 		"shell", name, "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
 		"-v", vmClaudePath + ":/root/.claude:ro",
 		"-v", vmCursorPath + ":/root/.cursor:ro",
-		"-v", vmWorkspacePath + ":/bubble",
+	}
+	if vmClaudeJSONPath != "" {
+		args = append(args, "-v", vmClaudeJSONPath+":/root/.claude.json:ro")
+	}
+	args = append(args,
+		"-v", vmWorkspacePath+":/bubble",
 		"-w", "/bubble",
 		"bubble-agent",
 		"bash", "-l",
-	}
+	)
+	return args
 }
 
 // runContainerShell wraps the limactl/nerdctl subprocess chain with
@@ -94,7 +100,7 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 	guestHome := strings.TrimSpace(string(homeOut))
 	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
 
-	args := buildContainerRunArgs(name, filepath.Join(hostHomeDir, ".claude"), filepath.Join(hostHomeDir, ".cursor"), vmWorkspacePath)
+	args := buildContainerRunArgs(name, filepath.Join(hostHomeDir, ".claude"), filepath.Join(hostHomeDir, ".cursor"), vmWorkspacePath, "")
 	cmd := execCommand("limactl", args...)
 
 	ptmx, err := pty.Start(cmd)
@@ -267,6 +273,14 @@ func syncClaudeAuthFile(name string) (string, error) {
 // directly.
 const credentialProbeScript = `test -r /root/.claude && echo claude-readable || echo claude-unreadable; test -r /root/.cursor && echo cursor-readable || echo cursor-unreadable`
 
+// claudeJSONProbeScript is a semicolon-prefixed continuation of
+// credentialProbeScript, appended only when a vmClaudeJSONPath is present
+// for the session — closing the exact blind spot G-03-17's debug session
+// found (the probe previously only checked the ~/.claude DIRECTORY, which
+// is always readable regardless of whether the sibling ~/.claude.json file
+// was ever mounted at all).
+const claudeJSONProbeScript = `; test -r /root/.claude.json && echo claude-json-readable || echo claude-json-unreadable`
+
 // checkCredentialReadable runs a single throwaway, non-interactive
 // container to confirm both mounted host credential directories
 // (~/.claude, ~/.cursor) are readable inside the sandbox before raw mode
@@ -275,7 +289,7 @@ const credentialProbeScript = `test -r /root/.claude && echo claude-readable || 
 // generic stderr passthrough) so the user gets an actionable remediation
 // hint instead of a confusing empty credential directory inside the
 // container (D-07, CONT-02, CONT-03).
-func checkCredentialReadable(name string) error {
+func checkCredentialReadable(name, vmClaudeJSONPath string) error {
 	hostHomeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
@@ -284,14 +298,20 @@ func checkCredentialReadable(name string) error {
 	vmClaudePath := filepath.Join(hostHomeDir, ".claude")
 	vmCursorPath := filepath.Join(hostHomeDir, ".cursor")
 
-	out, err := runShellExec(name,
+	args := []string{
 		"sudo", "nerdctl", "run", "--rm",
 		"--runtime", "runsc",
-		"-v", vmClaudePath+":/root/.claude:ro",
-		"-v", vmCursorPath+":/root/.cursor:ro",
-		"bubble-agent",
-		"sh", "-c", credentialProbeScript,
-	)
+		"-v", vmClaudePath + ":/root/.claude:ro",
+		"-v", vmCursorPath + ":/root/.cursor:ro",
+	}
+	script := credentialProbeScript
+	if vmClaudeJSONPath != "" {
+		args = append(args, "-v", vmClaudeJSONPath+":/root/.claude.json:ro")
+		script += claudeJSONProbeScript
+	}
+	args = append(args, "bubble-agent", "sh", "-c", script)
+
+	out, err := runShellExec(name, args...)
 	if err != nil {
 		return subprocess.WrapExitError("Failed to check credential readability", err)
 	}
@@ -303,6 +323,9 @@ func checkCredentialReadable(name string) error {
 	}
 	if strings.Contains(output, "cursor-unreadable") {
 		errs = append(errs, errors.New("bubble: error: ~/.cursor is not readable inside the sandbox — check host file permissions (`ls -la ~/.cursor`) and re-run bubble shell"))
+	}
+	if strings.Contains(output, "claude-json-unreadable") {
+		errs = append(errs, errors.New("bubble: error: ~/.claude.json is not readable inside the sandbox — check host file permissions (`ls -la ~/.claude.json`) and re-run bubble shell"))
 	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)
@@ -343,7 +366,7 @@ func EnterShell(name, projectDir string) error {
 		return err
 	}
 
-	if err := checkCredentialReadable(name); err != nil {
+	if err := checkCredentialReadable(name, ""); err != nil {
 		return err
 	}
 
