@@ -15,7 +15,7 @@ import (
 // the probe script from the embedded probeScript var (not the function's
 // parameters).
 func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
-	out, err := buildLimaConfig(9, 28.8, "sample-script-text")
+	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project", "/Users/testuser")
 	require.NoError(t, err)
 
 	var cfg limaConfig
@@ -35,6 +35,28 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 	require.Equal(t, "readiness", cfg.Probes[0].Mode)
 	require.Contains(t, cfg.Probes[0].Script, "/var/lib/bubble/.setup-complete",
 		"probe script must be sourced from the embedded probeScript var, not this test's provisionScript arg")
+
+	require.Equal(t, []limaMountEntry{
+		{Location: "/Users/testuser/project", Writable: false},
+		{Location: "/Users/testuser/.claude", Writable: false},
+		{Location: "/Users/testuser/.cursor", Writable: false},
+	}, cfg.Mounts)
+}
+
+// TestBuildLimaConfig_MountsAreAlwaysWritableFalse proves every Lima mount
+// buildLimaConfig produces is read-only (D-06) — never writable — for any
+// absProjectPath/hostHomeDir input.
+func TestBuildLimaConfig_MountsAreAlwaysWritableFalse(t *testing.T) {
+	out, err := buildLimaConfig(4, 8.0, "sample-script-text", "/tmp/some-project", "/tmp/some-home")
+	require.NoError(t, err)
+
+	var cfg limaConfig
+	require.NoError(t, yaml.Unmarshal(out, &cfg))
+
+	require.NotEmpty(t, cfg.Mounts)
+	for _, m := range cfg.Mounts {
+		require.False(t, m.Writable, "mount %q must never be writable (D-06)", m.Location)
+	}
 }
 
 // TestProvisionScript_TargetsCorrectedCNIPath proves the embedded
@@ -99,7 +121,7 @@ func TestBuildLimaConfig_MemoryIsExactMiBMultiple(t *testing.T) {
 
 	for _, memGiB := range memGiBValues {
 		t.Run(fmt.Sprintf("%.3fGiB", memGiB), func(t *testing.T) {
-			out, err := buildLimaConfig(4, memGiB, "sample-script-text")
+			out, err := buildLimaConfig(4, memGiB, "sample-script-text", "/tmp/proj", "/tmp/home")
 			require.NoError(t, err)
 
 			var cfg limaConfig

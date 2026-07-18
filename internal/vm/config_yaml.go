@@ -2,6 +2,7 @@ package vm
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 )
@@ -32,9 +33,20 @@ type limaProbeEntry struct {
 	Hint        string `yaml:"hint,omitempty"`
 }
 
+// limaMountEntry is a single Lima `mounts:` block entry. bubble always
+// declares its mounts explicitly (D-02) — it never relies on
+// `template:default`'s own inherited mounts, since projects are not
+// guaranteed to live under $HOME.
+type limaMountEntry struct {
+	Location string `yaml:"location"`
+	Writable bool   `yaml:"writable"`
+}
+
 // limaConfig is the (deliberately minimal) subset of Lima's instance
-// config schema bubble needs. No mounts field is included — project
-// rsync/mounting is out of scope for this phase, deferred to Phase 3.
+// config schema bubble needs. This phase adds exactly three always-present,
+// read-only mounts — the project directory, ~/.claude, and ~/.cursor
+// (D-01/D-02/D-05/D-06) — each scoped to the exact resolved absolute path
+// needed, never a broader path.
 type limaConfig struct {
 	Base       []string             `yaml:"base,omitempty"` // e.g. ["template:default"] to inherit images/mounts/etc.
 	CPUs       int                  `yaml:"cpus"`
@@ -42,6 +54,7 @@ type limaConfig struct {
 	Containerd limaContainerd       `yaml:"containerd"`
 	Provision  []limaProvisionEntry `yaml:"provision"`
 	Probes     []limaProbeEntry     `yaml:"probes"`
+	Mounts     []limaMountEntry     `yaml:"mounts"`
 }
 
 // memoryMiBString converts memGiB to a whole-MiB "<N>MiB" string. It floors
@@ -63,7 +76,7 @@ func memoryMiBString(memGiB float64) string {
 	return fmt.Sprintf("%dMiB", memMiB)
 }
 
-func buildLimaConfig(cpus int, memGiB float64, provisionScript string) ([]byte, error) {
+func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjectPath string, hostHomeDir string) ([]byte, error) {
 	memoryStr := memoryMiBString(memGiB)
 	cfg := limaConfig{
 		Base:   []string{"template:default"},
@@ -83,6 +96,11 @@ func buildLimaConfig(cpus int, memGiB float64, provisionScript string) ([]byte, 
 				Script:      probeScript,
 				Hint:        "Provisioning did not finish in time — inspect with `limactl shell <name> -- cat /var/log/cloud-init-output.log`",
 			},
+		},
+		Mounts: []limaMountEntry{
+			{Location: absProjectPath, Writable: false},
+			{Location: filepath.Join(hostHomeDir, ".claude"), Writable: false},
+			{Location: filepath.Join(hostHomeDir, ".cursor"), Writable: false},
 		},
 	}
 

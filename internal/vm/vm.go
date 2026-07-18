@@ -89,7 +89,12 @@ func checkSentinel(name string) (bool, error) {
 // terminal tabs) fails fast with a clear "already in progress" error
 // instead of racing into limactl/nerdctl and surfacing a confusing
 // low-level subprocess failure.
-func Ensure(name string, cfg config.Config) error {
+//
+// projectDir is the caller-resolved absolute project directory (D-01),
+// consumed only by the stateNonexistent branch's buildLimaConfig call —
+// mounts are fixed at VM-creation time (D-04) so a resumed/running VM's
+// mounts are never re-derived from a later projectDir value.
+func Ensure(name string, cfg config.Config, projectDir string) error {
 	release, err := acquireSandboxLock(cfg.SandboxDir)
 	if err != nil {
 		return err
@@ -111,7 +116,12 @@ func Ensure(name string, cfg config.Config) error {
 			return err
 		}
 
-		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript)
+		hostHomeDir, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
+		}
+
+		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, hostHomeDir)
 		if err != nil {
 			return err
 		}

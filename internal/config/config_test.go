@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -57,6 +58,11 @@ func TestConfig_ImageBuiltMarkerPath(t *testing.T) {
 	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
 	require.Error(t, statErr)
 	require.True(t, os.IsNotExist(statErr), "ImageBuiltMarkerPath must not create the marker file as a side effect")
+}
+
+func TestVMWorkspaceDir_IsNonEmptyLiteral(t *testing.T) {
+	require.NotEqual(t, "", VMWorkspaceDir)
+	require.False(t, strings.Contains(VMWorkspaceDir, "/"), "VMWorkspaceDir must be a single path component, never a multi-segment path")
 }
 
 func TestNew_RejectsPathTraversalNames(t *testing.T) {

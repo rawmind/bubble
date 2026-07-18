@@ -12,6 +12,18 @@ import (
 	"strings"
 )
 
+// VMWorkspaceDir is the single path component naming bubble's rsync
+// destination inside the VM guest — it is a VM-GUEST-side path component
+// (D-03), not a host filesystem path, and it is never combined with a host
+// directory via filepath.Join. Callers resolve the VM's own login user's
+// home directory at runtime (e.g. by running `sh -c "echo $HOME"` inside
+// the guest, per RESEARCH.md's guest-vs-host home-directory distinction)
+// and concatenate this constant onto that resolved guest path with a plain
+// "/" separator. This directory is disposable and reserved for bubble's
+// rsync destination only — never /var/lib/bubble, which is reserved for
+// bubble's own sentinel/state files (Phase 2 convention).
+const VMWorkspaceDir = "workspace"
+
 type Config struct {
 	Name string
 	BaseDir string

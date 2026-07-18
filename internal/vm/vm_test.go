@@ -14,6 +14,11 @@ import (
 	"bubble/internal/config"
 )
 
+// testProjectDir is the fixed absProjectPath value used at every Ensure(...)
+// call site in this file, keeping the third-argument threading mechanical
+// and identical across every test.
+const testProjectDir = "/tmp/bubble-vmtest-project"
+
 // ensureTestConfig returns a real, temp-dir-backed config.Config with no
 // image-built marker present, plus a cleanup that restores every
 // overridable package-level var this test file touches.
@@ -73,7 +78,7 @@ func TestEnsure_NonexistentCreatesAndStartsExactlyOnce(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
 	require.NoError(t, err)
 	require.Equal(t, 1, createCalls)
 	require.Equal(t, 1, startCalls)
@@ -97,7 +102,7 @@ func TestEnsure_RunningNeverCallsCreateOrStart(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
 	require.NoError(t, err)
 }
 
@@ -126,7 +131,7 @@ func TestEnsure_UnexpectedStateReturnsErrorBeforeAnySubprocessCall(t *testing.T)
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unexpected VM state")
 	require.Contains(t, err.Error(), "Broken")
@@ -151,7 +156,7 @@ func TestEnsure_StoppedCallsStartOnlyNotCreate(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
 	require.NoError(t, err)
 	require.Equal(t, 1, startCalls)
 }
@@ -176,7 +181,7 @@ func TestEnsure_SentinelAbsentReturnsRecoveryHintAndNeverBuildsImage(t *testing.
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure(name, cfg)
+	err := Ensure(name, cfg, testProjectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), name)
 	require.Contains(t, err.Error(), "limactl delete "+name)
@@ -201,7 +206,7 @@ func TestEnsure_ImageMarkerPresentSkipsBuildImage(t *testing.T) {
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("marker\n"), 0o644))
 
-	err := Ensure(name, cfg)
+	err := Ensure(name, cfg, testProjectDir)
 	require.NoError(t, err)
 }
 
@@ -219,7 +224,7 @@ func TestEnsure_CreateFailureWrapped(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to create VM")
 }
@@ -235,7 +240,7 @@ func TestEnsure_StartFailureWrapped(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to start VM")
 }
@@ -261,7 +266,7 @@ func TestEnsure_StoppedUsesResumeTimeoutNotCreateTimeout(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
 	require.NoError(t, err)
 	require.Equal(t, 1, startCalls)
 }
@@ -287,7 +292,7 @@ func TestEnsure_StoppedStartFailureNeverProceedsToSentinelCheck(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to start VM")
 }
@@ -318,7 +323,7 @@ func TestEnsure_StoppedIdempotentResumeSkipsProvisioningAndBuild(t *testing.T) {
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("marker\n"), 0o644))
 
-	err := Ensure(name, cfg)
+	err := Ensure(name, cfg, testProjectDir)
 	require.NoError(t, err)
 }
 
@@ -359,7 +364,7 @@ func TestEnsure_StoppedWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure(name, cfg)
+	err := Ensure(name, cfg, testProjectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), name)
 	require.Contains(t, err.Error(), "limactl delete "+name)
@@ -390,7 +395,7 @@ func TestEnsure_RunningWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure(name, cfg)
+	err := Ensure(name, cfg, testProjectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), name)
 	require.Contains(t, err.Error(), "limactl delete "+name)
@@ -458,7 +463,7 @@ func TestEnsure_NeverIssuesDeleteSubprocessCall(t *testing.T) {
 			}
 
 			cfg := ensureTestConfig(t)
-			err := Ensure(name, cfg)
+			err := Ensure(name, cfg, testProjectDir)
 			require.Error(t, err)
 		})
 	}
