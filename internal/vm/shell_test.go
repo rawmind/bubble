@@ -259,7 +259,7 @@ func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.
 	}
 	termRestore = func(fd int, oldState *term.State) error { return nil }
 
-	err := runContainerShell("bubble-testshell-0000000000000000", strings.NewReader(""), io.Discard, io.Discard)
+	err := runContainerShell("bubble-testshell-0000000000000000", "", strings.NewReader(""), io.Discard, io.Discard)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not a tty (test)")
 
@@ -268,6 +268,8 @@ func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.
 }
 
 func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -291,9 +293,10 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 	}
 
 	called := false
-	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
 		called = true
 		require.Equal(t, "bubble-testshell-0000000000000000", name)
+		require.Equal(t, "", vmClaudeJSONPath)
 		require.Equal(t, os.Stdin, stdin)
 		require.Equal(t, os.Stdout, stdout)
 		require.Equal(t, os.Stderr, stderr)
@@ -306,6 +309,8 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 }
 
 func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -328,7 +333,7 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 		return nil
 	}
 
-	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return fakeExitError(7)
 	}
 
@@ -342,6 +347,8 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 }
 
 func TestEnterShell_WrapsNonExitError(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -364,7 +371,7 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 		return nil
 	}
 
-	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return errors.New("exec boom")
 	}
 
@@ -375,6 +382,8 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 }
 
 func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -405,7 +414,7 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 	}
 
 	called := false
-	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
 		called = true
 		return nil
 	}
@@ -418,6 +427,8 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 }
 
 func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -440,7 +451,7 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 		t.Fatal("runBuildImage must not be called for non-missing inspect errors")
 		return nil
 	}
-	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
 		t.Fatal("runContainerShell must not be called when inspect fails")
 		return nil
 	}
@@ -681,6 +692,8 @@ func TestCheckCredentialReadable_OmitsClaudeJSONMountAndProbeWhenPathEmpty(t *te
 }
 
 func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
 	origShell := runContainerShell
 	origExec := runShellExec
 	t.Cleanup(func() {
@@ -711,7 +724,7 @@ func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {
 		return nil, nil
 	}
 
-	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
 		order = append(order, "shell")
 		return nil
 	}

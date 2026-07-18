@@ -87,7 +87,7 @@ func buildContainerRunArgs(name, vmClaudePath, vmCursorPath, vmWorkspacePath, vm
 // forwarded into the pty via pty.InheritSize (D-13), including an
 // initial synthetic resize sent before raw mode so the pty inherits
 // the real terminal size from its very first frame.
-var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+var runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
 	hostHomeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
@@ -100,7 +100,7 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 	guestHome := strings.TrimSpace(string(homeOut))
 	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
 
-	args := buildContainerRunArgs(name, filepath.Join(hostHomeDir, ".claude"), filepath.Join(hostHomeDir, ".cursor"), vmWorkspacePath, "")
+	args := buildContainerRunArgs(name, filepath.Join(hostHomeDir, ".claude"), filepath.Join(hostHomeDir, ".cursor"), vmWorkspacePath, vmClaudeJSONPath)
 	cmd := execCommand("limactl", args...)
 
 	ptmx, err := pty.Start(cmd)
@@ -366,11 +366,16 @@ func EnterShell(name, projectDir string) error {
 		return err
 	}
 
-	if err := checkCredentialReadable(name, ""); err != nil {
+	vmClaudeJSONPath, err := syncClaudeAuthFile(name)
+	if err != nil {
 		return err
 	}
 
-	if err := runContainerShell(name, os.Stdin, os.Stdout, os.Stderr); err != nil {
+	if err := checkCredentialReadable(name, vmClaudeJSONPath); err != nil {
+		return err
+	}
+
+	if err := runContainerShell(name, vmClaudeJSONPath, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
