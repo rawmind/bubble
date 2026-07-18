@@ -21,6 +21,31 @@ import (
 var newShellConfig = config.New
 var runBuildImage = buildImage
 
+// execCommand, termMakeRaw, and termRestore are package-level swappable vars
+// following the same convention as runShellExec/runCopy in exec.go: each is
+// initialized to the real stdlib/library function and overridden only in
+// _test.go files, so runContainerShell's WR-01/WR-03 fixes are unit-testable
+// without a real terminal or a real limactl binary.
+var execCommand = exec.Command
+var termMakeRaw = term.MakeRaw
+var termRestore = term.Restore
+
+// runWithTerminalRestoreOnPanic runs fn, and if fn panics, restores the host
+// terminal to cooked mode (via termRestore, ignoring its own error) before
+// re-raising the original panic value — ensuring a panic in a background
+// goroutine never leaves the host terminal stuck in raw mode (WR-03). If fn
+// returns normally, termRestore is not called by this helper; the happy-path
+// restoration is the pre-existing defer registered once in runContainerShell.
+func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			_ = termRestore(fd, oldState)
+			panic(r)
+		}
+	}()
+	fn()
+}
+
 // buildContainerRunArgs constructs the limactl/nerdctl argv, in a fixed,
 // deterministic order, for entering the sandbox's interactive container
 // shell. It is pure and side-effect-free: identical inputs always produce
@@ -70,7 +95,7 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
 
 	args := buildContainerRunArgs(name, filepath.Join(hostHomeDir, ".claude"), filepath.Join(hostHomeDir, ".cursor"), vmWorkspacePath)
-	cmd := exec.Command("limactl", args...)
+	cmd := execCommand("limactl", args...)
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
@@ -80,25 +105,27 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
-	go func() {
-		for range winch {
-			_ = pty.InheritSize(os.Stdin, ptmx)
-		}
-	}()
 	winch <- syscall.SIGWINCH
 	defer func() { signal.Stop(winch); close(winch) }()
 
-	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
+	oldState, err := termMakeRaw(int(os.Stdin.Fd()))
 	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return err
 	}
 	defer func() {
-		if restoreErr := term.Restore(int(os.Stdin.Fd()), oldState); restoreErr != nil {
+		if restoreErr := termRestore(int(os.Stdin.Fd()), oldState); restoreErr != nil {
 			fmt.Fprintf(os.Stderr, "bubble: warning: failed to restore terminal mode: %v\n", restoreErr)
 		}
 	}()
 
-	go func() { _, _ = io.Copy(ptmx, stdin) }()
+	go runWithTerminalRestoreOnPanic(int(os.Stdin.Fd()), oldState, func() {
+		for range winch {
+			_ = pty.InheritSize(os.Stdin, ptmx)
+		}
+	})
+	go runWithTerminalRestoreOnPanic(int(os.Stdin.Fd()), oldState, func() { _, _ = io.Copy(ptmx, stdin) })
 	_, _ = io.Copy(stdout, ptmx)
 
 	return cmd.Wait()

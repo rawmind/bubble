@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"bubble/internal/subprocess"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/term"
 )
 
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
@@ -50,6 +52,78 @@ func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
 	second := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
 
 	require.Equal(t, first, second)
+}
+
+func TestRunWithTerminalRestoreOnPanic_RestoresBeforeRepanicking(t *testing.T) {
+	origRestore := termRestore
+	t.Cleanup(func() { termRestore = origRestore })
+
+	var restoreCalled bool
+	var capturedFd int
+	termRestore = func(fd int, oldState *term.State) error {
+		restoreCalled = true
+		capturedFd = fd
+		return nil
+	}
+
+	require.Panics(t, func() {
+		runWithTerminalRestoreOnPanic(42, nil, func() { panic("boom") })
+	})
+
+	require.True(t, restoreCalled, "termRestore must be called before the panic propagates")
+	require.Equal(t, 42, capturedFd)
+}
+
+func TestRunWithTerminalRestoreOnPanic_NoPanicDoesNotCallRestore(t *testing.T) {
+	origRestore := termRestore
+	t.Cleanup(func() { termRestore = origRestore })
+
+	var restoreCalled bool
+	termRestore = func(fd int, oldState *term.State) error {
+		restoreCalled = true
+		return nil
+	}
+
+	require.NotPanics(t, func() {
+		runWithTerminalRestoreOnPanic(42, nil, func() {})
+	})
+
+	require.False(t, restoreCalled, "termRestore must not be called when fn does not panic")
+}
+
+func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.T) {
+	origExec := runShellExec
+	origExecCommand := execCommand
+	origMakeRaw := termMakeRaw
+	origRestore := termRestore
+	t.Cleanup(func() {
+		runShellExec = origExec
+		execCommand = origExecCommand
+		termMakeRaw = origMakeRaw
+		termRestore = origRestore
+	})
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("/home/testuser\n"), nil
+	}
+
+	var capturedCmd *exec.Cmd
+	execCommand = func(name string, arg ...string) *exec.Cmd {
+		capturedCmd = exec.Command("sleep", "5")
+		return capturedCmd
+	}
+
+	termMakeRaw = func(fd int) (*term.State, error) {
+		return nil, errors.New("not a tty (test)")
+	}
+	termRestore = func(fd int, oldState *term.State) error { return nil }
+
+	err := runContainerShell("bubble-testshell-0000000000000000", strings.NewReader(""), io.Discard, io.Discard)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not a tty (test)")
+
+	require.NotNil(t, capturedCmd)
+	require.NotNil(t, capturedCmd.ProcessState, "the started process must be killed and waited on, not left running")
 }
 
 func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
