@@ -133,3 +133,35 @@ func TestBuildImage_BuildFailureNeverWritesMarker(t *testing.T) {
 	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
 	require.True(t, os.IsNotExist(statErr))
 }
+
+// TestBubbleAgentDockerfile_InstallsClaudeCodeCLI proves the embedded
+// Dockerfile installs and build-time-verifies the Claude Code CLI (CONT-04).
+func TestBubbleAgentDockerfile_InstallsClaudeCodeCLI(t *testing.T) {
+	content := string(bubbleAgentDockerfile)
+	require.Contains(t, content, "npm install -g @anthropic-ai/claude-code")
+	require.Contains(t, content, "claude --version")
+}
+
+// TestBubbleAgentDockerfile_WorkdirIsBubbleNotWorkspace proves the stale
+// /workspace path was corrected to /bubble everywhere in the Dockerfile
+// (D-08, RESEARCH.md Pitfall 7).
+func TestBubbleAgentDockerfile_WorkdirIsBubbleNotWorkspace(t *testing.T) {
+	content := string(bubbleAgentDockerfile)
+	require.Contains(t, content, `BUBBLE_DIR="/bubble"`)
+	require.False(t, strings.Contains(content, "/workspace"), "no remaining /workspace references should exist")
+}
+
+// TestBubbleAgentDockerfile_NeverBakesHostCredentials proves the Dockerfile
+// contains no COPY/ADD instruction referencing .claude or .cursor — host
+// credentials must only ever reach the container via 03-04's runtime
+// bind-mounts, never baked into an image layer at build time (CONT-04).
+func TestBubbleAgentDockerfile_NeverBakesHostCredentials(t *testing.T) {
+	content := string(bubbleAgentDockerfile)
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "COPY") || strings.HasPrefix(trimmed, "ADD") {
+			require.NotContains(t, trimmed, ".claude")
+			require.NotContains(t, trimmed, ".cursor")
+		}
+	}
+}
