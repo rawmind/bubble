@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -110,6 +111,59 @@ func syncWorkspace(name, projectDir string) error {
 	return nil
 }
 
+// credentialProbeScript is the fixed, non-interpolated literal run inside a
+// throwaway container to test whether the mounted host credential
+// directories are actually readable from inside the sandbox (D-07). It is
+// a functional probe executed in the real container/VM context, per
+// RESEARCH.md's "Don't Hand-Roll" guidance — /root/.claude and
+// /root/.cursor would not exist when probing the raw VM guest filesystem
+// directly.
+const credentialProbeScript = `test -r /root/.claude && echo claude-readable || echo claude-unreadable; test -r /root/.cursor && echo cursor-readable || echo cursor-unreadable`
+
+// checkCredentialReadable runs a single throwaway, non-interactive
+// container to confirm both mounted host credential directories
+// (~/.claude, ~/.cursor) are readable inside the sandbox before raw mode
+// is ever entered. Unreadable directories accumulate hand-authored,
+// path-specific errors (never routed through subprocess.WrapExitError's
+// generic stderr passthrough) so the user gets an actionable remediation
+// hint instead of a confusing empty credential directory inside the
+// container (D-07, CONT-02, CONT-03).
+func checkCredentialReadable(name string) error {
+	hostHomeDir, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
+	}
+
+	vmClaudePath := filepath.Join(hostHomeDir, ".claude")
+	vmCursorPath := filepath.Join(hostHomeDir, ".cursor")
+
+	out, err := runShellExec(name,
+		"sudo", "nerdctl", "run", "--rm",
+		"--runtime", "runsc",
+		"-v", vmClaudePath+":/root/.claude:ro",
+		"-v", vmCursorPath+":/root/.cursor:ro",
+		"bubble-agent",
+		"sh", "-c", credentialProbeScript,
+	)
+	if err != nil {
+		return subprocess.WrapExitError("Failed to check credential readability", err)
+	}
+
+	output := string(out)
+	var errs []error
+	if strings.Contains(output, "claude-unreadable") {
+		errs = append(errs, errors.New("bubble: error: ~/.claude is not readable inside the sandbox — check host file permissions (`ls -la ~/.claude`) and re-run bubble shell"))
+	}
+	if strings.Contains(output, "cursor-unreadable") {
+		errs = append(errs, errors.New("bubble: error: ~/.cursor is not readable inside the sandbox — check host file permissions (`ls -la ~/.cursor`) and re-run bubble shell"))
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+
+	return nil
+}
+
 func ensureShellImage(name string) error {
 	out, err := runShellExec(name, "sudo", "nerdctl", "image", "inspect", "bubble-agent")
 	if err == nil {
@@ -133,8 +187,16 @@ func ensureShellImage(name string) error {
 	return nil
 }
 
-func EnterShell(name string) error {
+func EnterShell(name, projectDir string) error {
 	if err := ensureShellImage(name); err != nil {
+		return err
+	}
+
+	if err := syncWorkspace(name, projectDir); err != nil {
+		return err
+	}
+
+	if err := checkCredentialReadable(name); err != nil {
 		return err
 	}
 

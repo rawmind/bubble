@@ -98,7 +98,7 @@ func TestShellHelp_DistinctFromRoot(t *testing.T) {
 func TestShellCmd_RealExecution_EnsurePathCompletes(t *testing.T) {
 	origEnter := enterVMShell
 	t.Cleanup(func() { enterVMShell = origEnter })
-	enterVMShell = func(name string) error { return nil }
+	enterVMShell = func(name string, projectDir string) error { return nil }
 
 	if os.Getenv("BUBBLE_TEST_REAL_VM") == "" {
 		t.Skip("set BUBBLE_TEST_REAL_VM=1 to run this test — bubble shell now provisions a real Lima VM via vm.Ensure, which is unsuitable for routine `go test ./...` runs")
@@ -128,7 +128,7 @@ func TestShellCmd_InvokesInteractiveEntryAfterEnsure(t *testing.T) {
 		ensuredName = name
 		return nil
 	}
-	enterVMShell = func(name string) error {
+	enterVMShell = func(name string, projectDir string) error {
 		enteredName = name
 		return nil
 	}
@@ -156,7 +156,7 @@ func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
 	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
-	enterVMShell = func(name string) error { return errors.New("attach failed") }
+	enterVMShell = func(name string, projectDir string) error { return errors.New("attach failed") }
 
 	_, err := execRoot(t, []string{"shell"})
 	require.Error(t, err)

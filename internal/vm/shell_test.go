@@ -46,7 +46,7 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
 	require.NoError(t, err)
 	require.True(t, called)
 }
@@ -78,7 +78,7 @@ func TestEnterShell_WrapsExitError(t *testing.T) {
 		return fakeExitError(7)
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to enter container shell")
 	require.Contains(t, err.Error(), "exit code 7")
@@ -111,7 +111,7 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 		return errors.New("exec boom")
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to enter container shell")
 	require.Contains(t, err.Error(), "exec boom")
@@ -133,8 +133,7 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 		if len(args) >= 5 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "image" && args[3] == "inspect" && args[4] == "bubble-agent" {
 			return []byte("Error: no such object: bubble-agent"), fakeExitError(1)
 		}
-		t.Fatalf("unexpected runShellExec args: %v", args)
-		return nil, nil
+		return []byte("ok"), nil
 	}
 
 	var builtName string
@@ -154,7 +153,7 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
 	require.NoError(t, err)
 	require.True(t, called)
 	require.Equal(t, "bubble-testshell-0000000000000000", builtName)
@@ -189,7 +188,7 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check bubble-agent image")
 }
@@ -308,4 +307,116 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 	err := syncWorkspace("bubble-testshell-0000000000000000", projectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to sync project into sandbox")
+}
+
+func TestCheckCredentialReadable_BothReadableReturnsNil(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("claude-readable\ncursor-readable\n"), nil
+	}
+
+	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	require.NoError(t, err)
+}
+
+func TestCheckCredentialReadable_ClaudeUnreadable(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("claude-unreadable\ncursor-readable\n"), nil
+	}
+
+	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "~/.claude is not readable inside the sandbox")
+	require.Contains(t, err.Error(), "ls -la ~/.claude")
+	require.NotContains(t, err.Error(), "~/.cursor is not readable inside the sandbox")
+}
+
+func TestCheckCredentialReadable_CursorUnreadable(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("claude-readable\ncursor-unreadable\n"), nil
+	}
+
+	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "~/.cursor is not readable inside the sandbox")
+	require.Contains(t, err.Error(), "ls -la ~/.cursor")
+	require.NotContains(t, err.Error(), "~/.claude is not readable inside the sandbox")
+}
+
+func TestCheckCredentialReadable_BothUnreadableAccumulatesBoth(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("claude-unreadable\ncursor-unreadable\n"), nil
+	}
+
+	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "~/.claude is not readable inside the sandbox")
+	require.Contains(t, err.Error(), "~/.cursor is not readable inside the sandbox")
+}
+
+func TestCheckCredentialReadable_ProbeSubprocessFailureWraps(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("permission denied"), fakeExitError(1)
+	}
+
+	err := checkCredentialReadable("bubble-testshell-0000000000000000")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to check credential readability")
+	require.NotContains(t, err.Error(), "is not readable inside the sandbox")
+}
+
+func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {
+	origShell := runContainerShell
+	origExec := runShellExec
+	t.Cleanup(func() {
+		runContainerShell = origShell
+		runShellExec = origExec
+	})
+
+	var order []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "image":
+			order = append(order, "image")
+			return []byte("ok"), nil
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			order = append(order, "sync")
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "mkdir":
+			order = append(order, "sync")
+			return []byte("ok"), nil
+		case len(args) >= 1 && args[0] == "rsync":
+			order = append(order, "sync")
+			return []byte("ok"), nil
+		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "run":
+			order = append(order, "credential")
+			return []byte("claude-readable\ncursor-readable\n"), nil
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+		order = append(order, "shell")
+		return nil
+	}
+
+	err := EnterShell("bubble-testshell-0000000000000000", t.TempDir())
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"image", "sync", "sync", "sync", "credential", "shell"}, order)
 }
