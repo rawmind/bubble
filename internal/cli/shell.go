@@ -51,7 +51,7 @@ the same sandbox.`,
 			return err
 		}
 
-		if err := ensureVM(name, cfg); err != nil {
+		if err := ensureVM(name, cfg, cwd); err != nil {
 			return err
 		}
 

@@ -124,7 +124,7 @@ func TestShellCmd_InvokesInteractiveEntryAfterEnsure(t *testing.T) {
 
 	var ensuredName string
 	var enteredName string
-	ensureVM = func(name string, cfg config.Config) error {
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
 		ensuredName = name
 		return nil
 	}
@@ -155,7 +155,7 @@ func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config) error { return nil }
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
 	enterVMShell = func(name string) error { return errors.New("attach failed") }
 
 	_, err := execRoot(t, []string{"shell"})
