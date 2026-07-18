@@ -9,7 +9,7 @@ import (
 )
 
 func TestWrapExitError_Nil(t *testing.T) {
-	require.NoError(t, WrapExitError("some context", nil), "WrapExitError(ctx, nil) must return nil")
+	require.NoError(t, WrapExitError("some context", nil, nil), "WrapExitError(ctx, nil, nil) must return nil")
 }
 
 func TestWrapExitError_ExitErrorWithStderr(t *testing.T) {
@@ -19,7 +19,7 @@ func TestWrapExitError_ExitErrorWithStderr(t *testing.T) {
 	var exitErr *exec.ExitError
 	require.True(t, errors.As(err, &exitErr), "test setup: expected *exec.ExitError")
 
-	wrapped := WrapExitError("some context", err)
+	wrapped := WrapExitError("some context", nil, err)
 	require.EqualError(t, wrapped, "bubble: error: some context: boom (exit code 1)")
 }
 
@@ -30,8 +30,25 @@ func TestWrapExitError_ExitErrorWithEmptyStderrFallsBackToUnderlyingMessage(t *t
 	var exitErr *exec.ExitError
 	require.True(t, errors.As(err, &exitErr), "test setup: expected *exec.ExitError")
 
-	wrapped := WrapExitError("some context", err)
+	wrapped := WrapExitError("some context", nil, err)
 	require.EqualError(t, wrapped, "bubble: error: some context: exit status 3 (exit code 3)")
+}
+
+func TestWrapExitError_CombinedOutputTakesPrecedenceOverEmptyStderr(t *testing.T) {
+	// CombinedOutput() never populates *exec.ExitError.Stderr — this
+	// mirrors the codebase's real call sites (runShellExec, runCreate,
+	// runStart, runCopy) which all use CombinedOutput() and must pass
+	// their captured output through explicitly for the real diagnostic
+	// text to survive (CR-01).
+	out, err := exec.Command("sh", "-c", "echo boom; exit 1").CombinedOutput()
+	require.Error(t, err)
+
+	var exitErr *exec.ExitError
+	require.True(t, errors.As(err, &exitErr), "test setup: expected *exec.ExitError")
+	require.Empty(t, exitErr.Stderr, "test setup: CombinedOutput() must never populate Stderr")
+
+	wrapped := WrapExitError("some context", out, err)
+	require.EqualError(t, wrapped, "bubble: error: some context: boom (exit code 1)")
 }
 
 func TestWrapExitError_NonExitErrorPreservesUnwrap(t *testing.T) {
@@ -41,7 +58,7 @@ func TestWrapExitError_NonExitErrorPreservesUnwrap(t *testing.T) {
 	var exitErr *exec.ExitError
 	require.False(t, errors.As(err, &exitErr), "test setup: expected a non-ExitError failure (binary not found)")
 
-	wrapped := WrapExitError("some context", err)
+	wrapped := WrapExitError("some context", nil, err)
 	require.ErrorIs(t, wrapped, err, "wrapped error must unwrap (errors.Is) to the original error")
 
 	var execErr *exec.Error

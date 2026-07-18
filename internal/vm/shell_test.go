@@ -106,6 +106,7 @@ func TestSyncClaudeAuthFile_CopyFailureWrapsError(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "", path)
 	require.Contains(t, err.Error(), "Failed to copy ~/.claude.json into sandbox")
+	require.Contains(t, err.Error(), "copy failed", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 }
 
 func TestSyncClaudeAuthFile_ChmodFailureWrapsError(t *testing.T) {
@@ -138,6 +139,7 @@ func TestSyncClaudeAuthFile_ChmodFailureWrapsError(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "", path)
 	require.Contains(t, err.Error(), "Failed to set permissions on sandboxed ~/.claude.json copy")
+	require.Contains(t, err.Error(), "chmod failed", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 }
 
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
@@ -459,6 +461,7 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check bubble-agent image")
+	require.Contains(t, err.Error(), "permission denied", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 }
 
 func TestReadBubbleignore_MissingFileReturnsNilNil(t *testing.T) {
@@ -575,6 +578,7 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 	err := syncWorkspace("bubble-testshell-0000000000000000", projectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to sync project into sandbox")
+	require.Contains(t, err.Error(), "rsync failed", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 }
 
 func TestCheckCredentialReadable_BothReadableReturnsNil(t *testing.T) {
@@ -644,6 +648,7 @@ func TestCheckCredentialReadable_ProbeSubprocessFailureWraps(t *testing.T) {
 	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check credential readability")
+	require.Contains(t, err.Error(), "permission denied", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 	require.NotContains(t, err.Error(), "is not readable inside the sandbox")
 }
 

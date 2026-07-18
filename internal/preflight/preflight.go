@@ -34,7 +34,7 @@ func Check() error {
 
 	out, err := runVersion(path)
 	if err != nil {
-		return subprocess.WrapExitError("Failed to check limactl version", err)
+		return subprocess.WrapExitError("Failed to check limactl version", out, err)
 	}
 
 	ver, err := parseLimaVersion(string(out))

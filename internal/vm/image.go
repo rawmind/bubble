@@ -34,16 +34,16 @@ func buildImage(name string, cfg config.Config) error {
 		return fmt.Errorf("bubble: error: could not stage Dockerfile: %w", err)
 	}
 
-	if _, err := runShellExec(name, "sh", "-lc", "sudo mkdir -p /tmp/bubble-agent && sudo chown $(id -u):$(id -g) /tmp/bubble-agent"); err != nil {
-		return subprocess.WrapExitError("Failed to prepare build context in VM", err)
+	if out, err := runShellExec(name, "sh", "-lc", "sudo mkdir -p /tmp/bubble-agent && sudo chown $(id -u):$(id -g) /tmp/bubble-agent"); err != nil {
+		return subprocess.WrapExitError("Failed to prepare build context in VM", out, err)
 	}
 
-	if _, err := runCopy(tmp.Name(), name+":/tmp/bubble-agent/Dockerfile"); err != nil {
-		return subprocess.WrapExitError("Failed to copy Dockerfile into VM", err)
+	if out, err := runCopy(tmp.Name(), name+":/tmp/bubble-agent/Dockerfile"); err != nil {
+		return subprocess.WrapExitError("Failed to copy Dockerfile into VM", out, err)
 	}
 
-	if _, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", "bubble-agent", "/tmp/bubble-agent"); err != nil {
-		return subprocess.WrapExitError("Failed to build bubble-agent image", err)
+	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", "bubble-agent", "/tmp/bubble-agent"); err != nil {
+		return subprocess.WrapExitError("Failed to build bubble-agent image", out, err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755); err != nil {

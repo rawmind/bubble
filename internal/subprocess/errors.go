@@ -14,25 +14,43 @@ import (
 
 // WrapExitError wraps err (typically returned from an os/exec Output() or
 // CombinedOutput() call) into a human-readable, "bubble: error: "-prefixed
-// error that includes context, the subprocess's stderr (or, if stderr was
-// empty, the underlying error's own message), and the exit code when err is
-// an *exec.ExitError. Non-ExitError failures (binary not found, permission
-// denied, failed to start, etc.) are wrapped with %w so errors.Is/As still
-// unwraps to the original error.
+// error that includes context, the subprocess's diagnostic output, and the
+// exit code when err is an *exec.ExitError. Non-ExitError failures (binary
+// not found, permission denied, failed to start, etc.) are wrapped with %w
+// so errors.Is/As still unwraps to the original error.
+//
+// output is the raw captured output of the subprocess call (typically the
+// []byte returned alongside err by CombinedOutput()). It exists because
+// most of this codebase's subprocess helpers use CombinedOutput(), and
+// *exec.ExitError.Stderr is only ever populated by Output() — never by
+// CombinedOutput() or Run(). Passing the caller's own captured output
+// through is the only way the real diagnostic text (the actual rsync/
+// nerdctl/limactl failure reason) reaches the user instead of degrading to
+// the generic "exit status N".
+//
+// Preference order for the diagnostic text: exitErr.Stderr (covers
+// Output()-based callers, where it is already correct) first, then the
+// passed-in output (covers CombinedOutput()-based callers), then finally
+// err.Error() if both are empty. output may be nil for callers that have
+// no captured output to offer (e.g. wrapping an error from a helper that
+// doesn't return subprocess output at all).
 //
 // A nil err always returns nil — a zero exit code is never treated as a
 // failure.
-func WrapExitError(context string, err error) error {
+func WrapExitError(context string, output []byte, err error) error {
 	if err == nil {
 		return nil
 	}
 
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-		stderr := strings.TrimSpace(string(exitErr.Stderr))
-		if stderr == "" {
-			stderr = err.Error()
+		text := strings.TrimSpace(string(exitErr.Stderr))
+		if text == "" {
+			text = strings.TrimSpace(string(output))
 		}
-		return fmt.Errorf("bubble: error: %s: %s (exit code %d)", context, stderr, exitErr.ExitCode())
+		if text == "" {
+			text = err.Error()
+		}
+		return fmt.Errorf("bubble: error: %s: %s (exit code %d)", context, text, exitErr.ExitCode())
 	}
 
 	return fmt.Errorf("bubble: error: %s: %w", context, err)

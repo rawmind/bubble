@@ -60,7 +60,7 @@ const sentinelCheckScript = `if [ -f "` + guestSentinelPath + `" ]; then echo pr
 func checkSentinel(name string) (bool, error) {
 	out, err := runShellExec(name, "sh", "-c", sentinelCheckScript)
 	if err != nil {
-		return false, subprocess.WrapExitError("Failed to check sandbox setup status", err)
+		return false, subprocess.WrapExitError("Failed to check sandbox setup status", out, err)
 	}
 
 	switch strings.TrimSpace(string(out)) {
@@ -126,16 +126,16 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			return err
 		}
 
-		if _, err := runCreate(name, yamlDoc); err != nil {
-			return subprocess.WrapExitError("Failed to create VM", err)
+		if out, err := runCreate(name, yamlDoc); err != nil {
+			return subprocess.WrapExitError("Failed to create VM", out, err)
 		}
-		if _, err := runStart(name, createStartTimeout); err != nil {
-			return subprocess.WrapExitError("Failed to start VM", err)
+		if out, err := runStart(name, createStartTimeout); err != nil {
+			return subprocess.WrapExitError("Failed to start VM", out, err)
 		}
 
 	case stateStopped:
-		if _, err := runStart(name, resumeStartTimeout); err != nil {
-			return subprocess.WrapExitError("Failed to start VM", err)
+		if out, err := runStart(name, resumeStartTimeout); err != nil {
+			return subprocess.WrapExitError("Failed to start VM", out, err)
 		}
 
 	case stateRunning:

@@ -62,7 +62,7 @@ func detectState(name string) (instanceState, string, error) {
 		if errors.As(err, &exitErr) && strings.Contains(string(exitErr.Stderr), "unmatched instances") {
 			return stateNonexistent, "", nil
 		}
-		return "", "", subprocess.WrapExitError("Failed to query VM state", err)
+		return "", "", subprocess.WrapExitError("Failed to query VM state", out, err)
 	}
 
 	var entry limaListEntry

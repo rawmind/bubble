@@ -95,7 +95,7 @@ var runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, std
 
 	homeOut, err := runShellExec(name, "sh", "-c", "echo $HOME")
 	if err != nil {
-		return subprocess.WrapExitError("Failed to resolve sandbox home directory", err)
+		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
 	}
 	guestHome := strings.TrimSpace(string(homeOut))
 	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
@@ -195,22 +195,22 @@ func syncWorkspace(name, projectDir string) error {
 
 	homeOut, err := runShellExec(name, "sh", "-c", "echo $HOME")
 	if err != nil {
-		return subprocess.WrapExitError("Failed to resolve sandbox home directory", err)
+		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
 	}
 	guestHome := strings.TrimSpace(string(homeOut))
 
 	workspaceDest := guestHome + "/" + config.VMWorkspaceDir
 
-	if _, err := runShellExec(name, "mkdir", "-p", workspaceDest); err != nil {
-		return subprocess.WrapExitError("Failed to prepare sandbox workspace directory", err)
+	if out, err := runShellExec(name, "mkdir", "-p", workspaceDest); err != nil {
+		return subprocess.WrapExitError("Failed to prepare sandbox workspace directory", out, err)
 	}
 
 	fmt.Fprintln(os.Stdout, "bubble: info: syncing project into sandbox...")
 
 	excludes := append(append([]string{}, defaultSyncExcludes...), extra...)
 	rsyncArgs := buildRsyncArgs(excludes, projectDir+"/", workspaceDest+"/")
-	if _, err := runShellExec(name, rsyncArgs...); err != nil {
-		return subprocess.WrapExitError("Failed to sync project into sandbox", err)
+	if out, err := runShellExec(name, rsyncArgs...); err != nil {
+		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
 	}
 
 	return nil
@@ -248,17 +248,17 @@ func syncClaudeAuthFile(name string) (string, error) {
 
 	homeOut, err := runShellExec(name, "sh", "-c", "echo $HOME")
 	if err != nil {
-		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", err)
+		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
 	}
 	guestHome := strings.TrimSpace(string(homeOut))
 	guestClaudeJSON := guestHome + "/" + config.VMClaudeAuthFile
 
-	if _, err := runCopy(hostClaudeJSON, name+":"+guestClaudeJSON); err != nil {
-		return "", subprocess.WrapExitError("Failed to copy ~/.claude.json into sandbox", err)
+	if out, err := runCopy(hostClaudeJSON, name+":"+guestClaudeJSON); err != nil {
+		return "", subprocess.WrapExitError("Failed to copy ~/.claude.json into sandbox", out, err)
 	}
 
-	if _, err := runShellExec(name, "chmod", "0600", guestClaudeJSON); err != nil {
-		return "", subprocess.WrapExitError("Failed to set permissions on sandboxed ~/.claude.json copy", err)
+	if out, err := runShellExec(name, "chmod", "0600", guestClaudeJSON); err != nil {
+		return "", subprocess.WrapExitError("Failed to set permissions on sandboxed ~/.claude.json copy", out, err)
 	}
 
 	return guestClaudeJSON, nil
@@ -313,7 +313,7 @@ func checkCredentialReadable(name, vmClaudeJSONPath string) error {
 
 	out, err := runShellExec(name, args...)
 	if err != nil {
-		return subprocess.WrapExitError("Failed to check credential readability", err)
+		return subprocess.WrapExitError("Failed to check credential readability", out, err)
 	}
 
 	output := string(out)
@@ -342,7 +342,7 @@ func ensureShellImage(name string) error {
 
 	msg := strings.ToLower(string(out))
 	if !strings.Contains(msg, "no such object") && !strings.Contains(msg, "no such image") && !strings.Contains(msg, "not found") {
-		return subprocess.WrapExitError("Failed to check bubble-agent image", err)
+		return subprocess.WrapExitError("Failed to check bubble-agent image", out, err)
 	}
 
 	cfg, cfgErr := newShellConfig(name)
@@ -380,7 +380,7 @@ func EnterShell(name, projectDir string) error {
 		if errors.As(err, &exitErr) {
 			return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
 		}
-		return subprocess.WrapExitError("Failed to enter container shell", err)
+		return subprocess.WrapExitError("Failed to enter container shell", nil, err)
 	}
 	return nil
 }
