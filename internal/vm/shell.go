@@ -408,9 +408,31 @@ func EnterShell(name, projectDir string) error {
 	}
 
 	if err := runContainerShell(name, vmClaudeJSONPath, os.Stdin, os.Stdout, os.Stderr); err != nil {
+		// WR-02 (accepted risk): the *exec.ExitError below is
+		// `limactl shell ... -- sudo nerdctl run ...`'s own process exit
+		// code. Unlike the sentinel probe (see sentinelCheckScript's doc
+		// comment in vm.go), there is no clean stdout-marker substitute for
+		// disambiguating an *interactive* session's exit code — the
+		// transport and the user's own in-container command share the same
+		// exit-code channel. A rare transport-level failure (session drop,
+		// VM disappearing mid-session) could in principle surface here and
+		// be silently converted to a SilentExitError with no
+		// "bubble: error:" line at all. This is accepted as a residual risk
+		// of the interactive path: disambiguating further would require
+		// parsing limactl's own stderr for known session-failure text,
+		// which is brittle across limactl versions.
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
+		}
+		// WR-03: runContainerShell's own internal failure paths (e.g.
+		// "Failed to resolve sandbox home directory") already return fully
+		// formatted, "bubble: error: "-prefixed errors. Re-wrapping an
+		// already-prefixed error through WrapExitError here would produce a
+		// doubled "bubble: error: ... bubble: error: ..." message, so pass
+		// it straight through unmodified instead.
+		if strings.HasPrefix(err.Error(), "bubble: error:") {
+			return err
 		}
 		return subprocess.WrapExitError("Failed to enter container shell", nil, err)
 	}

@@ -498,6 +498,48 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 	require.Contains(t, err.Error(), "exec boom")
 }
 
+// TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified proves WR-03:
+// an error already formatted by an inner subprocess.WrapExitError call
+// (e.g. runContainerShell's own "Failed to resolve sandbox home directory"
+// path) is passed straight through by EnterShell instead of being wrapped a
+// second time, which would otherwise produce a doubled "bubble: error: ...
+// bubble: error: ..." message.
+func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	origShell := runContainerShell
+	origExec := runShellExec
+	origCfg := newShellConfig
+	origBuild := runBuildImage
+	t.Cleanup(func() {
+		runContainerShell = origShell
+		runShellExec = origExec
+		newShellConfig = origCfg
+		runBuildImage = origBuild
+	})
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("ok"), nil
+	}
+	newShellConfig = func(name string) (config.Config, error) {
+		return config.Config{}, nil
+	}
+	runBuildImage = func(name string, cfg config.Config) error {
+		t.Fatal("runBuildImage must not be called when image inspect succeeds")
+		return nil
+	}
+
+	innerErr := subprocess.WrapExitError("Failed to resolve sandbox home directory", []byte("boom"), fakeExitError(1))
+	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
+		return innerErr
+	}
+
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
+	require.Error(t, err)
+	require.Equal(t, innerErr.Error(), err.Error(), "an already-prefixed error must pass through unmodified, not be wrapped a second time")
+	require.Equal(t, 1, strings.Count(err.Error(), "bubble: error:"), "the error message must contain exactly one bubble: error: prefix")
+}
+
 func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
