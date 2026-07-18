@@ -6,8 +6,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	"github.com/creack/pty"
+	"golang.org/x/term"
 
 	"bubble/internal/config"
 	"bubble/internal/subprocess"
@@ -16,20 +21,87 @@ import (
 var newShellConfig = config.New
 var runBuildImage = buildImage
 
-var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
-	args := []string{
+// buildContainerRunArgs constructs the limactl/nerdctl argv, in a fixed,
+// deterministic order, for entering the sandbox's interactive container
+// shell. It is pure and side-effect-free: identical inputs always produce
+// identical, order-stable output. No --name flag is ever included (CONT-01
+// adjacency — repeated invocations never collide with a lingering
+// container from an earlier, abnormally-terminated session). The
+// credential mounts (vmClaudePath, vmCursorPath) are always read-only
+// (:ro, D-06); the workspace mount (vmWorkspacePath) is always read-write
+// (D-09 — a disposable VM-local copy, never the host original).
+func buildContainerRunArgs(name, vmClaudePath, vmCursorPath, vmWorkspacePath string) []string {
+	return []string{
 		"shell", name, "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
+		"-v", vmClaudePath + ":/root/.claude:ro",
+		"-v", vmCursorPath + ":/root/.cursor:ro",
+		"-v", vmWorkspacePath + ":/bubble",
+		"-w", "/bubble",
 		"bubble-agent",
 		"bash", "-l",
 	}
+}
 
+// runContainerShell wraps the limactl/nerdctl subprocess chain with
+// pty.Start (D-11), giving the container its own pty session distinct
+// from the host tty — this ensures Ctrl+C only terminates the
+// container's foreground process, never bubble itself (ROADMAP.md
+// success criterion 5). The host terminal is switched to raw mode
+// only after pty.Start succeeds, and is restored via a defer
+// registered on the line immediately following that raw-mode call's
+// success — covering the normal-return, error-return, and
+// panic-during-io.Copy paths alike (D-12, Pitfall 3). SIGWINCH is
+// forwarded into the pty via pty.InheritSize (D-13), including an
+// initial synthetic resize sent before raw mode so the pty inherits
+// the real terminal size from its very first frame.
+var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
+	hostHomeDir, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
+	}
+
+	homeOut, err := runShellExec(name, "sh", "-c", "echo $HOME")
+	if err != nil {
+		return subprocess.WrapExitError("Failed to resolve sandbox home directory", err)
+	}
+	guestHome := strings.TrimSpace(string(homeOut))
+	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
+
+	args := buildContainerRunArgs(name, filepath.Join(hostHomeDir, ".claude"), filepath.Join(hostHomeDir, ".cursor"), vmWorkspacePath)
 	cmd := exec.Command("limactl", args...)
-	cmd.Stdin = stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	return cmd.Run()
+
+	ptmx, err := pty.Start(cmd)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ptmx.Close() }()
+
+	winch := make(chan os.Signal, 1)
+	signal.Notify(winch, syscall.SIGWINCH)
+	go func() {
+		for range winch {
+			_ = pty.InheritSize(os.Stdin, ptmx)
+		}
+	}()
+	winch <- syscall.SIGWINCH
+	defer func() { signal.Stop(winch); close(winch) }()
+
+	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if restoreErr := term.Restore(int(os.Stdin.Fd()), oldState); restoreErr != nil {
+			fmt.Fprintf(os.Stderr, "bubble: warning: failed to restore terminal mode: %v\n", restoreErr)
+		}
+	}()
+
+	go func() { _, _ = io.Copy(ptmx, stdin) }()
+	_, _ = io.Copy(stdout, ptmx)
+
+	return cmd.Wait()
 }
 
 // defaultSyncExcludes is the fixed SYNC-02 default exclude list, in this

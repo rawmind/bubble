@@ -13,6 +13,44 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
+	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+
+	require.Equal(t, []string{
+		"shell", "bubble-x", "--",
+		"sudo", "nerdctl", "run", "--rm", "-it",
+		"--runtime", "runsc",
+		"-v", "/Users/u/.claude:/root/.claude:ro",
+		"-v", "/Users/u/.cursor:/root/.cursor:ro",
+		"-v", "/home/vmuser/workspace:/bubble",
+		"-w", "/bubble",
+		"bubble-agent",
+		"bash", "-l",
+	}, args)
+}
+
+func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
+	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+
+	for _, a := range args {
+		require.NotEqual(t, "--name", a)
+	}
+}
+
+func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
+	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+
+	require.Contains(t, args, "/home/vmuser/workspace:/bubble")
+	require.NotContains(t, args, "/home/vmuser/workspace:/bubble:ro")
+}
+
+func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
+	first := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+	second := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace")
+
+	require.Equal(t, first, second)
+}
+
 func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 	origShell := runContainerShell
 	origExec := runShellExec
