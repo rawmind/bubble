@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"bubble/internal/config"
@@ -190,4 +192,120 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 	err := EnterShell("bubble-testshell-0000000000000000")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check bubble-agent image")
+}
+
+func TestReadBubbleignore_MissingFileReturnsNilNil(t *testing.T) {
+	dir := t.TempDir()
+
+	lines, err := readBubbleignore(dir)
+	require.NoError(t, err)
+	require.Nil(t, lines)
+}
+
+func TestReadBubbleignore_ParsesCommentsAndBlankLines(t *testing.T) {
+	dir := t.TempDir()
+	content := "foo/\n\n# a comment\n  bar.log  \n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".bubbleignore"), []byte(content), 0o644))
+
+	lines, err := readBubbleignore(dir)
+	require.NoError(t, err)
+	require.Equal(t, []string{"foo/", "bar.log"}, lines)
+}
+
+func TestBuildRsyncArgs_DefaultAndExtraExcludes(t *testing.T) {
+	args := buildRsyncArgs([]string{"a/", "b/"}, "/src/", "/dst/")
+	require.Equal(t, []string{"rsync", "-a", "--delete", "--exclude", "a/", "--exclude", "b/", "/src/", "/dst/"}, args)
+}
+
+func TestBuildRsyncArgs_DuplicatePatternPreservedUnchanged(t *testing.T) {
+	args := buildRsyncArgs([]string{"node_modules/", "node_modules/"}, "/src/", "/dst/")
+	require.Equal(t, []string{"rsync", "-a", "--delete", "--exclude", "node_modules/", "--exclude", "node_modules/", "/src/", "/dst/"}, args)
+}
+
+func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	projectDir := t.TempDir()
+
+	var calls [][]string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "mkdir":
+			return []byte(""), nil
+		case len(args) >= 1 && args[0] == "rsync":
+			return []byte(""), nil
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	err := syncWorkspace("bubble-testshell-0000000000000000", projectDir)
+	require.NoError(t, err)
+
+	require.Len(t, calls, 3)
+	require.Equal(t, []string{"sh", "-c", "echo $HOME"}, calls[0])
+	require.Equal(t, []string{"mkdir", "-p", "/home/testuser/workspace"}, calls[1])
+	require.Equal(t, []string{"rsync", "-a", "--delete",
+		"--exclude", "node_modules/", "--exclude", "__pycache__/", "--exclude", ".venv/",
+		"--exclude", "venv/", "--exclude", "dist/", "--exclude", "build/", "--exclude", "target/",
+		"--exclude", ".next/", "--exclude", "vendor/", "--exclude", "*.pyc",
+		projectDir + "/", "/home/testuser/workspace/"}, calls[2])
+}
+
+func TestSyncWorkspace_PrintsSyncBannerOnce(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	projectDir := t.TempDir()
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME" {
+			return []byte("/home/testuser\n"), nil
+		}
+		return []byte(""), nil
+	}
+
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout = w
+	t.Cleanup(func() { os.Stdout = origStdout })
+
+	err = syncWorkspace("bubble-testshell-0000000000000000", projectDir)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	buf := make([]byte, 1024)
+	n, _ := r.Read(buf)
+	output := string(buf[:n])
+
+	require.Equal(t, 1, strings.Count(output, "bubble: info: syncing project into sandbox..."))
+}
+
+func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+
+	projectDir := t.TempDir()
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "mkdir":
+			return []byte(""), nil
+		case len(args) >= 1 && args[0] == "rsync":
+			return []byte("rsync failed"), fakeExitError(23)
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	err := syncWorkspace("bubble-testshell-0000000000000000", projectDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to sync project into sandbox")
 }
