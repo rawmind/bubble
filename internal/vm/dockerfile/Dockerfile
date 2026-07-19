@@ -23,7 +23,6 @@ RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-reco
 # intentionally updating.
 RUN npm install -g @anthropic-ai/claude-code
 ENV BUBBLE_DIR="/bubble"
-RUN useradd -m -s /bin/bash $RUN_USER
 ENV PATH="/root/.cursor/bin:/root/.local/bin:$PATH"
 #RUN command -v cursor-agent && cursor-agent --version
 RUN command -v claude && claude --version
