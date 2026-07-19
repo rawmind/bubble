@@ -72,6 +72,15 @@ func TestProvisionScript_LoopbackPluginIsPrepended(t *testing.T) {
 	require.Contains(t, provisionScript, `[{"type":"loopback"}] + .plugins`)
 }
 
+// TestProvisionScript_CreatesVMNativeClaudeJSONFile proves the embedded
+// provision script (sourced via go:embed from setup.sh) genuinely contains
+// the new idempotency-guarded /root/.claude.json file-creation block
+// (G-03-21) — not merely present on disk.
+func TestProvisionScript_CreatesVMNativeClaudeJSONFile(t *testing.T) {
+	require.Contains(t, provisionScript, "/root/.claude.json")
+	require.Contains(t, provisionScript, "if [ ! -f /root/.claude.json ]; then")
+}
+
 // parseLimaMemoryBytes parses a Lima Memory string (e.g. "29491MiB") into a
 // byte count, using the same GiB/MiB/KiB unit conversion Lima itself
 // performs. Suffixes are checked longest-first ("GiB"/"MiB"/"KiB" before the
