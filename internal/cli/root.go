@@ -6,9 +6,10 @@ var rootCmd = &cobra.Command{
 	Short: "Isolated AI agent sandboxes via Lima VM + gVisor",
 	Long: `bubble spins up isolated AI agent sandboxes using Lima VM + gVisor containers.
 
+	[Host] => [Lima VM] => [gVisor container] => [your code here]
+
 It rsyncs your current project into the sandbox, mounts your host
-credentials, and drops you into a shell where Claude Code and Cursor Agent
-are ready to run — with zero changes landing on the host until you
+credentials, and drops you into a shell with zero changes landing on the host until you
 explicitly export a patch.
 
 Run "bubble shell" from any project directory to get started.`,
