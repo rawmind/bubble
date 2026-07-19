@@ -23,6 +23,8 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 		"shell", "bubble-x", "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
+		"--security-opt=no-new-privileges",
+		"--user", "root",
 		"-v", "/root/.claude:/root/.claude",
 		"-v", "/root/.cursor:/root/.cursor",
 		"-v", "/root/.claude.json:/root/.claude.json",
