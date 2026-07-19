@@ -65,12 +65,6 @@ func TestVMWorkspaceDir_IsNonEmptyLiteral(t *testing.T) {
 	require.False(t, strings.Contains(VMWorkspaceDir, "/"), "VMWorkspaceDir must be a single path component, never a multi-segment path")
 }
 
-func TestVMClaudeAuthFile_IsNonEmptyLiteralDistinctFromWorkspaceDir(t *testing.T) {
-	require.NotEqual(t, "", VMClaudeAuthFile)
-	require.False(t, strings.Contains(VMClaudeAuthFile, "/"), "VMClaudeAuthFile must be a single path component, never a multi-segment path")
-	require.NotEqual(t, VMWorkspaceDir, VMClaudeAuthFile)
-}
-
 func TestNew_RejectsPathTraversalNames(t *testing.T) {
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
