@@ -53,7 +53,7 @@ type limaMountEntry struct {
 // internal/vm/shell.go's buildContainerRunArgs, never derived from any
 // host path.
 type limaConfig struct {
-	Base       []string             `yaml:"base,omitempty"` // e.g. ["template:default"] to inherit images/mounts/etc.
+	Base       []string             `yaml:"base,omitempty"` // e.g. ["template:_images/ubuntu"] — the OS image manifest only, deliberately never "template:default" (see buildLimaConfig's own doc comment)
 	CPUs       int                  `yaml:"cpus"`
 	Memory     string               `yaml:"memory"` // e.g. "29491MiB" — always a whole-MiB integer so the parsed byte count is guaranteed an exact multiple of 1 MiB, which Apple's Virtualization.framework requires (VZErrorDomain Code=2 otherwise — see 02-UAT.md gaps G-02-1/G-02-2)
 	Disk       string               `yaml:"disk,omitempty"`
@@ -85,9 +85,28 @@ func memoryMiBString(memGiB float64) string {
 func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjectPath string, outputDir string) ([]byte, error) {
 	memoryStr := memoryMiBString(memGiB)
 	cfg := limaConfig{
-		Base:   []string{"template:default"},
+		// "template:_images/ubuntu", never "template:default": Lima's
+		// "template:default" is itself base:-composed from
+		// "template:_images/ubuntu" (the OS image manifest) PLUS
+		// "template:_default/mounts" (an implicit, unwritable "~" mount).
+		// Lima merges base: templates by concatenating list fields, so
+		// pulling in "template:default" for its images also silently drags
+		// in that "~" mount — which sits as a read-only ancestor directly
+		// above the writable outputDir mount below (outputDir always lives
+		// under the user's home directory). A writable mount nested under a
+		// read-only parent is unreliable with vz+virtiofs on macOS (Lima
+		// reports the mount as "rw" but writes fail with "Read-only file
+		// system" — https://github.com/lima-vm/lima/issues/873,
+		// https://github.com/lima-vm/lima/issues/2437; discovered live
+		// during this phase's 04-03 human-verify checkpoint). Depending on
+		// the narrower "template:_images/ubuntu" fragment gets the identical
+		// image manifest with zero inherited mounts, so this file's own two
+		// explicit Mounts entries below are the only mounts Lima ever
+		// applies — finally fully realizing D-01/D-02's original intent
+		// ("never relies on template:default's inherited mounts").
+		Base:   []string{"template:_images/ubuntu"},
 		CPUs:   cpus,
-		Disk:  "20GiB",
+		Disk:   "20GiB",
 		Memory: memoryStr,
 		Containerd: limaContainerd{
 			System: true,

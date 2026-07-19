@@ -21,7 +21,8 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 	var cfg limaConfig
 	require.NoError(t, yaml.Unmarshal(out, &cfg))
 
-	require.Equal(t, []string{"template:default"}, cfg.Base)
+	require.Equal(t, []string{"template:_images/ubuntu"}, cfg.Base,
+		"must never be template:default — it silently drags in an implicit read-only \"~\" mount via template:_default/mounts, which breaks the writable output mount nested under it (Lima issues #873, #2437)")
 	require.Equal(t, 9, cfg.CPUs)
 	require.Equal(t, "29491MiB", cfg.Memory)
 	require.True(t, cfg.Containerd.System)
