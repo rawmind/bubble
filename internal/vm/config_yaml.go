@@ -2,7 +2,6 @@ package vm
 
 import (
 	"fmt"
-	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 )
@@ -43,10 +42,13 @@ type limaMountEntry struct {
 }
 
 // limaConfig is the (deliberately minimal) subset of Lima's instance
-// config schema bubble needs. This phase adds exactly three always-present,
-// read-only mounts — the project directory, ~/.claude, and ~/.cursor
-// (D-01/D-02/D-05/D-06) — each scoped to the exact resolved absolute path
-// needed, never a broader path.
+// config schema bubble needs. buildLimaConfig declares exactly one
+// always-present, read-only mount — the project directory (D-01/D-02).
+// ~/.claude and ~/.cursor are no longer host-mounted at all as of this
+// plan's VM-native credential architecture: they are created once by
+// provisioning (internal/vm/provision/setup.sh) and bind-mounted
+// read-write from fixed VM-local paths by internal/vm/shell.go's
+// buildContainerRunArgs, never derived from any host path.
 type limaConfig struct {
 	Base       []string             `yaml:"base,omitempty"` // e.g. ["template:default"] to inherit images/mounts/etc.
 	CPUs       int                  `yaml:"cpus"`
@@ -76,7 +78,7 @@ func memoryMiBString(memGiB float64) string {
 	return fmt.Sprintf("%dMiB", memMiB)
 }
 
-func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjectPath string, hostHomeDir string) ([]byte, error) {
+func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjectPath string) ([]byte, error) {
 	memoryStr := memoryMiBString(memGiB)
 	cfg := limaConfig{
 		Base:   []string{"template:default"},
@@ -99,8 +101,6 @@ func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjec
 		},
 		Mounts: []limaMountEntry{
 			{Location: absProjectPath, Writable: false},
-			{Location: filepath.Join(hostHomeDir, ".claude"), Writable: false},
-			{Location: filepath.Join(hostHomeDir, ".cursor"), Writable: false},
 		},
 	}
 

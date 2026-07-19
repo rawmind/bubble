@@ -15,7 +15,7 @@ import (
 // the probe script from the embedded probeScript var (not the function's
 // parameters).
 func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
-	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project", "/Users/testuser")
+	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project")
 	require.NoError(t, err)
 
 	var cfg limaConfig
@@ -38,8 +38,6 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 
 	require.Equal(t, []limaMountEntry{
 		{Location: "/Users/testuser/project", Writable: false},
-		{Location: "/Users/testuser/.claude", Writable: false},
-		{Location: "/Users/testuser/.cursor", Writable: false},
 	}, cfg.Mounts)
 }
 
@@ -47,7 +45,7 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 // buildLimaConfig produces is read-only (D-06) — never writable — for any
 // absProjectPath/hostHomeDir input.
 func TestBuildLimaConfig_MountsAreAlwaysWritableFalse(t *testing.T) {
-	out, err := buildLimaConfig(4, 8.0, "sample-script-text", "/tmp/some-project", "/tmp/some-home")
+	out, err := buildLimaConfig(4, 8.0, "sample-script-text", "/tmp/some-project")
 	require.NoError(t, err)
 
 	var cfg limaConfig
@@ -121,7 +119,7 @@ func TestBuildLimaConfig_MemoryIsExactMiBMultiple(t *testing.T) {
 
 	for _, memGiB := range memGiBValues {
 		t.Run(fmt.Sprintf("%.3fGiB", memGiB), func(t *testing.T) {
-			out, err := buildLimaConfig(4, memGiB, "sample-script-text", "/tmp/proj", "/tmp/home")
+			out, err := buildLimaConfig(4, memGiB, "sample-script-text", "/tmp/proj")
 			require.NoError(t, err)
 
 			var cfg limaConfig

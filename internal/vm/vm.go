@@ -116,12 +116,7 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			return err
 		}
 
-		hostHomeDir, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
-		}
-
-		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, hostHomeDir)
+		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir)
 		if err != nil {
 			return err
 		}

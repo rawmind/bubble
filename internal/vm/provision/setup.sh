@@ -36,5 +36,12 @@ if ! jq -e '[.plugins[].type] | index("loopback")' "$CONFLIST" >/dev/null; then
   jq '.plugins = ([{"type":"loopback"}] + .plugins)' "$CONFLIST.bak" | tee "$CONFLIST" >/dev/null
 fi
 
+# --- VM-native credential directories for bubble shell's auth model ---
+# Created once, root-owned, mode 0700 — never synced from the host. Every
+# container bind-mounts these read-write, so `claude login`/`cursor login`
+# run inside a `bubble shell` session persists for this VM's lifetime,
+# shared across every future container spun from it.
+mkdir -p -m 0700 /root/.claude /root/.cursor
+
 mkdir -p /var/lib/bubble
 touch /var/lib/bubble/.setup-complete
