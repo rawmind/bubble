@@ -3,6 +3,7 @@
 # deliberately (`docker pull node:24-bookworm-slim && docker inspect
 # --format='{{index .RepoDigests 0}}' node:24-bookworm-slim`) when
 # intentionally updating the base image.
+ARG RUN_USER
 ARG BUBBLE_BASE_IMAGE=node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
 FROM $BUBBLE_BASE_IMAGE
 RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
@@ -22,6 +23,7 @@ RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-reco
 # intentionally updating.
 RUN npm install -g @anthropic-ai/claude-code
 ENV BUBBLE_DIR="/bubble"
+RUN useradd -m -s /bin/bash $RUN_USER
 ENV PATH="/root/.cursor/bin:/root/.local/bin:$PATH"
 #RUN command -v cursor-agent && cursor-agent --version
 RUN command -v claude && claude --version
