@@ -53,6 +53,7 @@ type limaConfig struct {
 	Base       []string             `yaml:"base,omitempty"` // e.g. ["template:default"] to inherit images/mounts/etc.
 	CPUs       int                  `yaml:"cpus"`
 	Memory     string               `yaml:"memory"` // e.g. "29491MiB" — always a whole-MiB integer so the parsed byte count is guaranteed an exact multiple of 1 MiB, which Apple's Virtualization.framework requires (VZErrorDomain Code=2 otherwise — see 02-UAT.md gaps G-02-1/G-02-2)
+	Disk       string               `yaml:"disk,omitempty"`
 	Containerd limaContainerd       `yaml:"containerd"`
 	Provision  []limaProvisionEntry `yaml:"provision"`
 	Probes     []limaProbeEntry     `yaml:"probes"`
@@ -83,6 +84,7 @@ func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjec
 	cfg := limaConfig{
 		Base:   []string{"template:default"},
 		CPUs:   cpus,
+		Disk:  "20GiB",
 		Memory: memoryStr,
 		Containerd: limaContainerd{
 			System: true,
