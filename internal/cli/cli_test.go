@@ -72,6 +72,7 @@ func TestRootCmd_BareInvocationAndHelpAreIdentical(t *testing.T) {
 	// body; Short only appears in a parent's "Available Commands" listing.
 	require.Contains(t, bareOut, rootCmd.Long)
 	require.Contains(t, bareOut, shellCmd.Short, "root help must list the shell subcommand (via its Short text in Available Commands)")
+	require.Contains(t, bareOut, exportCmd.Short, "root help must list the export subcommand (via its Short text in Available Commands)")
 }
 
 // TestShellHelp_DistinctFromRoot proves `bubble shell --help` prints its
@@ -161,4 +162,64 @@ func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
 	_, err := execRoot(t, []string{"shell"})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "attach failed")
+}
+
+// TestExportHelp_DistinctFromRoot proves `bubble export --help` prints its
+// own, independent usage text rather than falling back to root's.
+func TestExportHelp_DistinctFromRoot(t *testing.T) {
+	out, err := execRoot(t, []string{"export", "--help"})
+	require.NoError(t, err)
+
+	require.Contains(t, out, exportCmd.Long)
+	require.NotContains(t, out, rootCmd.Long, "export --help must not echo root's Long description")
+}
+
+func TestExportCmd_InvokesExportChangesWithResolvedNameAndCfg(t *testing.T) {
+	origPreflight, origNewConfig, origExport := checkPreflight, newConfig, exportChanges
+	t.Cleanup(func() {
+		checkPreflight, newConfig, exportChanges = origPreflight, origNewConfig, origExport
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+
+	var exportedName string
+	var exportedProjectDir string
+	exportChanges = func(name string, cfg config.Config, projectDir string) error {
+		exportedName = name
+		exportedProjectDir = projectDir
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"export"})
+	require.NoError(t, err)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	expectedName, err := naming.Name(cwd)
+	require.NoError(t, err)
+
+	require.Equal(t, expectedName, exportedName)
+	require.Equal(t, cwd, exportedProjectDir)
+}
+
+func TestExportCmd_PropagatesExportChangesError(t *testing.T) {
+	origPreflight, origNewConfig, origExport := checkPreflight, newConfig, exportChanges
+	t.Cleanup(func() {
+		checkPreflight, newConfig, exportChanges = origPreflight, origNewConfig, origExport
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	exportChanges = func(name string, cfg config.Config, projectDir string) error {
+		return errors.New("export failed")
+	}
+
+	_, err := execRoot(t, []string{"export"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "export failed")
 }

@@ -26,4 +26,5 @@ func Execute() error {
 
 func init() {
 	rootCmd.AddCommand(shellCmd)
+	rootCmd.AddCommand(exportCmd)
 }
