@@ -2,10 +2,12 @@ package vm
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
 
+	"bubble/internal/config"
 	"bubble/internal/subprocess"
 )
 
@@ -112,4 +114,95 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD string) []
 		"bubble-agent",
 		"sh", "-c", script,
 	}
+}
+
+// resolveGuestHome resolves the sandbox's own guest-side $HOME via a fixed,
+// non-interpolated probe script, mirroring runContainerShell/syncWorkspace's
+// existing inline probe (shell.go) as a small, reusable helper for this
+// file's own call site — shell.go's two existing literal copies are left
+// untouched.
+func resolveGuestHome(name string) (string, error) {
+	out, err := runShellExec(name, "sh", "-c", "echo $HOME")
+	if err != nil {
+		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", out, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// ensureExistingVM is an overridable package-level var wrapping the Plan
+// 04-01 EnsureExisting function, matching this file's own
+// checkHostGitAvailable/lookupHostGit var-based pattern and this
+// codebase's universal "always call through a package-level var"
+// testability convention.
+var ensureExistingVM = EnsureExisting
+
+// ExportChanges is the top-level, non-interactive orchestrator for
+// `bubble export` (D-00/D-01/D-03). It deliberately never calls
+// syncWorkspace — D-00 forbids it, since syncWorkspace's --delete rsync
+// would clobber the in-VM changes this function exists to export. It also
+// deliberately performs no git-repository-root detection for projectDir:
+// if the container's own git commands fail because projectDir (or its
+// rsynced VM copy) is not a git repository root, that failure surfaces
+// verbatim through this function's WrapExitError path below, which is
+// accepted as sufficiently actionable (04-RESEARCH.md Pitfall 5, Open
+// Question 2 — not a new detection mechanism, matches the "Low-Medium
+// complexity" scope).
+func ExportChanges(name string, cfg config.Config, projectDir string) error {
+	if err := checkHostGitAvailable(); err != nil {
+		return err
+	}
+
+	if err := ensureExistingVM(name, cfg); err != nil {
+		return err
+	}
+
+	if err := ensureShellImage(name); err != nil {
+		return err
+	}
+
+	hostHEAD, err := hostGitHEAD(projectDir)
+	if err != nil {
+		return err
+	}
+
+	guestHome, err := resolveGuestHome(name)
+	if err != nil {
+		return err
+	}
+	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
+
+	out, err := runShellExec(name, buildExportContainerArgs(vmWorkspacePath, cfg.OutputDir(), hostHEAD)...)
+	if err != nil {
+		if strings.Contains(string(out), headMismatchMarker) {
+			return fmt.Errorf(
+				"bubble: error: sandbox HEAD does not match host HEAD (%s) — re-run `bubble shell` to resync the workspace onto the host's current HEAD, or check out the matching commit on the host, before retrying: %s",
+				hostHEAD, strings.TrimSpace(string(out)),
+			)
+		}
+		return subprocess.WrapExitError("Failed to export changes", out, err)
+	}
+
+	var untracked []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			untracked = append(untracked, line)
+		}
+	}
+	if len(untracked) > 0 {
+		fmt.Fprintf(os.Stderr, "bubble: warning: %d untracked file(s) were not included in the exported patch (never staged with git add): %s\n",
+			len(untracked), strings.Join(untracked, ", "))
+	}
+
+	info, statErr := os.Stat(cfg.PatchFilePath())
+	if statErr != nil {
+		return fmt.Errorf("bubble: error: exported patch file could not be verified: %w", statErr)
+	}
+
+	if info.Size() == 0 {
+		fmt.Fprintf(os.Stdout, "bubble: info: no changes found to export — an empty patch was written to %s\n", cfg.PatchFilePath())
+	} else {
+		fmt.Fprintf(os.Stdout, "bubble: info: changes exported to %s\n", cfg.PatchFilePath())
+	}
+
+	return nil
 }

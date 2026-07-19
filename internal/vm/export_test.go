@@ -2,9 +2,14 @@ package vm
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"bubble/internal/config"
 )
 
 // TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag proves the
@@ -192,4 +197,272 @@ func TestCheckHostGitAvailable_FoundReturnsNil(t *testing.T) {
 	}
 
 	require.NoError(t, checkHostGitAvailable())
+}
+
+// exportTestConfig returns a real, temp-dir-backed config.Config with its
+// OutputDir already created, for ExportChanges tests.
+func exportTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	cfg, err := config.New("bubble-exporttest-0000000000000000")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(cfg.OutputDir(), 0o755))
+	return cfg
+}
+
+// restoreExportChangesVars snapshots every overridable package-level var
+// ExportChanges touches, restoring them via t.Cleanup, following
+// vm_test.go's restoreEnsureVars convention.
+func restoreExportChangesVars(t *testing.T) {
+	t.Helper()
+	origLookup := lookupHostGit
+	origRevParse := runHostGitRevParse
+	origEnsureExisting := ensureExistingVM
+	origShellExec := runShellExec
+	origNewShellConfig := newShellConfig
+	origRunBuildImage := runBuildImage
+	t.Cleanup(func() {
+		lookupHostGit = origLookup
+		runHostGitRevParse = origRevParse
+		ensureExistingVM = origEnsureExisting
+		runShellExec = origShellExec
+		newShellConfig = origNewShellConfig
+		runBuildImage = origRunBuildImage
+	})
+}
+
+// newRoutingShellExec returns a fake runShellExec that recognizes this
+// file's three call shapes (ensureShellImage's image-inspect probe,
+// resolveGuestHome's $HOME probe, and the export container run itself) and
+// routes the export container run to (exportOut, exportErr). Every call's
+// args are appended to *calls for later inspection (e.g. proving rsync is
+// never invoked).
+func newRoutingShellExec(exportOut []byte, exportErr error, calls *[][]string) func(name string, args ...string) ([]byte, error) {
+	return func(name string, args ...string) ([]byte, error) {
+		*calls = append(*calls, append([]string{}, args...))
+		switch {
+		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "image":
+			return nil, nil
+		case len(args) == 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/wanderer\n"), nil
+		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "run":
+			return exportOut, exportErr
+		default:
+			return nil, fmt.Errorf("unexpected runShellExec call: %v", args)
+		}
+	}
+}
+
+// captureOutput redirects os.Stdout/os.Stderr for the duration of fn,
+// returning what was written to each as strings.
+func captureOutput(t *testing.T, fn func()) (stdout, stderr string) {
+	t.Helper()
+	origOut, origErr := os.Stdout, os.Stderr
+	rOut, wOut, err := os.Pipe()
+	require.NoError(t, err)
+	rErr, wErr, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout, os.Stderr = wOut, wErr
+	defer func() { os.Stdout, os.Stderr = origOut, origErr }()
+
+	fn()
+
+	require.NoError(t, wOut.Close())
+	require.NoError(t, wErr.Close())
+	outBytes, _ := io.ReadAll(rOut)
+	errBytes, _ := io.ReadAll(rErr)
+	return string(outBytes), string(errBytes)
+}
+
+// TestExportChanges_HostGitUnavailableReturnsImmediately covers: a failed
+// checkHostGitAvailable (simulated via lookupHostGit) returns immediately,
+// never calling ensureExistingVM, hostGitHEAD (runHostGitRevParse), or
+// runShellExec (which backs ensureShellImage/resolveGuestHome/the export
+// container run).
+func TestExportChanges_HostGitUnavailableReturnsImmediately(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "", errors.New("not found") }
+
+	ensureExistingCalls := 0
+	ensureExistingVM = func(name string, cfg config.Config) error { ensureExistingCalls++; return nil }
+
+	shellExecCalls := 0
+	runShellExec = func(name string, args ...string) ([]byte, error) { shellExecCalls++; return nil, nil }
+
+	revParseCalls := 0
+	runHostGitRevParse = func(projectDir string) ([]byte, error) { revParseCalls++; return nil, nil }
+
+	err := ExportChanges("sandbox", cfg, "/some/project")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "git not found on PATH")
+	require.Equal(t, 0, ensureExistingCalls)
+	require.Equal(t, 0, shellExecCalls)
+	require.Equal(t, 0, revParseCalls)
+}
+
+// TestExportChanges_EnsureExistingFailureReturnsImmediately covers: a
+// failed ensureExistingVM returns that error immediately, never calling
+// hostGitHEAD (runHostGitRevParse) or runShellExec (which backs
+// ensureShellImage/resolveGuestHome/the export container run).
+func TestExportChanges_EnsureExistingFailureReturnsImmediately(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+
+	wantErr := errors.New("bubble: error: no sandbox found for this project")
+	ensureExistingVM = func(name string, cfg config.Config) error { return wantErr }
+
+	shellExecCalls := 0
+	runShellExec = func(name string, args ...string) ([]byte, error) { shellExecCalls++; return nil, nil }
+	revParseCalls := 0
+	runHostGitRevParse = func(projectDir string) ([]byte, error) { revParseCalls++; return nil, nil }
+
+	err := ExportChanges("sandbox", cfg, "/some/project")
+	require.ErrorIs(t, err, wantErr)
+	require.Equal(t, 0, shellExecCalls)
+	require.Equal(t, 0, revParseCalls)
+}
+
+// TestExportChanges_HeadMismatchNeverWritesPatchFile covers D-03: a
+// HEAD-mismatch marker in runShellExec's captured output (plus a non-nil
+// error) produces a "bubble: error:" prefixed error mentioning the
+// mismatch and instructing the user to re-run `bubble shell`, and never
+// writes/truncates/deletes the pre-existing patch file.
+func TestExportChanges_HeadMismatchNeverWritesPatchFile(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	preSeeded := []byte("pre-existing patch content")
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), preSeeded, 0o644))
+
+	mismatchOut := []byte(headMismatchMarker + ": container=aaaa host=bbbb")
+	var calls [][]string
+	runShellExec = newRoutingShellExec(mismatchOut, errors.New("exit status 17"), &calls)
+
+	err := ExportChanges("sandbox", cfg, "/some/project")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "bubble: error:")
+	require.Contains(t, err.Error(), "does not match")
+	require.Contains(t, err.Error(), "bubble shell")
+
+	after, readErr := os.ReadFile(cfg.PatchFilePath())
+	require.NoError(t, readErr)
+	require.Equal(t, preSeeded, after, "HEAD mismatch must never write/truncate/delete a pre-existing patch file")
+}
+
+// TestExportChanges_GenericRunShellExecFailureWrapped covers: a
+// runShellExec failure whose output does NOT contain the HEAD-mismatch
+// marker is wrapped via subprocess.WrapExitError with context "Failed to
+// export changes".
+func TestExportChanges_GenericRunShellExecFailureWrapped(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	var calls [][]string
+	runShellExec = newRoutingShellExec([]byte("some unrelated failure"), errors.New("exit status 1"), &calls)
+
+	err := ExportChanges("sandbox", cfg, "/some/project")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to export changes")
+}
+
+// TestExportChanges_SuccessWithUntrackedFilesPrintsWarning covers D-01: a
+// successful export whose captured output lists untracked file paths
+// prints a warning mentioning every path and returns nil.
+func TestExportChanges_SuccessWithUntrackedFilesPrintsWarning(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("diff --git a/foo b/foo\n"), 0o644))
+
+	untrackedOut := []byte("path/one.txt\npath/two.txt\n")
+	var calls [][]string
+	runShellExec = newRoutingShellExec(untrackedOut, nil, &calls)
+
+	var callErr error
+	_, stderr := captureOutput(t, func() {
+		callErr = ExportChanges("sandbox", cfg, "/some/project")
+	})
+
+	require.NoError(t, callErr)
+	require.Contains(t, stderr, "path/one.txt")
+	require.Contains(t, stderr, "path/two.txt")
+}
+
+// TestExportChanges_EmptyDiffPrintsNoChangesMessage covers ROADMAP.md
+// success criterion 3: an empty diff still writes a 0-byte patch file and
+// prints a clear, non-error "no changes" message, returning nil.
+func TestExportChanges_EmptyDiffPrintsNoChangesMessage(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte{}, 0o644))
+
+	var calls [][]string
+	runShellExec = newRoutingShellExec([]byte(""), nil, &calls)
+
+	var callErr error
+	stdout, _ := captureOutput(t, func() {
+		callErr = ExportChanges("sandbox", cfg, "/some/project")
+	})
+
+	require.NoError(t, callErr)
+	require.Contains(t, stdout, "no changes")
+}
+
+// TestExportChanges_NeverInvokesRsync drives the full happy path (all
+// dependencies overridden to succeed) and asserts none of the captured
+// runShellExec call argument slices contain "rsync" anywhere — proving
+// syncWorkspace's rsync path (D-00) is never reached by ExportChanges.
+func TestExportChanges_NeverInvokesRsync(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("diff --git a/foo b/foo\n"), 0o644))
+
+	var calls [][]string
+	runShellExec = newRoutingShellExec([]byte(""), nil, &calls)
+
+	err := ExportChanges("sandbox", cfg, "/some/project")
+	require.NoError(t, err)
+
+	for _, c := range calls {
+		for _, a := range c {
+			require.NotContains(t, a, "rsync")
+		}
+	}
 }
