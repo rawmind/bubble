@@ -29,6 +29,7 @@ type Config struct {
 	BaseDir string
 	SandboxDir string
 	Debug bool
+	ContainerdUser string
 }
 
 func BaseDir() (string, error) {
@@ -54,6 +55,7 @@ func New(name string) (Config, error) {
 		BaseDir:    base,
 		SandboxDir: filepath.Join(base, "sandboxes", name),
 		Debug:      os.Getenv("BUBBLE_DEBUG") != "",
+		ContainerdUser: "wanderer",
 	}, nil
 }
 
