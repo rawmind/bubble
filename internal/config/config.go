@@ -66,3 +66,20 @@ func New(name string) (Config, error) {
 func (c Config) ImageBuiltMarkerPath() string {
 	return filepath.Join(c.SandboxDir, "image-built")
 }
+
+// OutputDir returns the host-side directory `bubble export` writes its
+// patch file into for this sandbox. It performs no I/O — callers are
+// responsible for creating it (e.g. via os.MkdirAll) before relying on its
+// existence. The returned path is fixed and deterministic for a given
+// Config — repeated calls always return the same value.
+func (c Config) OutputDir() string {
+	return filepath.Join(c.BaseDir, "output", c.Name)
+}
+
+// PatchFilePath returns the host-side path `bubble export` writes its patch
+// file to — a fixed, always-overwritten path, never timestamped or
+// versioned. It performs no I/O — callers are responsible for creating the
+// containing directory (see OutputDir) before writing to it.
+func (c Config) PatchFilePath() string {
+	return filepath.Join(c.OutputDir(), "changes.patch")
+}

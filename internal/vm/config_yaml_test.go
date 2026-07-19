@@ -15,7 +15,7 @@ import (
 // the probe script from the embedded probeScript var (not the function's
 // parameters).
 func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
-	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project")
+	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project", "/Users/testuser/project/output")
 	require.NoError(t, err)
 
 	var cfg limaConfig
@@ -38,23 +38,30 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 
 	require.Equal(t, []limaMountEntry{
 		{Location: "/Users/testuser/project", Writable: false},
+		{Location: "/Users/testuser/project/output", Writable: true},
 	}, cfg.Mounts)
 }
 
-// TestBuildLimaConfig_MountsAreAlwaysWritableFalse proves every Lima mount
-// buildLimaConfig produces is read-only (D-06) — never writable — for any
-// absProjectPath/hostHomeDir input.
-func TestBuildLimaConfig_MountsAreAlwaysWritableFalse(t *testing.T) {
-	out, err := buildLimaConfig(4, 8.0, "sample-script-text", "/tmp/some-project")
+// TestBuildLimaConfig_OnlyOutputMountIsWritable proves buildLimaConfig
+// produces exactly two mounts in a fixed order: the project mount stays
+// read-only (D-06's original invariant), and the new output-directory
+// mount is the codebase's one deliberate, narrow exception to that
+// invariant (D-02) — not a silent regression back to "everything
+// writable".
+func TestBuildLimaConfig_OnlyOutputMountIsWritable(t *testing.T) {
+	absProjectPath := "/tmp/some-project"
+	outputDir := "/tmp/some-output"
+	out, err := buildLimaConfig(4, 8.0, "sample-script-text", absProjectPath, outputDir)
 	require.NoError(t, err)
 
 	var cfg limaConfig
 	require.NoError(t, yaml.Unmarshal(out, &cfg))
 
-	require.NotEmpty(t, cfg.Mounts)
-	for _, m := range cfg.Mounts {
-		require.False(t, m.Writable, "mount %q must never be writable (D-06)", m.Location)
-	}
+	require.Len(t, cfg.Mounts, 2)
+	require.Equal(t, absProjectPath, cfg.Mounts[0].Location)
+	require.False(t, cfg.Mounts[0].Writable, "the project mount must remain read-only (D-06)")
+	require.Equal(t, outputDir, cfg.Mounts[1].Location)
+	require.True(t, cfg.Mounts[1].Writable, "the output mount must be writable — the one deliberate exception to D-06 (D-02)")
 }
 
 // TestProvisionScript_TargetsCorrectedCNIPath proves the embedded
@@ -128,7 +135,7 @@ func TestBuildLimaConfig_MemoryIsExactMiBMultiple(t *testing.T) {
 
 	for _, memGiB := range memGiBValues {
 		t.Run(fmt.Sprintf("%.3fGiB", memGiB), func(t *testing.T) {
-			out, err := buildLimaConfig(4, memGiB, "sample-script-text", "/tmp/proj")
+			out, err := buildLimaConfig(4, memGiB, "sample-script-text", "/tmp/proj", "/tmp/output")
 			require.NoError(t, err)
 
 			var cfg limaConfig

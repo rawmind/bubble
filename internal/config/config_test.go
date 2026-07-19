@@ -60,6 +60,34 @@ func TestConfig_ImageBuiltMarkerPath(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "ImageBuiltMarkerPath must not create the marker file as a side effect")
 }
 
+func TestConfig_OutputDir(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	cfg, err := New("bubble-myproj-abc123")
+	require.NoError(t, err)
+
+	require.Equal(t, filepath.Join(cfg.BaseDir, "output", cfg.Name), cfg.OutputDir())
+
+	_, statErr := os.Stat(cfg.OutputDir())
+	require.Error(t, statErr)
+	require.True(t, os.IsNotExist(statErr), "OutputDir must not create the directory as a side effect")
+}
+
+func TestConfig_PatchFilePath(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	cfg, err := New("bubble-myproj-abc123")
+	require.NoError(t, err)
+
+	require.Equal(t, filepath.Join(cfg.OutputDir(), "changes.patch"), cfg.PatchFilePath())
+
+	_, statErr := os.Stat(cfg.PatchFilePath())
+	require.Error(t, statErr)
+	require.True(t, os.IsNotExist(statErr), "PatchFilePath must not create the file as a side effect")
+}
+
 func TestVMWorkspaceDir_IsNonEmptyLiteral(t *testing.T) {
 	require.NotEqual(t, "", VMWorkspaceDir)
 	require.False(t, strings.Contains(VMWorkspaceDir, "/"), "VMWorkspaceDir must be a single path component, never a multi-segment path")

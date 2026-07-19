@@ -116,7 +116,7 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			return err
 		}
 
-		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir)
+		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, cfg.OutputDir())
 		if err != nil {
 			return err
 		}
