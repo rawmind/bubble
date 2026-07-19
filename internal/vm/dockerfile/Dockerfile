@@ -3,7 +3,8 @@
 # deliberately (`docker pull node:24-bookworm-slim && docker inspect
 # --format='{{index .RepoDigests 0}}' node:24-bookworm-slim`) when
 # intentionally updating the base image.
-FROM node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
+ARG BUBBLE_BASE_IMAGE=node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
+FROM $BUBBLE_BASE_IMAGE
 RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
   git curl ripgrep vim-tiny ca-certificates bash unzip iproute2 \
   && rm -rf /var/lib/apt/lists/*
