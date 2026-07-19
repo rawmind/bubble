@@ -16,256 +16,15 @@ import (
 	"golang.org/x/term"
 )
 
-// TestSyncClaudeAuthFile_MissingHostFileReturnsEmptyPathNoError proves a
-// missing host ~/.claude.json is not an error and never calls runCopy — the
-// live-copy path is only ever entered when the host file is present.
-// runShellExec IS called in this case (best-effort stale-copy cleanup, see
-// TestSyncClaudeAuthFile_MissingHostFileCleansUpStaleGuestCopy for CR-02
-// coverage of that specific behavior).
-func TestSyncClaudeAuthFile_MissingHostFileReturnsEmptyPathNoError(t *testing.T) {
-	origExec := runShellExec
-	origCopy := runCopy
-	t.Cleanup(func() {
-		runShellExec = origExec
-		runCopy = origCopy
-	})
-
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("/home/testuser\n"), nil
-	}
-	runCopy = func(src, dst string) ([]byte, error) {
-		t.Fatal("runCopy must not be called when the host has no ~/.claude.json")
-		return nil, nil
-	}
-
-	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
-	require.NoError(t, err)
-	require.Equal(t, "", path)
-}
-
-// TestSyncClaudeAuthFile_MissingHostFileCleansUpStaleGuestCopy proves CR-02:
-// when the host has no ~/.claude.json, any stale guest-side copy left by an
-// earlier session (before a `claude logout`/token rotation) is actively
-// removed rather than left to persist indefinitely on the VM disk.
-func TestSyncClaudeAuthFile_MissingHostFileCleansUpStaleGuestCopy(t *testing.T) {
-	origExec := runShellExec
-	origCopy := runCopy
-	t.Cleanup(func() {
-		runShellExec = origExec
-		runCopy = origCopy
-	})
-
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
-
-	runCopy = func(src, dst string) ([]byte, error) {
-		t.Fatal("runCopy must not be called when the host has no ~/.claude.json")
-		return nil, nil
-	}
-
-	var rmArgs []string
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		switch {
-		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
-			return []byte("/home/testuser\n"), nil
-		case len(args) >= 1 && args[0] == "rm":
-			rmArgs = args
-			return []byte(""), nil
-		}
-		t.Fatalf("unexpected runShellExec args: %v", args)
-		return nil, nil
-	}
-
-	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
-	require.NoError(t, err)
-	require.Equal(t, "", path)
-	require.Equal(t, []string{"rm", "-f", "/home/testuser/" + config.VMClaudeAuthFile}, rmArgs)
-}
-
-// TestSyncClaudeAuthFile_MissingHostFileCleanupFailureIsNonFatal proves the
-// CR-02 cleanup is best-effort: a failure to reach the guest (or to remove
-// the stale file) must never block a shell session for a host that simply
-// has no auth file at all.
-func TestSyncClaudeAuthFile_MissingHostFileCleanupFailureIsNonFatal(t *testing.T) {
-	origExec := runShellExec
-	origCopy := runCopy
-	t.Cleanup(func() {
-		runShellExec = origExec
-		runCopy = origCopy
-	})
-
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
-
-	runCopy = func(src, dst string) ([]byte, error) {
-		t.Fatal("runCopy must not be called when the host has no ~/.claude.json")
-		return nil, nil
-	}
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return nil, fakeExitError(1)
-	}
-
-	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
-	require.NoError(t, err, "cleanup failure must never block a shell session for a host with no auth file")
-	require.Equal(t, "", path)
-}
-
-func TestSyncClaudeAuthFile_CopiesPresentFileToGuestHomeAndChmods(t *testing.T) {
-	origExec := runShellExec
-	origCopy := runCopy
-	t.Cleanup(func() {
-		runShellExec = origExec
-		runCopy = origCopy
-	})
-
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
-	require.NoError(t, os.WriteFile(filepath.Join(tmpHome, ".claude.json"), []byte(`{"token":"dummy"}`), 0o600))
-
-	var copySrc, copyDst string
-	runCopy = func(src, dst string) ([]byte, error) {
-		copySrc = src
-		copyDst = dst
-		return []byte(""), nil
-	}
-
-	var chmodArgs, installArgs []string
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		switch {
-		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
-			return []byte("/home/testuser\n"), nil
-		case len(args) >= 1 && args[0] == "install":
-			installArgs = args
-			return []byte(""), nil
-		case len(args) >= 1 && args[0] == "chmod":
-			chmodArgs = args
-			return []byte(""), nil
-		}
-		t.Fatalf("unexpected runShellExec args: %v", args)
-		return nil, nil
-	}
-
-	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
-	require.NoError(t, err)
-
-	expectedGuestPath := "/home/testuser/" + config.VMClaudeAuthFile
-	require.Equal(t, expectedGuestPath, path)
-	require.Equal(t, filepath.Join(tmpHome, ".claude.json"), copySrc)
-	require.Equal(t, "bubble-testshell-0000000000000000:"+expectedGuestPath, copyDst)
-	require.Equal(t, []string{"install", "-m", "0600", "/dev/null", expectedGuestPath}, installArgs, "WR-01: the destination must be pre-locked to 0600 before the copy lands")
-	require.Equal(t, []string{"chmod", "0600", expectedGuestPath}, chmodArgs)
-}
-
-// TestSyncClaudeAuthFile_PreLockFailureWrapsError proves WR-01's pre-lock
-// step (install -m 0600 /dev/null <dest>) surfaces its own wrapped error and
-// never proceeds to runCopy if it fails.
-func TestSyncClaudeAuthFile_PreLockFailureWrapsError(t *testing.T) {
-	origExec := runShellExec
-	origCopy := runCopy
-	t.Cleanup(func() {
-		runShellExec = origExec
-		runCopy = origCopy
-	})
-
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
-	require.NoError(t, os.WriteFile(filepath.Join(tmpHome, ".claude.json"), []byte(`{"token":"dummy"}`), 0o600))
-
-	runCopy = func(src, dst string) ([]byte, error) {
-		t.Fatal("runCopy must not be called when the pre-lock install fails")
-		return nil, nil
-	}
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		switch {
-		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
-			return []byte("/home/testuser\n"), nil
-		case len(args) >= 1 && args[0] == "install":
-			return []byte("install failed"), fakeExitError(1)
-		}
-		t.Fatalf("unexpected runShellExec args: %v", args)
-		return nil, nil
-	}
-
-	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
-	require.Error(t, err)
-	require.Equal(t, "", path)
-	require.Contains(t, err.Error(), "Failed to pre-lock sandboxed ~/.claude.json copy destination")
-	require.Contains(t, err.Error(), "install failed")
-}
-
-func TestSyncClaudeAuthFile_CopyFailureWrapsError(t *testing.T) {
-	origExec := runShellExec
-	origCopy := runCopy
-	t.Cleanup(func() {
-		runShellExec = origExec
-		runCopy = origCopy
-	})
-
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
-	require.NoError(t, os.WriteFile(filepath.Join(tmpHome, ".claude.json"), []byte(`{"token":"dummy"}`), 0o600))
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("/home/testuser\n"), nil
-	}
-	runCopy = func(src, dst string) ([]byte, error) {
-		return []byte("copy failed"), fakeExitError(1)
-	}
-
-	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
-	require.Error(t, err)
-	require.Equal(t, "", path)
-	require.Contains(t, err.Error(), "Failed to copy ~/.claude.json into sandbox")
-	require.Contains(t, err.Error(), "copy failed", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
-}
-
-func TestSyncClaudeAuthFile_ChmodFailureWrapsError(t *testing.T) {
-	origExec := runShellExec
-	origCopy := runCopy
-	t.Cleanup(func() {
-		runShellExec = origExec
-		runCopy = origCopy
-	})
-
-	tmpHome := t.TempDir()
-	t.Setenv("HOME", tmpHome)
-	require.NoError(t, os.WriteFile(filepath.Join(tmpHome, ".claude.json"), []byte(`{"token":"dummy"}`), 0o600))
-
-	runCopy = func(src, dst string) ([]byte, error) {
-		return []byte(""), nil
-	}
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		switch {
-		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
-			return []byte("/home/testuser\n"), nil
-		case len(args) >= 1 && args[0] == "install":
-			return []byte(""), nil
-		case len(args) >= 1 && args[0] == "chmod":
-			return []byte("chmod failed"), fakeExitError(1)
-		}
-		t.Fatalf("unexpected runShellExec args: %v", args)
-		return nil, nil
-	}
-
-	path, err := syncClaudeAuthFile("bubble-testshell-0000000000000000")
-	require.Error(t, err)
-	require.Equal(t, "", path)
-	require.Contains(t, err.Error(), "Failed to set permissions on sandboxed ~/.claude.json copy")
-	require.Contains(t, err.Error(), "chmod failed", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
-}
-
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
-		"-v", "/Users/u/.claude:/root/.claude:ro",
-		"-v", "/Users/u/.cursor:/root/.cursor:ro",
+		"-v", "/root/.claude:/root/.claude",
+		"-v", "/root/.cursor:/root/.cursor",
 		"-v", "/home/vmuser/workspace:/bubble",
 		"-w", "/bubble",
 		"bubble-agent",
@@ -274,7 +33,7 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
 
 	for _, a := range args {
 		require.NotEqual(t, "--name", a)
@@ -282,34 +41,30 @@ func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
 
 	require.Contains(t, args, "/home/vmuser/workspace:/bubble")
 	require.NotContains(t, args, "/home/vmuser/workspace:/bubble:ro")
 }
 
 func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
-	first := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
-	second := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "")
+	first := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
+	second := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
 
 	require.Equal(t, first, second)
 }
 
-func TestBuildContainerRunArgs_IncludesClaudeJSONMountWhenPathNonEmpty(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/Users/u/.claude", "/Users/u/.cursor", "/home/vmuser/workspace", "/g/bubble-claude-auth.json")
+// TestBuildContainerRunArgs_CredentialMountsAreReadWrite regression-guards
+// the D-06 reversal: both credential mounts must be present with no ":ro"
+// suffix on either.
+func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
 
-	require.Equal(t, []string{
-		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it",
-		"--runtime", "runsc",
-		"-v", "/Users/u/.claude:/root/.claude:ro",
-		"-v", "/Users/u/.cursor:/root/.cursor:ro",
-		"-v", "/g/bubble-claude-auth.json:/root/.claude.json:ro",
-		"-v", "/home/vmuser/workspace:/bubble",
-		"-w", "/bubble",
-		"bubble-agent",
-		"bash", "-l",
-	}, args)
+	require.Contains(t, args, "/root/.claude:/root/.claude")
+	require.Contains(t, args, "/root/.cursor:/root/.cursor")
+	for _, a := range args {
+		require.False(t, strings.HasSuffix(a, ":ro"), "no argv element should carry a :ro suffix, got %q", a)
+	}
 }
 
 func TestRunWithTerminalRestoreOnPanic_RestoresBeforeRepanicking(t *testing.T) {
@@ -376,7 +131,7 @@ func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.
 	}
 	termRestore = func(fd int, oldState *term.State) error { return nil }
 
-	err := runContainerShell("bubble-testshell-0000000000000000", "", strings.NewReader(""), io.Discard, io.Discard)
+	err := runContainerShell("bubble-testshell-0000000000000000", strings.NewReader(""), io.Discard, io.Discard)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not a tty (test)")
 
@@ -385,8 +140,6 @@ func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.
 }
 
 func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -410,10 +163,9 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 	}
 
 	called := false
-	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
 		called = true
 		require.Equal(t, "bubble-testshell-0000000000000000", name)
-		require.Equal(t, "", vmClaudeJSONPath)
 		require.Equal(t, os.Stdin, stdin)
 		require.Equal(t, os.Stdout, stdout)
 		require.Equal(t, os.Stderr, stderr)
@@ -426,8 +178,6 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 }
 
 func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -450,7 +200,7 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 		return nil
 	}
 
-	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return fakeExitError(7)
 	}
 
@@ -464,8 +214,6 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 }
 
 func TestEnterShell_WrapsNonExitError(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -488,7 +236,7 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 		return nil
 	}
 
-	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return errors.New("exec boom")
 	}
 
@@ -505,8 +253,6 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 // second time, which would otherwise produce a doubled "bubble: error: ...
 // bubble: error: ..." message.
 func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -530,7 +276,7 @@ func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
 	}
 
 	innerErr := subprocess.WrapExitError("Failed to resolve sandbox home directory", []byte("boom"), fakeExitError(1))
-	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return innerErr
 	}
 
@@ -541,8 +287,6 @@ func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
 }
 
 func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -573,7 +317,7 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 	}
 
 	called := false
-	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
 		called = true
 		return nil
 	}
@@ -586,8 +330,6 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 }
 
 func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
 	origShell := runContainerShell
 	origExec := runShellExec
 	origCfg := newShellConfig
@@ -610,7 +352,7 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 		t.Fatal("runBuildImage must not be called for non-missing inspect errors")
 		return nil
 	}
-	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
 		t.Fatal("runContainerShell must not be called when inspect fails")
 		return nil
 	}
@@ -738,124 +480,11 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 	require.Contains(t, err.Error(), "rsync failed", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 }
 
-func TestCheckCredentialReadable_BothReadableReturnsNil(t *testing.T) {
-	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("claude-readable\ncursor-readable\n"), nil
-	}
-
-	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
-	require.NoError(t, err)
-}
-
-func TestCheckCredentialReadable_ClaudeUnreadable(t *testing.T) {
-	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("claude-unreadable\ncursor-readable\n"), nil
-	}
-
-	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "~/.claude is not readable inside the sandbox")
-	require.Contains(t, err.Error(), "ls -la ~/.claude")
-	require.NotContains(t, err.Error(), "~/.cursor is not readable inside the sandbox")
-}
-
-func TestCheckCredentialReadable_CursorUnreadable(t *testing.T) {
-	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("claude-readable\ncursor-unreadable\n"), nil
-	}
-
-	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "~/.cursor is not readable inside the sandbox")
-	require.Contains(t, err.Error(), "ls -la ~/.cursor")
-	require.NotContains(t, err.Error(), "~/.claude is not readable inside the sandbox")
-}
-
-func TestCheckCredentialReadable_BothUnreadableAccumulatesBoth(t *testing.T) {
-	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("claude-unreadable\ncursor-unreadable\n"), nil
-	}
-
-	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "~/.claude is not readable inside the sandbox")
-	require.Contains(t, err.Error(), "~/.cursor is not readable inside the sandbox")
-}
-
-func TestCheckCredentialReadable_ProbeSubprocessFailureWraps(t *testing.T) {
-	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("permission denied"), fakeExitError(1)
-	}
-
-	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "Failed to check credential readability")
-	require.Contains(t, err.Error(), "permission denied", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
-	require.NotContains(t, err.Error(), "is not readable inside the sandbox")
-}
-
-func TestCheckCredentialReadable_ClaudeJSONUnreadable(t *testing.T) {
-	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("claude-readable\ncursor-readable\nclaude-json-unreadable\n"), nil
-	}
-
-	err := checkCredentialReadable("bubble-testshell-0000000000000000", "/g/bubble-claude-auth.json")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "~/.claude.json is not readable inside the sandbox")
-	require.Contains(t, err.Error(), "ls -la ~/.claude.json")
-}
-
-func TestCheckCredentialReadable_ClaudeJSONReadableWithOthers(t *testing.T) {
-	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte("claude-readable\ncursor-readable\nclaude-json-readable\n"), nil
-	}
-
-	err := checkCredentialReadable("bubble-testshell-0000000000000000", "/g/bubble-claude-auth.json")
-	require.NoError(t, err)
-}
-
-func TestCheckCredentialReadable_OmitsClaudeJSONMountAndProbeWhenPathEmpty(t *testing.T) {
-	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
-
-	var capturedArgs []string
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		capturedArgs = args
-		return []byte("claude-readable\ncursor-readable\n"), nil
-	}
-
-	err := checkCredentialReadable("bubble-testshell-0000000000000000", "")
-	require.NoError(t, err)
-
-	for _, a := range capturedArgs {
-		require.NotContains(t, a, "/root/.claude.json")
-	}
-}
-
-func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-
+// TestEnterShell_CallOrderIsImageSyncShell proves EnterShell's simplified
+// three-step call order: ensureShellImage -> syncWorkspace ->
+// runContainerShell — no credential-sync or credential-readability step
+// exists anywhere between syncWorkspace and runContainerShell.
+func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 	origShell := runContainerShell
 	origExec := runShellExec
 	t.Cleanup(func() {
@@ -878,22 +507,12 @@ func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {
 		case len(args) >= 1 && args[0] == "rsync":
 			order = append(order, "sync")
 			return []byte("ok"), nil
-		case len(args) >= 1 && args[0] == "rm":
-			// Best-effort stale guest-side ~/.claude.json cleanup (CR-02):
-			// the test's HOME has no .claude.json, so syncClaudeAuthFile
-			// takes the absent-host-file branch and issues this cleanup
-			// call before checkCredentialReadable runs.
-			order = append(order, "credential-cleanup")
-			return []byte("ok"), nil
-		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "run":
-			order = append(order, "credential")
-			return []byte("claude-readable\ncursor-readable\n"), nil
 		}
 		t.Fatalf("unexpected runShellExec args: %v", args)
 		return nil, nil
 	}
 
-	runContainerShell = func(name, vmClaudeJSONPath string, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
 		order = append(order, "shell")
 		return nil
 	}
@@ -901,5 +520,5 @@ func TestEnterShell_CallOrderIsImageSyncCredentialShell(t *testing.T) {
 	err := EnterShell("bubble-testshell-0000000000000000", t.TempDir())
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"image", "sync", "sync", "sync", "sync", "credential-cleanup", "credential", "shell"}, order)
+	require.Equal(t, []string{"image", "sync", "sync", "sync", "shell"}, order)
 }
