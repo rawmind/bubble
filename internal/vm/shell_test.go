@@ -25,6 +25,7 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 		"--runtime", "runsc",
 		"-v", "/root/.claude:/root/.claude",
 		"-v", "/root/.cursor:/root/.cursor",
+		"-v", "/root/.claude.json:/root/.claude.json",
 		"-v", "/home/vmuser/workspace:/bubble",
 		"-w", "/bubble",
 		"bubble-agent",
@@ -55,13 +56,15 @@ func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
 }
 
 // TestBuildContainerRunArgs_CredentialMountsAreReadWrite regression-guards
-// the D-06 reversal: both credential mounts must be present with no ":ro"
-// suffix on either.
+// the D-06 reversal: all three credential mounts (the two directories plus
+// the G-03-21 /root/.claude.json identity file) must be present with no
+// ":ro" suffix on any of them.
 func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
 	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
 
 	require.Contains(t, args, "/root/.claude:/root/.claude")
 	require.Contains(t, args, "/root/.cursor:/root/.cursor")
+	require.Contains(t, args, "/root/.claude.json:/root/.claude.json")
 	for _, a := range args {
 		require.False(t, strings.HasSuffix(a, ":ro"), "no argv element should carry a :ro suffix, got %q", a)
 	}

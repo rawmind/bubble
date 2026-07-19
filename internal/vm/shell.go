@@ -52,11 +52,17 @@ func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
 // identical, order-stable output. No --name flag is ever included (CONT-01
 // adjacency — repeated invocations never collide with a lingering
 // container from an earlier, abnormally-terminated session). The
-// credential mounts are fixed, VM-local paths (created once by
+// credential mounts are three fixed, VM-local paths (created once by
 // internal/vm/provision/setup.sh, never host-derived) bind-mounted
-// read-write — a deliberate, contained reversal of D-06 — `claude
+// read-write — a deliberate, contained reversal of D-06: /root/.claude and
+// /root/.cursor (directories), plus /root/.claude.json (a FILE, sibling of
+// /root/.claude, holding Claude Code's oauthAccount identity object).
+// Mounting only the two directories (03-07's original architecture) left
+// the identity file with no VM-native persistence path at all, which is
+// exactly what G-03-21 diagnosed as the reason a second `bubble shell`
+// session never recognized a first session's `claude login`. `claude
 // login`/`cursor login` run inside a container session must be able to
-// persist their result back into the VM-local directory for the *next*
+// persist their result back into these VM-local paths for the *next*
 // container spun from the same VM to see it; the reversal is contained
 // because nothing mounted here ever traces back to a host file (see this
 // plan's threat model). The workspace mount (vmWorkspacePath) is always
@@ -68,6 +74,7 @@ func buildContainerRunArgs(name, vmWorkspacePath string) []string {
 		"--runtime", "runsc",
 		"-v", "/root/.claude:/root/.claude",
 		"-v", "/root/.cursor:/root/.cursor",
+		"-v", "/root/.claude.json:/root/.claude.json",
 		"-v", vmWorkspacePath + ":/bubble",
 		"-w", "/bubble",
 		"bubble-agent",
