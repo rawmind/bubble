@@ -68,10 +68,14 @@ func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
 // plan's threat model). The workspace mount (vmWorkspacePath) is always
 // read-write (D-09 — a disposable VM-local copy, never the host original).
 func buildContainerRunArgs(name, vmWorkspacePath string) []string {
+	fmt.Fprintf(os.Stderr, "bubble: info: entering sandbox shell (workspace=%s)\n", vmWorkspacePath)
 	return []string{
 		"shell", name, "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
+		// "--cap-drop=ALL",
+		"--security-opt=no-new-privileges",
+		"--user", "root",
 		"-v", "/root/.claude:/root/.claude",
 		"-v", "/root/.cursor:/root/.cursor",
 		"-v", "/root/.claude.json:/root/.claude.json",
