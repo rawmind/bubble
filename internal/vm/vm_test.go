@@ -469,6 +469,161 @@ func TestEnsure_NeverIssuesDeleteSubprocessCall(t *testing.T) {
 	}
 }
 
+// TestEnsure_NonexistentCreatesOutputDirBeforeCreate covers T-04-02/the
+// Task 1 os.MkdirAll addition: a successful Ensure() call on the
+// stateNonexistent branch results in cfg.OutputDir() existing on disk.
+func TestEnsure_NonexistentCreatesOutputDirBeforeCreate(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) { return nil, nil }
+	runStart = func(name string, timeout string) ([]byte, error) { return nil, nil }
+	runShellExec = alwaysSucceedShell
+	runCopy = alwaysSucceedCopy
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	require.NoError(t, err)
+
+	_, statErr := os.Stat(cfg.OutputDir())
+	require.NoError(t, statErr, "cfg.OutputDir() must exist on disk after a successful Ensure() call on the stateNonexistent branch")
+}
+
+// TestEnsureExisting_NonexistentReturnsNoAutoCreateErrorAndNeverCreates
+// covers the entire point of EnsureExisting: a nonexistent VM returns a
+// clear "run `bubble shell` first" error and never calls runCreate,
+// runStart, or os.MkdirAll(cfg.OutputDir()).
+func TestEnsureExisting_NonexistentReturnsNoAutoCreateErrorAndNeverCreates(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called by EnsureExisting")
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called by EnsureExisting for a nonexistent VM")
+		return nil, nil
+	}
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		t.Fatal("runShellExec must never be called by EnsureExisting for a nonexistent VM")
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy must never be called by EnsureExisting for a nonexistent VM")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := EnsureExisting("bubble-ensuretest-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "bubble shell` first")
+
+	_, statErr := os.Stat(cfg.OutputDir())
+	require.Error(t, statErr)
+	require.True(t, os.IsNotExist(statErr), "EnsureExisting must never create cfg.OutputDir() for a nonexistent VM")
+}
+
+// TestEnsureExisting_UnexpectedStateReturnsUnexpectedStateError covers the
+// unexpected-status branch: EnsureExisting returns the same
+// unexpectedStateError text Ensure already returns.
+func TestEnsureExisting_UnexpectedStateReturnsUnexpectedStateError(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return []byte(`{"name":"x","status":"Broken"}`), nil }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called for stateUnexpected")
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called for stateUnexpected")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := EnsureExisting("bubble-ensuretest-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unexpected VM state")
+	require.Contains(t, err.Error(), "Broken")
+}
+
+// TestEnsureExisting_StoppedCallsStartOnlyWithResumeTimeout covers the
+// stateStopped branch: EnsureExisting calls runStart exactly once with
+// resumeStartTimeout (never createStartTimeout), and never calls runCreate.
+func TestEnsureExisting_StoppedCallsStartOnlyWithResumeTimeout(t *testing.T) {
+	restoreEnsureVars(t)
+
+	startCalls := 0
+	runList = func(name string) ([]byte, error) { return []byte(`{"name":"x","status":"Stopped"}`), nil }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		t.Fatal("runCreate must never be called when resuming a stopped VM")
+		return nil, nil
+	}
+	runStart = func(name string, timeout string) ([]byte, error) {
+		startCalls++
+		require.Equal(t, resumeStartTimeout, timeout)
+		return nil, nil
+	}
+	runShellExec = alwaysSucceedShell
+	runCopy = alwaysSucceedCopy
+
+	cfg := ensureTestConfig(t)
+	err := EnsureExisting("bubble-ensuretest-0000000000000000", cfg)
+	require.NoError(t, err)
+	require.Equal(t, 1, startCalls)
+}
+
+// TestEnsureExisting_RunningWithImageMarkerPresentSkipsStartAndBuild
+// covers the stateRunning no-op path with a real temp-dir-backed
+// cfg.SandboxDir and a pre-created image-built marker: EnsureExisting
+// calls neither runStart nor runCopy (buildImage), and returns nil.
+func TestEnsureExisting_RunningWithImageMarkerPresentSkipsStartAndBuild(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runStart = func(n string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called when state is already Running")
+		return nil, nil
+	}
+	runShellExec = alwaysSucceedShell
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the image-built marker is present")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("marker\n"), 0o644))
+
+	err := EnsureExisting(name, cfg)
+	require.NoError(t, err)
+}
+
+// TestEnsureExisting_RunningWithAbsentSentinelYieldsRecoveryHint covers
+// the shared ensureRunningAndReady tail: EnsureExisting on a running VM
+// with an absent sentinel returns the same recoveryHintError text Ensure
+// already returns.
+func TestEnsureExisting_RunningWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		return []byte("absent\n"), nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the sentinel is absent")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	err := EnsureExisting(name, cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), name)
+	require.Contains(t, err.Error(), "limactl delete "+name)
+}
+
 // fakeExitError builds an *exec.ExitError with the given exit code by
 // actually running a subprocess that exits with that code — the exec
 // package does not expose a public constructor for ExitError, so this is

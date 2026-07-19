@@ -41,6 +41,15 @@ func recoveryHintError(name string) error {
 	return fmt.Errorf("bubble: error: sandbox %q exists but setup did not finish — run `limactl delete %s` to remove it, then re-run bubble shell", name, name)
 }
 
+// noAutoCreateError reports that no sandbox exists for this project on the
+// no-auto-create path (EnsureExisting). Like unexpectedStateError and
+// recoveryHintError, it diagnoses and reports — it never silently
+// remediates by creating a VM on the caller's behalf (Claude's Discretion,
+// 04-CONTEXT.md: `bubble export` must never spin up a fresh, empty VM).
+func noAutoCreateError(name string) error {
+	return fmt.Errorf("bubble: error: no sandbox found for this project %q — run `bubble shell` first", name)
+}
+
 // sentinelCheckScript is the guest-side check run by checkSentinel. It
 // emits a distinctive "present"/"absent" marker on stdout with an
 // always-zero exit code (WR-04) — rather than relying on `test -f`'s bare
@@ -116,6 +125,10 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			return err
 		}
 
+		if err := os.MkdirAll(cfg.OutputDir(), 0o755); err != nil {
+			return fmt.Errorf("bubble: error: could not create export output directory: %w", err)
+		}
+
 		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, cfg.OutputDir())
 		if err != nil {
 			return err
@@ -137,6 +150,58 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 		// no subprocess call — fall through to the sentinel check
 	}
 
+	return ensureRunningAndReady(name, cfg)
+}
+
+// EnsureExisting is the sibling of Ensure used by commands that must never
+// auto-create a VM — currently `bubble export`, per 04-CONTEXT.md's
+// Claude's Discretion note on the no-sandbox prerequisite: `bubble export`
+// must produce a clear "run `bubble shell` first" error instead of
+// silently spinning up a fresh, empty VM. EnsureExisting never calls
+// runCreate, buildLimaConfig, or os.MkdirAll(cfg.OutputDir()) under any
+// detected VM state — a nonexistent VM is a hard stop (noAutoCreateError),
+// not a creation trigger.
+//
+// EnsureExisting takes the same advisory, non-blocking file lock on
+// cfg.SandboxDir that Ensure does (WR-03), for the same reason: to
+// serialize concurrent invocations against the same VM.
+func EnsureExisting(name string, cfg config.Config) error {
+	release, err := acquireSandboxLock(cfg.SandboxDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	state, status, err := detectState(name)
+	if err != nil {
+		return err
+	}
+
+	switch state {
+	case stateNonexistent:
+		return noAutoCreateError(name)
+
+	case stateUnexpected:
+		return unexpectedStateError(name, status)
+
+	case stateStopped:
+		if out, err := runStart(name, resumeStartTimeout); err != nil {
+			return subprocess.WrapExitError("Failed to start VM", out, err)
+		}
+
+	case stateRunning:
+		// no subprocess call — fall through to the sentinel check
+	}
+
+	return ensureRunningAndReady(name, cfg)
+}
+
+// ensureRunningAndReady is the shared readiness tail both Ensure and
+// EnsureExisting call once their respective state-dependent
+// create/start/no-op branch has completed: it confirms the VM-side
+// setup-complete sentinel is present (D-07/D-09) and builds the
+// bubble-agent image if it has not already been built (D-08).
+func ensureRunningAndReady(name string, cfg config.Config) error {
 	ready, err := checkSentinel(name)
 	if err != nil {
 		return err
