@@ -32,3 +32,9 @@ var runCopy = func(src, dst string) ([]byte, error) {
 	defer cancel()
 	return exec.CommandContext(ctx, "limactl", "copy", src, dst).CombinedOutput()
 }
+
+var runDestroy = func(name string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, "limactl", "delete", "--force", name).CombinedOutput()
+}

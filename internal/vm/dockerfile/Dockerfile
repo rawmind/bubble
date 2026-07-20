@@ -6,9 +6,13 @@
 ARG RUN_USER
 ARG BUBBLE_BASE_IMAGE=node:24-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
 FROM $BUBBLE_BASE_IMAGE
+ARG RUN_USER
 RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
-  git curl ripgrep vim-tiny ca-certificates bash unzip iproute2 \
+  git curl ripgrep vim-tiny ca-certificates bash unzip iproute2 sudo \
   && rm -rf /var/lib/apt/lists/*
+RUN useradd -m -s /bin/bash "$RUN_USER" \
+  && echo "$RUN_USER ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/$RUN_USER" \
+  && chmod 0440 "/etc/sudoers.d/$RUN_USER"
 # Fetch Cursor Agent's installer to a file and verify its checksum against a
 # known-good value before executing it (WR-05), so an unexpected upstream
 # change to the install script fails the build loudly instead of silently

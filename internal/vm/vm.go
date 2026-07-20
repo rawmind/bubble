@@ -221,3 +221,10 @@ func ensureRunningAndReady(name string, cfg config.Config) error {
 
 	return nil
 }
+
+func DestroyVM(name string) error {
+	if out, err := runDestroy(name); err != nil {
+		return subprocess.WrapExitError("Failed to destroy VM", out, err)
+	}
+	return nil
+}
