@@ -146,7 +146,6 @@ func syncWorkspace(name, projectDir string) error {
 		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
 	}
 	guestHome := strings.TrimSpace(string(homeOut))
-
 	workspaceDest := guestHome + "/" + config.VMWorkspaceDir
 
 	if out, err := runShellExec(name, "mkdir", "-p", workspaceDest); err != nil {
