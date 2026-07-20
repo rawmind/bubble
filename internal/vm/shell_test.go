@@ -17,26 +17,26 @@ import (
 )
 
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
-		"--user", "root",
-		"-v", "/root/.claude:/root/.claude",
-		"-v", "/root/.cursor:/root/.cursor",
-		"-v", "/root/.claude.json:/root/.claude.json",
-		"-v", "/home/vmuser/workspace:/bubble",
-		"-w", "/bubble",
+		"--user", "wanderer",
+		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
+		"-v", "/home/wanderer/.cursor:/home/wanderer/.cursor",
+		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
+		"-w", "/home/wanderer/bubble",
 		"bubble-agent",
 		"bash", "-l",
 	}, args)
 }
 
 func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
 
 	for _, a := range args {
 		require.NotEqual(t, "--name", a)
@@ -44,15 +44,15 @@ func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
 
-	require.Contains(t, args, "/home/vmuser/workspace:/bubble")
-	require.NotContains(t, args, "/home/vmuser/workspace:/bubble:ro")
+	require.Contains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble")
+	require.NotContains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble:ro")
 }
 
 func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
-	first := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
-	second := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
+	first := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
+	second := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
 
 	require.Equal(t, first, second)
 }
@@ -62,14 +62,36 @@ func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
 // the G-03-21 /root/.claude.json identity file) must be present with no
 // ":ro" suffix on any of them.
 func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
 
-	require.Contains(t, args, "/root/.claude:/root/.claude")
-	require.Contains(t, args, "/root/.cursor:/root/.cursor")
-	require.Contains(t, args, "/root/.claude.json:/root/.claude.json")
+	require.Contains(t, args, "/home/wanderer/.claude:/home/wanderer/.claude")
+	require.Contains(t, args, "/home/wanderer/.cursor:/home/wanderer/.cursor")
+	require.Contains(t, args, "/home/wanderer/.claude.json:/home/wanderer/.claude.json")
 	for _, a := range args {
 		require.False(t, strings.HasSuffix(a, ":ro"), "no argv element should carry a :ro suffix, got %q", a)
 	}
+}
+
+// TestBuildContainerRunArgs_UserAndMountsUseRunUserParam proves the runUser
+// parameter is genuinely threaded through: two calls with different runUser
+// values must produce different --user and mount-path literals.
+func TestBuildContainerRunArgs_UserAndMountsUseRunUserParam(t *testing.T) {
+	wanderer := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
+	other := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "other")
+
+	require.Contains(t, wanderer, "wanderer")
+	require.NotContains(t, wanderer, "other")
+	require.Contains(t, other, "other")
+	require.NotContains(t, other, "wanderer")
+
+	require.Contains(t, wanderer, "/home/wanderer/.claude:/home/wanderer/.claude")
+	require.Contains(t, other, "/home/other/.claude:/home/other/.claude")
+
+	require.Contains(t, wanderer, "/home/vmuser/workspace:/home/wanderer/bubble")
+	require.Contains(t, other, "/home/vmuser/workspace:/home/other/bubble")
+
+	require.Contains(t, wanderer, "/home/wanderer/bubble")
+	require.Contains(t, other, "/home/other/bubble")
 }
 
 func TestRunWithTerminalRestoreOnPanic_RestoresBeforeRepanicking(t *testing.T) {
@@ -135,6 +157,8 @@ func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.
 		return nil, errors.New("not a tty (test)")
 	}
 	termRestore = func(fd int, oldState *term.State) error { return nil }
+
+	t.Setenv("HOME", t.TempDir())
 
 	err := runContainerShell("bubble-testshell-0000000000000000", strings.NewReader(""), io.Discard, io.Discard)
 	require.Error(t, err)

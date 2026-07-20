@@ -67,20 +67,21 @@ func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
 // because nothing mounted here ever traces back to a host file (see this
 // plan's threat model). The workspace mount (vmWorkspacePath) is always
 // read-write (D-09 — a disposable VM-local copy, never the host original).
-func buildContainerRunArgs(name, vmWorkspacePath string) []string {
+func buildContainerRunArgs(name, vmWorkspacePath, runUser string) []string {
 	fmt.Fprintf(os.Stderr, "bubble: info: entering sandbox shell (workspace=%s)\n", vmWorkspacePath)
+	home := "/home/" + runUser
 	return []string{
 		"shell", name, "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
 		// "--cap-drop=ALL",
 		"--security-opt=no-new-privileges",
-		"--user", "root",
-		"-v", "/root/.claude:/root/.claude",
-		"-v", "/root/.cursor:/root/.cursor",
-		"-v", "/root/.claude.json:/root/.claude.json",
-		"-v", vmWorkspacePath + ":/bubble",
-		"-w", "/bubble",
+		"--user", runUser,
+		"-v", home + "/.claude:" + home + "/.claude",
+		"-v", home + "/.cursor:" + home + "/.cursor",
+		"-v", home + "/.claude.json:" + home + "/.claude.json",
+		"-v", vmWorkspacePath + ":" + home + "/bubble",
+		"-w", home + "/bubble",
 		"bubble-agent",
 		"bash", "-l",
 	}
@@ -106,7 +107,12 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 	guestHome := strings.TrimSpace(string(homeOut))
 	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
 
-	args := buildContainerRunArgs(name, vmWorkspacePath)
+	cfg, cfgErr := newShellConfig(name)
+	if cfgErr != nil {
+		return cfgErr
+	}
+
+	args := buildContainerRunArgs(name, vmWorkspacePath, cfg.ContainerdUser)
 	cmd := execCommand("limactl", args...)
 
 	ptmx, err := pty.Start(cmd)
