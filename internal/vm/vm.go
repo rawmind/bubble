@@ -254,11 +254,12 @@ func ensureCredentialPaths(name string, cfg config.Config) error {
 	cursorDir := home + "/.cursor"
 	claudeJSON := home + "/.claude.json"
 
+	uidGid := uid + ":" + gid
 	script := fmt.Sprintf(
-		"set -e\nmkdir -p -m 0700 %q %q\nif [ ! -f %q ]; then printf '{}' > %q; chmod 0600 %q; fi\nchown -R %s:%s %q %q %q\n",
+		"set -e\nmkdir -p -m 0700 %q %q\nif [ ! -f %q ]; then printf '{}' > %q; chmod 0600 %q; fi\nchown -R %q %q %q %q\n",
 		claudeDir, cursorDir,
 		claudeJSON, claudeJSON, claudeJSON,
-		uid, gid, claudeDir, cursorDir, claudeJSON,
+		uidGid, claudeDir, cursorDir, claudeJSON,
 	)
 
 	if out, err := runShellExec(name, "sudo", "sh", "-c", script); err != nil {

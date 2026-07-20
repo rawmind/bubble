@@ -54,9 +54,17 @@ func notFoundErr() error {
 // succeeding. It returns "present\n" so checkSentinel's stdout-marker
 // disambiguation (WR-04) reads the sentinel as present; the mkdir/build
 // calls buildImage makes via runShellExec never inspect stdout content,
-// so the same fixed output is safe to reuse for those calls too.
-func alwaysSucceedShell(name string, args ...string) ([]byte, error) { return []byte("present\n"), nil }
-func alwaysSucceedCopy(src, dst string) ([]byte, error)              { return nil, nil }
+// so the same fixed output is safe to reuse for those calls too. The
+// trailing `id -u`/`id -g` UID/GID discovery calls buildImage makes are a
+// special case: they must return real digit content, since readRunUserIDs
+// (T-04.1-02 fix) now rejects non-digit cached UID/GID values.
+func alwaysSucceedShell(name string, args ...string) ([]byte, error) {
+	if len(args) >= 3 && args[len(args)-3] == "id" && (args[len(args)-2] == "-u" || args[len(args)-2] == "-g") {
+		return []byte("1001\n"), nil
+	}
+	return []byte("present\n"), nil
+}
+func alwaysSucceedCopy(src, dst string) ([]byte, error) { return nil, nil }
 
 // TestEnsure_NonexistentCreatesAndStartsExactlyOnce covers VM-01: a
 // nonexistent VM results in exactly one create call and one start call.
@@ -647,7 +655,8 @@ func TestEnsureCredentialPaths_CalledUnconditionallyEvenWhenImageMarkerCurrent(t
 
 // TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget captures the
 // script argument passed to runShellExec and asserts it contains the
-// literal chown -R 1001:1001 given a seeded "1001:1001\n" cache file.
+// %q-quoted chown -R "1001:1001" given a seeded "1001:1001\n" cache file
+// (T-04.1-07 fix: the uid:gid token is shell-quoted, not interpolated raw).
 func TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget(t *testing.T) {
 	restoreEnsureVars(t)
 
@@ -672,7 +681,7 @@ func TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget(t *testing.T) {
 
 	err := EnsureExisting(name, cfg)
 	require.NoError(t, err)
-	require.Contains(t, script, "chown -R 1001:1001")
+	require.Contains(t, script, `chown -R "1001:1001"`)
 }
 
 // TestEnsureCredentialPaths_ReadRunUserIDsFailurePropagates proves that

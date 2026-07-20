@@ -116,10 +116,26 @@ func readRunUserIDs(cfg config.Config) (uid, gid string, err error) {
 	}
 
 	trimmed := strings.TrimSpace(string(data))
-	parts := strings.SplitN(trimmed, ":", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	parts := strings.Split(trimmed, ":")
+	if len(parts) != 2 || !isDigitsOnly(parts[0]) || !isDigitsOnly(parts[1]) {
 		return "", "", fmt.Errorf("bubble: error: malformed cached sandbox user UID/GID %q", trimmed)
 	}
 
 	return parts[0], parts[1], nil
+}
+
+// isDigitsOnly reports whether s is a non-empty string of ASCII digits —
+// the shape a real `id -u`/`id -g` UID/GID value always has. Used by
+// readRunUserIDs to reject malformed cache content (extra colons,
+// non-numeric text) instead of silently accepting it (T-04.1-02).
+func isDigitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
