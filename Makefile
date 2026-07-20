@@ -3,7 +3,7 @@ CMD_PKG ?= ./cmd/bubble
 BIN_DIR ?= ./bin
 GO ?= go
 
-.PHONY: help build run test test-race fmt vet tidy clean
+.PHONY: help build run test test-race test-integration fmt vet tidy clean
 
 help:
 	@echo "Available targets:"
@@ -11,6 +11,7 @@ help:
 	@echo "  make run        - Run bubble from source"
 	@echo "  make test       - Run unit tests"
 	@echo "  make test-race  - Run tests with the race detector"
+	@echo "  make test-integration - Run integration tests only"
 	@echo "  make fmt        - Format Go code"
 	@echo "  make vet        - Run go vet"
 	@echo "  make tidy       - Tidy Go module dependencies"
@@ -28,6 +29,9 @@ test:
 
 test-race:
 	$(GO) test -race ./...
+
+test-integration:
+	BUBBLE_TEST_REAL_VM=1 $(GO) test -tags integration ./internal/vm -run TestIntegration_ -v
 
 fmt:
 	$(GO) fmt ./...
