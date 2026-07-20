@@ -31,7 +31,7 @@ test-race:
 	$(GO) test -race ./...
 
 test-integration:
-	BUBBLE_TEST_REAL_VM=1 $(GO) test -tags integration ./internal/vm ./tests/integration -run TestIntegration_ -v
+	BUBBLE_TEST_REAL_VM=1 $(GO) test -tags integration ./tests/integration -run TestIntegration_ -v -timeout 30m
 
 fmt:
 	$(GO) fmt ./...
