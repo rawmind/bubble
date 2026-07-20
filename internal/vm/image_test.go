@@ -70,6 +70,10 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	cacheContents, readErr := os.ReadFile(cfg.RunUserIDsCachePath())
 	require.NoError(t, readErr, "run-user-ids cache file must exist after a successful build")
 	require.Equal(t, "1001:1001\n", string(cacheContents))
+
+	markerContents, markerReadErr := os.ReadFile(cfg.ImageBuiltMarkerPath())
+	require.NoError(t, markerReadErr)
+	require.Equal(t, imageMarkerVersion, strings.SplitN(string(markerContents), "\n", 2)[0])
 }
 
 // TestBuildImage_MkdirFailureNeverWritesMarker proves a mkdir failure
@@ -238,6 +242,52 @@ func TestReadRunUserIDs_MissingFileReturnsError(t *testing.T) {
 	require.Contains(t, err.Error(), "bubble: error:")
 	require.Empty(t, uid)
 	require.Empty(t, gid)
+}
+
+// TestImageMarkerIsCurrent_MissingReturnsFalseNoError proves the ordinary
+// "not built yet" case (no marker file) is never treated as an error.
+func TestImageMarkerIsCurrent_MissingReturnsFalseNoError(t *testing.T) {
+	cfg := testConfig(t)
+
+	current, err := imageMarkerIsCurrent(cfg)
+	require.NoError(t, err)
+	require.False(t, current)
+}
+
+// TestImageMarkerIsCurrent_OldFormatTimestampOnlyIsStale proves a pre-phase
+// marker (bare RFC3339 timestamp, no version prefix) is correctly detected
+// as stale rather than trusted (Pitfall 3).
+func TestImageMarkerIsCurrent_OldFormatTimestampOnlyIsStale(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("2026-07-18T10:00:00Z\n"), 0o644))
+
+	current, err := imageMarkerIsCurrent(cfg)
+	require.NoError(t, err)
+	require.False(t, current)
+}
+
+// TestImageMarkerIsCurrent_MatchingVersionIsCurrent proves a marker whose
+// first line equals imageMarkerVersion is treated as current.
+func TestImageMarkerIsCurrent_MatchingVersionIsCurrent(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\nsome-timestamp\n"), 0o644))
+
+	current, err := imageMarkerIsCurrent(cfg)
+	require.NoError(t, err)
+	require.True(t, current)
+}
+
+// TestImageMarkerIsCurrent_ReadErrorPropagates proves a genuine read error
+// (not "not exist") is propagated rather than silently treated as "not
+// current".
+func TestImageMarkerIsCurrent_ReadErrorPropagates(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.ImageBuiltMarkerPath(), 0o755))
+
+	_, err := imageMarkerIsCurrent(cfg)
+	require.Error(t, err)
 }
 
 // TestBubbleAgentDockerfile_InstallsClaudeCodeCLI proves the embedded

@@ -15,6 +15,13 @@ import (
 //go:embed dockerfile/Dockerfile
 var bubbleAgentDockerfile []byte
 
+// imageMarkerVersion is written as the first line of the image-built
+// marker file. It exists to distinguish this phase's Dockerfile (wanderer
+// user, sudo, relocated /root paths) from any pre-phase image/marker, so
+// an upgrade never silently trusts a stale image missing the wanderer
+// user — see imageMarkerIsCurrent (Pitfall 3).
+const imageMarkerVersion = "v2-run-user"
+
 // buildImage builds the bubble-agent container image inside the named
 // Lima VM from the embedded, unmodified copy of ai-sandbox/Dockerfile
 // (D-08), writing a host-side marker file strictly after the build
@@ -68,11 +75,33 @@ func buildImage(name string, cfg config.Config) error {
 	if err := os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755); err != nil {
 		return fmt.Errorf("bubble: error: could not write image-built marker: %w", err)
 	}
-	if err := os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n"+time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
 		return fmt.Errorf("bubble: error: could not write image-built marker: %w", err)
 	}
 
 	return nil
+}
+
+// imageMarkerIsCurrent reports whether the host-side image-built marker
+// exists and was written by a build that carries this phase's
+// imageMarkerVersion (Pitfall 3). A missing marker is the ordinary
+// "not built yet" case and returns (false, nil), never an error. A marker
+// whose first line doesn't match imageMarkerVersion — including a
+// pre-phase marker in the old bare-timestamp format — is correctly
+// reported as stale, also (false, nil). Any other read error (e.g. a
+// directory where a file is expected) is propagated unwrapped so the
+// caller can add its own context.
+func imageMarkerIsCurrent(cfg config.Config) (bool, error) {
+	data, err := os.ReadFile(cfg.ImageBuiltMarkerPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	firstLine := strings.SplitN(string(data), "\n", 2)[0]
+	return firstLine == imageMarkerVersion, nil
 }
 
 // readRunUserIDs reads back the cached numeric UID/GID pair buildImage
