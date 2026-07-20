@@ -10,13 +10,8 @@ import (
 	"bubble/internal/vm"
 )
 
-// exportChanges is a new, export-specific overridable package-level var —
-// distinct from shell.go's ensureVM/enterVMShell, per 04-RESEARCH.md's
-// explicit guidance to keep export's vars distinct from shell's.
 var exportChanges = vm.ExportChanges
 
-// exportCmd implements `bubble export`. Registration happens once, in
-// root.go's init(), to keep a single registration site.
 var exportCmd = &cobra.Command{
 	Use:   "export",
 	Short: "Export the agent's changes as a patch file you can apply on the host",
@@ -37,9 +32,7 @@ This command requires an existing sandbox — if none exists yet, run
 match the sandbox's; if they differ, re-run "bubble shell" to resync the
 workspace before exporting again.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// The preflight gate runs first — no VM work (or even
-		// naming/config computation) is attempted until limactl is
-		// confirmed present and at a supported version (ERR-01, ERR-02).
+
 		if err := checkPreflight(); err != nil {
 			return err
 		}

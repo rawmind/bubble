@@ -21,9 +21,6 @@ func testConfig(t *testing.T) config.Config {
 	return cfg
 }
 
-// TestBuildImage_SuccessWritesMarkerAfterFullSequence proves buildImage
-// writes the host-side marker only after the mkdir -> copy -> build
-// sequence completes, in that call order (D-08, VM-04).
 func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -76,8 +73,6 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	require.Equal(t, imageMarkerVersion, strings.SplitN(string(markerContents), "\n", 2)[0])
 }
 
-// TestBuildImage_MkdirFailureNeverWritesMarker proves a mkdir failure
-// surfaces the expected error and never creates the marker file.
 func TestBuildImage_MkdirFailureNeverWritesMarker(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -99,8 +94,6 @@ func TestBuildImage_MkdirFailureNeverWritesMarker(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr))
 }
 
-// TestBuildImage_CopyFailureNeverWritesMarker proves a runCopy failure
-// surfaces the expected error and never creates the marker file.
 func TestBuildImage_CopyFailureNeverWritesMarker(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -126,8 +119,6 @@ func TestBuildImage_CopyFailureNeverWritesMarker(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr))
 }
 
-// TestBuildImage_BuildFailureNeverWritesMarker proves a nerdctl build
-// failure surfaces the expected error and never creates the marker file.
 func TestBuildImage_BuildFailureNeverWritesMarker(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -151,9 +142,6 @@ func TestBuildImage_BuildFailureNeverWritesMarker(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr))
 }
 
-// TestBuildImage_UIDDiscoveryFailureNeverWritesMarkerOrCache proves a
-// failure discovering the sandbox user's UID surfaces the expected error
-// and leaves neither the cache file nor the marker file written (D-02).
 func TestBuildImage_UIDDiscoveryFailureNeverWritesMarkerOrCache(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -184,9 +172,6 @@ func TestBuildImage_UIDDiscoveryFailureNeverWritesMarkerOrCache(t *testing.T) {
 	require.True(t, os.IsNotExist(cacheStatErr))
 }
 
-// TestBuildImage_GIDDiscoveryFailureNeverWritesMarkerOrCache proves a
-// failure discovering the sandbox user's GID surfaces the expected error
-// and leaves neither the cache file nor the marker file written (D-02).
 func TestBuildImage_GIDDiscoveryFailureNeverWritesMarkerOrCache(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -217,9 +202,6 @@ func TestBuildImage_GIDDiscoveryFailureNeverWritesMarkerOrCache(t *testing.T) {
 	require.True(t, os.IsNotExist(cacheStatErr))
 }
 
-// TestReadRunUserIDs_MalformedContentReturnsError proves readRunUserIDs
-// rejects content that doesn't contain exactly one ":" separator, never
-// silently succeeding with an empty string.
 func TestReadRunUserIDs_MalformedContentReturnsError(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.RunUserIDsCachePath()), 0o755))
@@ -232,8 +214,6 @@ func TestReadRunUserIDs_MalformedContentReturnsError(t *testing.T) {
 	require.Empty(t, gid)
 }
 
-// TestReadRunUserIDs_MissingFileReturnsError proves readRunUserIDs returns
-// an explicit error, never a panic, when the cache file does not exist.
 func TestReadRunUserIDs_MissingFileReturnsError(t *testing.T) {
 	cfg := testConfig(t)
 
@@ -244,8 +224,6 @@ func TestReadRunUserIDs_MissingFileReturnsError(t *testing.T) {
 	require.Empty(t, gid)
 }
 
-// TestImageMarkerIsCurrent_MissingReturnsFalseNoError proves the ordinary
-// "not built yet" case (no marker file) is never treated as an error.
 func TestImageMarkerIsCurrent_MissingReturnsFalseNoError(t *testing.T) {
 	cfg := testConfig(t)
 
@@ -254,9 +232,6 @@ func TestImageMarkerIsCurrent_MissingReturnsFalseNoError(t *testing.T) {
 	require.False(t, current)
 }
 
-// TestImageMarkerIsCurrent_OldFormatTimestampOnlyIsStale proves a pre-phase
-// marker (bare RFC3339 timestamp, no version prefix) is correctly detected
-// as stale rather than trusted (Pitfall 3).
 func TestImageMarkerIsCurrent_OldFormatTimestampOnlyIsStale(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
@@ -267,8 +242,6 @@ func TestImageMarkerIsCurrent_OldFormatTimestampOnlyIsStale(t *testing.T) {
 	require.False(t, current)
 }
 
-// TestImageMarkerIsCurrent_MatchingVersionIsCurrent proves a marker whose
-// first line equals imageMarkerVersion is treated as current.
 func TestImageMarkerIsCurrent_MatchingVersionIsCurrent(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
@@ -279,9 +252,6 @@ func TestImageMarkerIsCurrent_MatchingVersionIsCurrent(t *testing.T) {
 	require.True(t, current)
 }
 
-// TestImageMarkerIsCurrent_ReadErrorPropagates proves a genuine read error
-// (not "not exist") is propagated rather than silently treated as "not
-// current".
 func TestImageMarkerIsCurrent_ReadErrorPropagates(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.ImageBuiltMarkerPath(), 0o755))
@@ -290,27 +260,18 @@ func TestImageMarkerIsCurrent_ReadErrorPropagates(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestBubbleAgentDockerfile_InstallsClaudeCodeCLI proves the embedded
-// Dockerfile installs and build-time-verifies the Claude Code CLI (CONT-04).
 func TestBubbleAgentDockerfile_InstallsClaudeCodeCLI(t *testing.T) {
 	content := string(bubbleAgentDockerfile)
 	require.Contains(t, content, "npm install -g @anthropic-ai/claude-code")
 	require.Contains(t, content, "claude --version")
 }
 
-// TestBubbleAgentDockerfile_WorkdirIsUnderRunUserHome proves BUBBLE_DIR was
-// relocated from /bubble to under $RUN_USER's home directory (D-09), and
-// that the stale /workspace path is still corrected everywhere in the
-// Dockerfile (D-08, RESEARCH.md Pitfall 7).
 func TestBubbleAgentDockerfile_WorkdirIsUnderRunUserHome(t *testing.T) {
 	content := string(bubbleAgentDockerfile)
 	require.Contains(t, content, `BUBBLE_DIR="/home/$RUN_USER/bubble"`)
 	require.False(t, strings.Contains(content, "/workspace"), "no remaining /workspace references should exist")
 }
 
-// TestBubbleAgentDockerfile_NoStrayRootPaths proves every remaining
-// /root-rooted path was relocated under $RUN_USER's home directory (D-09,
-// Pitfall 4) — no non-comment line in the Dockerfile references /root.
 func TestBubbleAgentDockerfile_NoStrayRootPaths(t *testing.T) {
 	content := string(bubbleAgentDockerfile)
 	for _, line := range strings.Split(content, "\n") {
@@ -322,10 +283,6 @@ func TestBubbleAgentDockerfile_NoStrayRootPaths(t *testing.T) {
 	}
 }
 
-// TestBubbleAgentDockerfile_NeverBakesHostCredentials proves the Dockerfile
-// contains no COPY/ADD instruction referencing .claude or .cursor — host
-// credentials must only ever reach the container via 03-04's runtime
-// bind-mounts, never baked into an image layer at build time (CONT-04).
 func TestBubbleAgentDockerfile_NeverBakesHostCredentials(t *testing.T) {
 	content := string(bubbleAgentDockerfile)
 	for _, line := range strings.Split(content, "\n") {

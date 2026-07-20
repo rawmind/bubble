@@ -40,7 +40,6 @@ func TestName_OutputFormat(t *testing.T) {
 		require.NoError(t, err)
 		require.Regexp(t, nameFormatRe, name)
 
-		// Assert the digest segment is truncated to 16 hex chars per D-01.
 		parts := strings.Split(name, "-")
 		digest := parts[len(parts)-1]
 		require.Len(t, digest, 16, "digest must be truncated to 16 hex characters per D-01")
@@ -59,8 +58,6 @@ func TestName_SlugifiesUppercaseSpacesAndPunctuation(t *testing.T) {
 
 	require.Regexp(t, nameFormatRe, name)
 
-	// slug is everything between the leading "bubble-" and the trailing
-	// "-<16 hex chars>".
 	trimmed := strings.TrimPrefix(name, "bubble-")
 	trimmed = trimmed[:len(trimmed)-len("-")-16]
 	require.Regexp(t, `^[a-z0-9-]+$`, trimmed)
@@ -102,11 +99,6 @@ func TestName_RelativePathResolvesToSameAsAbsolute(t *testing.T) {
 	viaRelative, err := Name(".")
 	require.NoError(t, err)
 
-	// os.Getwd (used internally by filepath.Abs for relative inputs) returns
-	// the OS-resolved working directory, which may differ from tmpDir's raw
-	// string on platforms where the temp dir sits behind a symlink (e.g.
-	// macOS /tmp -> /private/tmp). Resolve via os.Getwd directly so the
-	// comparison is apples-to-apples with what Name(".") actually hashes.
 	resolvedWd, err := os.Getwd()
 	require.NoError(t, err)
 

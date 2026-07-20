@@ -13,7 +13,7 @@ import (
 var destroyCmd = &cobra.Command{
 	Use:   "destroy",
 	Short: "Destroy the agent's sandbox and all its changes",
-	Long: `Destroy the agent's sandboxed changes and remove the sandbox.`,
+	Long:  `Destroy the agent's sandboxed changes and remove the sandbox.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := checkPreflight(); err != nil {
 			return err

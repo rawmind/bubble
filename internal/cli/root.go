@@ -1,6 +1,7 @@
 package cli
 
 import "github.com/spf13/cobra"
+
 var rootCmd = &cobra.Command{
 	Use:   "bubble",
 	Short: "Isolated AI agent sandboxes via Lima VM + gVisor",

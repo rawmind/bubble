@@ -57,10 +57,6 @@ func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
 	require.Equal(t, first, second)
 }
 
-// TestBuildContainerRunArgs_CredentialMountsAreReadWrite regression-guards
-// the D-06 reversal: all three credential mounts (the two directories plus
-// the G-03-21 /root/.claude.json identity file) must be present with no
-// ":ro" suffix on any of them.
 func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
 	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
 
@@ -72,9 +68,6 @@ func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
 	}
 }
 
-// TestBuildContainerRunArgs_UserAndMountsUseRunUserParam proves the runUser
-// parameter is genuinely threaded through: two calls with different runUser
-// values must produce different --user and mount-path literals.
 func TestBuildContainerRunArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 	wanderer := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer")
 	other := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "other")
@@ -278,12 +271,6 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 	require.Contains(t, err.Error(), "exec boom")
 }
 
-// TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified proves WR-03:
-// an error already formatted by an inner subprocess.WrapExitError call
-// (e.g. runContainerShell's own "Failed to resolve sandbox home directory"
-// path) is passed straight through by EnterShell instead of being wrapped a
-// second time, which would otherwise produce a doubled "bubble: error: ...
-// bubble: error: ..." message.
 func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
 	origShell := runContainerShell
 	origExec := runShellExec
@@ -428,11 +415,6 @@ func TestBuildRsyncArgs_DuplicatePatternPreservedUnchanged(t *testing.T) {
 	require.Equal(t, []string{"rsync", "-a", "--delete", "--exclude", "node_modules/", "--exclude", "node_modules/", "/src/", "/dst/"}, args)
 }
 
-// syncWorkspaceTestConfig returns a fixed, temp-dir-backed config.Config
-// whose RunUserIDsCachePath() is pre-seeded with "1001:1001\n" — used by
-// syncWorkspace-exercising tests to override newShellConfig so the new
-// post-rsync chown call (D-08) can resolve a cached UID/GID without
-// depending on the real config.New/HOME resolution.
 func syncWorkspaceTestConfig(t *testing.T) config.Config {
 	t.Helper()
 	sandboxDir := t.TempDir()
@@ -551,10 +533,6 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 	require.Contains(t, err.Error(), "rsync failed", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 }
 
-// TestEnterShell_CallOrderIsImageSyncShell proves EnterShell's simplified
-// three-step call order: ensureShellImage -> syncWorkspace ->
-// runContainerShell — no credential-sync or credential-readability step
-// exists anywhere between syncWorkspace and runContainerShell.
 func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 	origShell := runContainerShell
 	origExec := runShellExec

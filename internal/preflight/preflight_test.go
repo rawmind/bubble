@@ -9,9 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// withOverrides swaps lookPath/runVersion for the duration of a test and
-// restores the originals afterwards, so tests can run in any order/parallel
-// without leaking state.
 func withOverrides(t *testing.T, lp func(string) (string, error), rv func(string) ([]byte, error)) {
 	t.Helper()
 

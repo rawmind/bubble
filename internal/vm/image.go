@@ -12,21 +12,10 @@ import (
 	"bubble/internal/subprocess"
 )
 
-//go:embed dockerfile/Dockerfile
 var bubbleAgentDockerfile []byte
 
-// imageMarkerVersion is written as the first line of the image-built
-// marker file. It exists to distinguish this phase's Dockerfile (wanderer
-// user, sudo, relocated /root paths) from any pre-phase image/marker, so
-// an upgrade never silently trusts a stale image missing the wanderer
-// user — see imageMarkerIsCurrent (Pitfall 3).
 const imageMarkerVersion = "v2-run-user"
 
-// buildImage builds the bubble-agent container image inside the named
-// Lima VM from the embedded, unmodified copy of ai-sandbox/Dockerfile
-// (D-08), writing a host-side marker file strictly after the build
-// succeeds (VM-04). Every subprocess failure is wrapped via
-// subprocess.WrapExitError and leaves no marker file behind.
 func buildImage(name string, cfg config.Config) error {
 	tmp, err := os.CreateTemp("", "bubble-agent-dockerfile-*")
 	if err != nil {
@@ -82,15 +71,6 @@ func buildImage(name string, cfg config.Config) error {
 	return nil
 }
 
-// imageMarkerIsCurrent reports whether the host-side image-built marker
-// exists and was written by a build that carries this phase's
-// imageMarkerVersion (Pitfall 3). A missing marker is the ordinary
-// "not built yet" case and returns (false, nil), never an error. A marker
-// whose first line doesn't match imageMarkerVersion — including a
-// pre-phase marker in the old bare-timestamp format — is correctly
-// reported as stale, also (false, nil). Any other read error (e.g. a
-// directory where a file is expected) is propagated unwrapped so the
-// caller can add its own context.
 func imageMarkerIsCurrent(cfg config.Config) (bool, error) {
 	data, err := os.ReadFile(cfg.ImageBuiltMarkerPath())
 	if err != nil {
@@ -104,11 +84,6 @@ func imageMarkerIsCurrent(cfg config.Config) (bool, error) {
 	return firstLine == imageMarkerVersion, nil
 }
 
-// readRunUserIDs reads back the cached numeric UID/GID pair buildImage
-// discovers and writes to cfg.RunUserIDsCachePath() (D-02). Every failure
-// mode — a missing file, an unreadable file, or malformed content — returns
-// a non-nil, "bubble: error:"-prefixed error; it never panics or returns an
-// empty-string silent success.
 func readRunUserIDs(cfg config.Config) (uid, gid string, err error) {
 	data, err := os.ReadFile(cfg.RunUserIDsCachePath())
 	if err != nil {
@@ -124,10 +99,6 @@ func readRunUserIDs(cfg config.Config) (uid, gid string, err error) {
 	return parts[0], parts[1], nil
 }
 
-// isDigitsOnly reports whether s is a non-empty string of ASCII digits —
-// the shape a real `id -u`/`id -g` UID/GID value always has. Used by
-// readRunUserIDs to reject malformed cache content (extra colons,
-// non-numeric text) instead of silently accepting it (T-04.1-02).
 func isDigitsOnly(s string) bool {
 	if s == "" {
 		return false

@@ -10,10 +10,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestBuildLimaConfig_RoundTripsExpectedFields proves buildLimaConfig
-// produces YAML that unmarshals back into the expected fields, sourcing
-// the probe script from the embedded probeScript var (not the function's
-// parameters).
 func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project", "/Users/testuser/project/output")
 	require.NoError(t, err)
@@ -43,12 +39,6 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 	}, cfg.Mounts)
 }
 
-// TestBuildLimaConfig_OnlyOutputMountIsWritable proves buildLimaConfig
-// produces exactly two mounts in a fixed order: the project mount stays
-// read-only (D-06's original invariant), and the new output-directory
-// mount is the codebase's one deliberate, narrow exception to that
-// invariant (D-02) — not a silent regression back to "everything
-// writable".
 func TestBuildLimaConfig_OnlyOutputMountIsWritable(t *testing.T) {
 	absProjectPath := "/tmp/some-project"
 	outputDir := "/tmp/some-output"
@@ -65,26 +55,15 @@ func TestBuildLimaConfig_OnlyOutputMountIsWritable(t *testing.T) {
 	require.True(t, cfg.Mounts[1].Writable, "the output mount must be writable — the one deliberate exception to D-06 (D-02)")
 }
 
-// TestProvisionScript_TargetsCorrectedCNIPath proves the embedded
-// provision script targets the corrected default-bridge CNI conflist path,
-// never the compose-network path the ai-sandbox prototype used.
 func TestProvisionScript_TargetsCorrectedCNIPath(t *testing.T) {
 	require.GreaterOrEqual(t, strings.Count(provisionScript, "nerdctl-bridge.conflist"), 1)
 	require.Equal(t, 0, strings.Count(provisionScript, "net.d/default/nerdctl"))
 }
 
-// TestProvisionScript_LoopbackPluginIsPrepended proves the jq expression
-// prepends the loopback plugin, never appends it — matching RESEARCH.md's
-// verified-correct expression.
 func TestProvisionScript_LoopbackPluginIsPrepended(t *testing.T) {
 	require.Contains(t, provisionScript, `[{"type":"loopback"}] + .plugins`)
 }
 
-// parseLimaMemoryBytes parses a Lima Memory string (e.g. "29491MiB") into a
-// byte count, using the same GiB/MiB/KiB unit conversion Lima itself
-// performs. Suffixes are checked longest-first ("GiB"/"MiB"/"KiB" before the
-// bare "B") so the trailing "B" in a multi-character unit is never matched
-// prematurely.
 func parseLimaMemoryBytes(t *testing.T, mem string) int64 {
 	t.Helper()
 
@@ -111,17 +90,6 @@ func parseLimaMemoryBytes(t *testing.T, mem string) int64 {
 	return 0
 }
 
-// TestBuildLimaConfig_MemoryIsExactMiBMultiple proves buildLimaConfig's
-// Memory field, parsed back to bytes, is always an exact multiple of
-// 1048576 (1 MiB) — for any memGiB value sandboxResources() can produce,
-// not just the one host value the old test happened to check. This closes
-// the gap TestBuildLimaConfig_RoundTripsExpectedFields missed: that test
-// only round-trips the struct field as an opaque string, it never converts
-// Memory to a byte count. A non-exact-multiple Memory value is rejected
-// outright by Apple's Virtualization.framework with VZErrorDomain Code=2
-// (02-UAT.md gaps G-02-1/G-02-2) — 32.4 is the exact host value from the
-// live reproduction that previously produced byte count 34789235097
-// (remainder 629145).
 func TestBuildLimaConfig_MemoryIsExactMiBMultiple(t *testing.T) {
 	memGiBValues := []float64{32.4, 28.8, 15.9, 7.2, 0.05, 63.999}
 

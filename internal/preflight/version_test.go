@@ -33,8 +33,7 @@ func TestParseLimaVersion_EmptyOrUnparseableNeverPanics(t *testing.T) {
 }
 
 func TestParseLimaVersion_OverflowingComponentReturnsError(t *testing.T) {
-	// 25-digit number overflows Go's int — must return an error, not a
-	// silently truncated/wrapped value.
+
 	_, err := parseLimaVersion("limactl version 9999999999999999999999999.0.0")
 	require.Error(t, err)
 }
@@ -49,8 +48,7 @@ func TestLimaVersion_LessThan_BelowAndAboveMinimum(t *testing.T) {
 }
 
 func TestLimaVersion_LessThan_NumericNotLexicographicComparison(t *testing.T) {
-	// Lexicographic string comparison would get both of these backwards:
-	// "9" > "21" and "100" < "21" as strings.
+
 	require.True(t, limaVersion{0, 9, 0}.LessThan(limaVersion{0, 21, 0}))
 	require.False(t, limaVersion{0, 100, 0}.LessThan(limaVersion{0, 21, 0}))
 }

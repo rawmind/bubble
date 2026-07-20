@@ -35,11 +35,7 @@ func TestWrapExitError_ExitErrorWithEmptyStderrFallsBackToUnderlyingMessage(t *t
 }
 
 func TestWrapExitError_CombinedOutputTakesPrecedenceOverEmptyStderr(t *testing.T) {
-	// CombinedOutput() never populates *exec.ExitError.Stderr — this
-	// mirrors the codebase's real call sites (runShellExec, runCreate,
-	// runStart, runCopy) which all use CombinedOutput() and must pass
-	// their captured output through explicitly for the real diagnostic
-	// text to survive (CR-01).
+
 	out, err := exec.Command("sh", "-c", "echo boom; exit 1").CombinedOutput()
 	require.Error(t, err)
 

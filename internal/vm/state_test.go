@@ -8,10 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// withRunListOverride swaps runList for the duration of a test and restores
-// the original afterwards, so tests can run in any order/parallel without
-// leaking state (mirrors internal/preflight/preflight_test.go's
-// withOverrides).
 func withRunListOverride(t *testing.T, rl func(string) ([]byte, error)) {
 	t.Helper()
 

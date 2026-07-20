@@ -17,8 +17,6 @@ var newConfig = config.New
 var ensureVM = vm.Ensure
 var enterVMShell = vm.EnterShell
 
-// shellCmd implements `bubble shell` (D-01). Registration happens once, in
-// root.go's init(), to keep a single registration site.
 var shellCmd = &cobra.Command{
 	Use:   "shell",
 	Short: "Create or resume the project sandbox and drop into a container shell",
@@ -29,9 +27,7 @@ The sandbox is named deterministically from the current directory's
 absolute path, so re-running "bubble shell" from the same project resumes
 the same sandbox.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// The preflight gate runs first — no VM work (or even
-		// naming/config computation) is attempted until limactl is
-		// confirmed present and at a supported version (ERR-01, ERR-02).
+
 		if err := checkPreflight(); err != nil {
 			return err
 		}
