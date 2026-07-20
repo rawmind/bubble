@@ -12,6 +12,7 @@ import (
 	"bubble/internal/subprocess"
 )
 
+//go:embed dockerfile/Dockerfile
 var bubbleAgentDockerfile []byte
 
 const imageMarkerVersion = "v2-run-user"
