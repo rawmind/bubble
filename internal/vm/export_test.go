@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -88,7 +91,8 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	require.Equal(t, []string{"sh", "-c"}, args[len(args)-3:len(args)-1])
 
 	script := args[len(args)-1]
-	require.Contains(t, script, "git diff --binary HEAD")
+	require.Contains(t, script, "git diff --binary \"$HOST_HEAD\"")
+	require.Contains(t, script, "git merge-base --is-ancestor \"$HOST_HEAD\" HEAD")
 	require.Contains(t, script, headMismatchMarker)
 	require.Contains(t, script, "git ls-files --others --exclude-standard")
 }
@@ -410,7 +414,7 @@ func TestExportChanges_HeadMismatchNeverWritesPatchFile(t *testing.T) {
 	err := ExportChanges("sandbox", cfg, "/some/project")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bubble: error:")
-	require.Contains(t, err.Error(), "does not match")
+	require.Contains(t, err.Error(), "diverged")
 	require.Contains(t, err.Error(), "bubble shell")
 
 	after, readErr := os.ReadFile(cfg.PatchFilePath())
@@ -523,4 +527,94 @@ func TestExportChanges_NeverInvokesRsync(t *testing.T) {
 			require.NotContains(t, a, "rsync")
 		}
 	}
+}
+
+// runGit is a small test helper running `git <args...>` in dir, failing the
+// test on error with combined output attached for diagnosis.
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=bubble-test", "GIT_AUTHOR_EMAIL=bubble-test@example.com",
+		"GIT_COMMITTER_NAME=bubble-test", "GIT_COMMITTER_EMAIL=bubble-test@example.com",
+	)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %v failed: %s", args, string(out))
+	return strings.TrimSpace(string(out))
+}
+
+// TestExportGuardLogic_CommitAheadOfUnmovedHostSucceeds proves the fixed
+// guard/diff commands buildExportContainerArgs embeds — "git merge-base
+// --is-ancestor \"$HOST_HEAD\" HEAD" then "git diff --binary
+// \"$HOST_HEAD\"" — against a REAL git repository (no container/VM
+// required, since this is plain git semantics): committing inside the
+// sandbox while the host HEAD stays put must NOT trip the guard, and the
+// resulting patch must contain the sandbox-only commit's content. This is
+// the exact scenario from the reported bug (commit inside `bubble shell`,
+// then `bubble export`).
+func TestExportGuardLogic_CommitAheadOfUnmovedHostSucceeds(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available on PATH")
+	}
+
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "commit.gpgsign", "false")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	hostHEAD := runGit(t, dir, "rev-parse", "HEAD")
+
+	// Simulate committing inside the sandbox — host HEAD (captured above)
+	// never moves.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed inside sandbox\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "sandbox commit")
+
+	// The guard: must NOT fire (host HEAD is still an ancestor of the
+	// sandbox's advanced HEAD).
+	guardCmd := exec.Command("git", "merge-base", "--is-ancestor", hostHEAD, "HEAD")
+	guardCmd.Dir = dir
+	require.NoError(t, guardCmd.Run(), "guard must not fire when sandbox is merely ahead of an unmoved host HEAD")
+
+	// The diff: must be taken against $HOST_HEAD, not the sandbox's own
+	// advanced HEAD, so the committed change is actually captured.
+	diffOut := runGit(t, dir, "diff", "--binary", hostHEAD)
+	require.Contains(t, diffOut, "changed inside sandbox", "patch must contain the commit made inside the sandbox")
+}
+
+// TestExportGuardLogic_HostAdvancedPastSandboxFails proves the guard DOES
+// fire for the genuine D-03 staleness case: the host has moved on since the
+// sandbox was synced, so the sandbox's base commit is no longer the host's
+// current HEAD.
+func TestExportGuardLogic_HostAdvancedPastSandboxFails(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available on PATH")
+	}
+
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "commit.gpgsign", "false")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+
+	// Sandbox was synced at "base". Host now advances past it.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("host moved on\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "host advanced")
+	hostHEAD := runGit(t, dir, "rev-parse", "HEAD")
+
+	// Simulate the sandbox's own separate commit made from the stale
+	// "base" state (a sibling commit, not a descendant of the host's new
+	// HEAD) — genuine divergence.
+	runGit(t, dir, "checkout", "-q", "-b", "sandbox-branch", "HEAD~1")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("sandbox change\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "sandbox commit from stale base")
+
+	guardCmd := exec.Command("git", "merge-base", "--is-ancestor", hostHEAD, "HEAD")
+	guardCmd.Dir = dir
+	require.Error(t, guardCmd.Run(), "guard must fire when the host has advanced past the sandbox's synced base")
 }

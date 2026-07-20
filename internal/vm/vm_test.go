@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -497,6 +498,37 @@ func TestEnsure_NonexistentCreatesOutputDirBeforeCreate(t *testing.T) {
 
 	_, statErr := os.Stat(cfg.OutputDir())
 	require.NoError(t, statErr, "cfg.OutputDir() must exist on disk after a successful Ensure() call on the stateNonexistent branch")
+}
+
+// TestEnsure_NonexistentCreatesOutputDirWorldWritable proves cfg.OutputDir()
+// is created 0o777 (Chmod'd explicitly to bypass the host process's umask,
+// not just MkdirAll'd), so the export container's non-root
+// --user cfg.ContainerdUser process can write /export/changes.patch — the
+// directory's ownership can't be corrected later via a guest-side chown,
+// since Lima's writable virtiofs output mount rejects chown from the guest
+// (confirmed live: even `sudo chown` inside the guest fails with "Operation
+// not permitted" against a virtiofs-shared host path), and the sandbox
+// user's UID isn't known yet at directory-creation time (D-02's discovery
+// happens later, after the image is built).
+func TestEnsure_NonexistentCreatesOutputDirWorldWritable(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) { return nil, nil }
+	runStart = func(name string, timeout string) ([]byte, error) { return nil, nil }
+	runShellExec = alwaysSucceedShell
+	runCopy = alwaysSucceedCopy
+
+	origUmask := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(origUmask) })
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	require.NoError(t, err)
+
+	info, statErr := os.Stat(cfg.OutputDir())
+	require.NoError(t, statErr)
+	require.Equal(t, os.FileMode(0o777), info.Mode().Perm(), "cfg.OutputDir() must be 0o777 even under a restrictive umask")
 }
 
 // TestEnsureExisting_NonexistentReturnsNoAutoCreateErrorAndNeverCreates

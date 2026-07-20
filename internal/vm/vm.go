@@ -125,8 +125,23 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			return err
 		}
 
-		if err := os.MkdirAll(cfg.OutputDir(), 0o755); err != nil {
+		// 0o777 (not 0o755), and Chmod'd explicitly after MkdirAll since
+		// MkdirAll's mode is subject to the host process's umask (022 by
+		// default, which would silently downgrade 0o777 back to 0o755):
+		// this directory is exposed into the guest via Lima's writable
+		// virtiofs output mount, which does not support chown from the
+		// guest side (confirmed live: even `sudo chown` inside the guest
+		// fails with "Operation not permitted" against a virtiofs-shared
+		// host path) — so the export container's non-root --user
+		// cfg.ContainerdUser process (Phase 04.1) can only get write
+		// access to /export/changes.patch if "other" already has it at
+		// creation time, since the sandbox user's UID isn't known yet
+		// (D-02's discovery happens later, after the image is built).
+		if err := os.MkdirAll(cfg.OutputDir(), 0o777); err != nil {
 			return fmt.Errorf("bubble: error: could not create export output directory: %w", err)
+		}
+		if err := os.Chmod(cfg.OutputDir(), 0o777); err != nil {
+			return fmt.Errorf("bubble: error: could not set export output directory permissions: %w", err)
 		}
 
 		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, cfg.OutputDir())

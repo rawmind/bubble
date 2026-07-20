@@ -92,14 +92,26 @@ func checkHostGitAvailable() error {
 // includes "--binary" on its git diff invocation (D-00a) — a bare `git
 // diff HEAD` is forbidden because it produces a patch `git apply` cannot
 // fully apply for any repo containing a binary-file change.
+//
+// The guard is an ancestry check (`git merge-base --is-ancestor
+// "$HOST_HEAD" HEAD`), not an exact-SHA-equality check (D-03's actual
+// concern is a *stale* sandbox — the host's HEAD has moved past whatever
+// commit the sandbox was synced from — not a sandbox that has simply
+// advanced past an unchanged host HEAD by committing locally, which is the
+// tool's own advertised primary workflow: an agent runs inside `bubble
+// shell` and commits as it works). The diff itself runs against
+// "$HOST_HEAD" (not the container's own, possibly-advanced HEAD), so the
+// patch always captures every change since the host's synced commit,
+// whether the sandbox committed zero, one, or many times on top of it, or
+// simply left the changes uncommitted.
 func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser string) []string {
 	script := "set -e\n" +
-		"CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
-		"if [ \"$CONTAINER_HEAD\" != \"$HOST_HEAD\" ]; then\n" +
+		"if ! git merge-base --is-ancestor \"$HOST_HEAD\" HEAD; then\n" +
+		"  CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
 		"  echo \"" + headMismatchMarker + ": container=$CONTAINER_HEAD host=$HOST_HEAD\" >&2\n" +
 		"  exit 17\n" +
 		"fi\n" +
-		"git diff --binary HEAD > /export/changes.patch\n" +
+		"git diff --binary \"$HOST_HEAD\" > /export/changes.patch\n" +
 		"git ls-files --others --exclude-standard\n"
 
 	return []string{
@@ -175,7 +187,7 @@ func ExportChanges(name string, cfg config.Config, projectDir string) error {
 	if err != nil {
 		if strings.Contains(string(out), headMismatchMarker) {
 			return fmt.Errorf(
-				"bubble: error: sandbox HEAD does not match host HEAD (%s) — re-run `bubble shell` to resync the workspace onto the host's current HEAD, or check out the matching commit on the host, before retrying: %s",
+				"bubble: error: sandbox HEAD has diverged from host HEAD (%s) — the host has moved on since this sandbox was last synced. Check out the matching commit on the host before retrying, or re-run `bubble shell` to resync the workspace onto the host's current HEAD (WARNING: resyncing discards any commits/changes made only inside the sandbox — export what you can first if unsure): %s",
 				hostHEAD, strings.TrimSpace(string(out)),
 			)
 		}
