@@ -204,7 +204,7 @@ func TestEnsure_ImageMarkerPresentSkipsBuildImage(t *testing.T) {
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("marker\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
 
 	err := Ensure(name, cfg, testProjectDir)
 	require.NoError(t, err)
@@ -321,7 +321,7 @@ func TestEnsure_StoppedIdempotentResumeSkipsProvisioningAndBuild(t *testing.T) {
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("marker\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
 
 	err := Ensure(name, cfg, testProjectDir)
 	require.NoError(t, err)
@@ -594,7 +594,7 @@ func TestEnsureExisting_RunningWithImageMarkerPresentSkipsStartAndBuild(t *testi
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("marker\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
 	require.NoError(t, err)

@@ -210,10 +210,11 @@ func ensureRunningAndReady(name string, cfg config.Config) error {
 		return recoveryHintError(name)
 	}
 
-	if _, statErr := os.Stat(cfg.ImageBuiltMarkerPath()); statErr != nil {
-		if !os.IsNotExist(statErr) {
-			return fmt.Errorf("bubble: error: could not check image-built marker: %w", statErr)
-		}
+	current, err := imageMarkerIsCurrent(cfg)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
+	}
+	if !current {
 		if err := buildImage(name, cfg); err != nil {
 			return err
 		}
