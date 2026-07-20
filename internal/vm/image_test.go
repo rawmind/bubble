@@ -142,13 +142,28 @@ func TestBubbleAgentDockerfile_InstallsClaudeCodeCLI(t *testing.T) {
 	require.Contains(t, content, "claude --version")
 }
 
-// TestBubbleAgentDockerfile_WorkdirIsBubbleNotWorkspace proves the stale
-// /workspace path was corrected to /bubble everywhere in the Dockerfile
-// (D-08, RESEARCH.md Pitfall 7).
-func TestBubbleAgentDockerfile_WorkdirIsBubbleNotWorkspace(t *testing.T) {
+// TestBubbleAgentDockerfile_WorkdirIsUnderRunUserHome proves BUBBLE_DIR was
+// relocated from /bubble to under $RUN_USER's home directory (D-09), and
+// that the stale /workspace path is still corrected everywhere in the
+// Dockerfile (D-08, RESEARCH.md Pitfall 7).
+func TestBubbleAgentDockerfile_WorkdirIsUnderRunUserHome(t *testing.T) {
 	content := string(bubbleAgentDockerfile)
-	require.Contains(t, content, `BUBBLE_DIR="/bubble"`)
+	require.Contains(t, content, `BUBBLE_DIR="/home/$RUN_USER/bubble"`)
 	require.False(t, strings.Contains(content, "/workspace"), "no remaining /workspace references should exist")
+}
+
+// TestBubbleAgentDockerfile_NoStrayRootPaths proves every remaining
+// /root-rooted path was relocated under $RUN_USER's home directory (D-09,
+// Pitfall 4) — no non-comment line in the Dockerfile references /root.
+func TestBubbleAgentDockerfile_NoStrayRootPaths(t *testing.T) {
+	content := string(bubbleAgentDockerfile)
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		require.NotContains(t, line, "/root")
+	}
 }
 
 // TestBubbleAgentDockerfile_NeverBakesHostCredentials proves the Dockerfile

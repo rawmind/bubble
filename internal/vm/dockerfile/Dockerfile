@@ -25,11 +25,13 @@ RUN useradd -m -s /bin/bash "$RUN_USER" \
 # Pinned npm version (WR-05) so the exact same Dockerfile always installs
 # the exact same Claude Code CLI version. Bump deliberately when
 # intentionally updating.
-RUN npm install -g @anthropic-ai/claude-code
-ENV BUBBLE_DIR="/bubble"
-ENV PATH="/root/.cursor/bin:/root/.local/bin:$PATH"
+RUN npm install -g @anthropic-ai/claude-code \
+  && chown -R "$RUN_USER":"$RUN_USER" "$(npm config get prefix)/lib/node_modules" "$(npm config get prefix)/bin" "$(npm config get prefix)/share" 2>/dev/null || true
+ENV BUBBLE_DIR="/home/$RUN_USER/bubble"
+ENV PATH="/home/$RUN_USER/.cursor/bin:/home/$RUN_USER/.local/bin:$PATH"
 #RUN command -v cursor-agent && cursor-agent --version
 RUN command -v claude && claude --version
+USER $RUN_USER
 RUN git config --global --add safe.directory $BUBBLE_DIR
 RUN git config --global user.email "wanderer@bubble"
 RUN git config --global user.name "Bubble Wanderer"
