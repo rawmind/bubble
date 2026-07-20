@@ -466,7 +466,7 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 			return []byte("/home/testuser\n"), nil
 		case len(args) >= 1 && args[0] == "mkdir":
 			return []byte(""), nil
-		case len(args) >= 1 && args[0] == "rsync":
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
 			return []byte(""), nil
 		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
 			return []byte(""), nil
@@ -481,7 +481,7 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 	require.Len(t, calls, 4)
 	require.Equal(t, []string{"sh", "-c", "echo $HOME"}, calls[0])
 	require.Equal(t, []string{"mkdir", "-p", "/home/testuser/workspace"}, calls[1])
-	require.Equal(t, []string{"rsync", "-a", "--delete",
+	require.Equal(t, []string{"sudo", "rsync", "-a", "--delete",
 		"--exclude", "node_modules/", "--exclude", "__pycache__/", "--exclude", ".venv/",
 		"--exclude", "venv/", "--exclude", "dist/", "--exclude", "build/", "--exclude", "target/",
 		"--exclude", ".next/", "--exclude", "vendor/", "--exclude", "*.pyc",
@@ -538,7 +538,7 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 			return []byte("/home/testuser\n"), nil
 		case len(args) >= 1 && args[0] == "mkdir":
 			return []byte(""), nil
-		case len(args) >= 1 && args[0] == "rsync":
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
 			return []byte("rsync failed"), fakeExitError(23)
 		}
 		t.Fatalf("unexpected runShellExec args: %v", args)
@@ -580,7 +580,7 @@ func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 		case len(args) >= 1 && args[0] == "mkdir":
 			order = append(order, "sync")
 			return []byte("ok"), nil
-		case len(args) >= 1 && args[0] == "rsync":
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
 			order = append(order, "sync")
 			return []byte("ok"), nil
 		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":

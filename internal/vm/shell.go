@@ -221,7 +221,14 @@ func syncWorkspace(name, projectDir string) error {
 
 	excludes := append(append([]string{}, defaultSyncExcludes...), extra...)
 	rsyncArgs := buildRsyncArgs(excludes, projectDir+"/", workspaceDest+"/")
-	if out, err := runShellExec(name, rsyncArgs...); err != nil {
+	// rsync runs via sudo (mirroring the post-rsync chown immediately below,
+	// the same already-trusted guest-level sudo grant) because the
+	// destination workspace directory may already be owned by the
+	// container's non-root run-user from a previous session's post-rsync
+	// chown — an unprivileged rsync can neither write into nor chgrp files
+	// it no longer owns, which surfaces as "chgrp ... Operation not
+	// permitted" on every `bubble shell` invocation after the first.
+	if out, err := runShellExec(name, append([]string{"sudo"}, rsyncArgs...)...); err != nil {
 		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
 	}
 
