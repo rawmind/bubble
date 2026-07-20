@@ -92,7 +92,7 @@ func checkHostGitAvailable() error {
 // includes "--binary" on its git diff invocation (D-00a) — a bare `git
 // diff HEAD` is forbidden because it produces a patch `git apply` cannot
 // fully apply for any repo containing a binary-file change.
-func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD string) []string {
+func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser string) []string {
 	script := "set -e\n" +
 		"CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
 		"if [ \"$CONTAINER_HEAD\" != \"$HOST_HEAD\" ]; then\n" +
@@ -106,11 +106,11 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD string) []
 		"sudo", "nerdctl", "run", "--rm",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
-		"--user", "root",
+		"--user", runUser,
 		"-e", "HOST_HEAD=" + hostHEAD,
-		"-v", vmWorkspacePath + ":/bubble",
+		"-v", vmWorkspacePath + ":/home/" + runUser + "/bubble",
 		"-v", vmOutputPath + ":/export",
-		"-w", "/bubble",
+		"-w", "/home/" + runUser + "/bubble",
 		"bubble-agent",
 		"sh", "-c", script,
 	}
@@ -171,7 +171,7 @@ func ExportChanges(name string, cfg config.Config, projectDir string) error {
 	}
 	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
 
-	out, err := runShellExec(name, buildExportContainerArgs(vmWorkspacePath, cfg.OutputDir(), hostHEAD)...)
+	out, err := runShellExec(name, buildExportContainerArgs(vmWorkspacePath, cfg.OutputDir(), hostHEAD, cfg.ContainerdUser)...)
 	if err != nil {
 		if strings.Contains(string(out), headMismatchMarker) {
 			return fmt.Errorf(

@@ -17,7 +17,7 @@ import (
 // buildContainerRunArgs uses for the interactive `bubble shell` path (D-00
 // — this container run is fully non-interactive).
 func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer")
 
 	for _, a := range args {
 		require.NotEqual(t, "-it", a)
@@ -28,7 +28,7 @@ func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) 
 // export container run mounts none of buildContainerRunArgs's three
 // credential bind-mount pairs — git diff needs no Claude Code credentials.
 func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer")
 
 	forbidden := []string{
 		"/root/.claude:/root/.claude",
@@ -48,7 +48,7 @@ func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
 // contains the required substrings.
 func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD)
+	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer")
 
 	require.Contains(t, args, "bubble-agent")
 
@@ -62,11 +62,11 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 
 	found = false
 	for i := 0; i < len(args)-1; i++ {
-		if args[i] == "-v" && args[i+1] == "/guest/workspace:/bubble" {
+		if args[i] == "-v" && args[i+1] == "/guest/workspace:/home/wanderer/bubble" {
 			found = true
 		}
 	}
-	require.True(t, found, "expected -v immediately followed by /guest/workspace:/bubble")
+	require.True(t, found, "expected -v immediately followed by /guest/workspace:/home/wanderer/bubble")
 
 	found = false
 	for i := 0; i < len(args)-1; i++ {
@@ -75,6 +75,14 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 		}
 	}
 	require.True(t, found, "expected -v immediately followed by /guest/output:/export")
+
+	found = false
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == "-w" && args[i+1] == "/home/wanderer/bubble" {
+			found = true
+		}
+	}
+	require.True(t, found, "expected -w immediately followed by /home/wanderer/bubble")
 
 	require.GreaterOrEqual(t, len(args), 3)
 	require.Equal(t, []string{"sh", "-c"}, args[len(args)-3:len(args)-1])
@@ -91,10 +99,60 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 // value, only the $HOST_HEAD shell variable reference (Pattern 2, T-04-04).
 func TestBuildExportContainerArgs_ScriptNeverContainsLiteralHostHEAD(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD)
+	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer")
 
 	script := args[len(args)-1]
 	require.NotContains(t, script, hostHEAD)
+}
+
+// TestBuildExportContainerArgs_UserAndMountsUseRunUserParam proves the
+// --user, -v workspace-mount, and -w literals are all genuinely sourced
+// from the runUser parameter (never hardcoded to "root"/"/bubble") by
+// asserting the produced argv against two distinct runUser values and
+// confirming the literals differ accordingly (D-09/D-10, T-04.1-02).
+func TestBuildExportContainerArgs_UserAndMountsUseRunUserParam(t *testing.T) {
+	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+
+	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", hostHEAD, "wanderer")
+	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", "/home/otheruser/output", hostHEAD, "otheruser")
+
+	for _, args := range []struct {
+		name string
+		args []string
+		user string
+	}{
+		{"wanderer", wandererArgs, "wanderer"},
+		{"otheruser", otherArgs, "otheruser"},
+	} {
+		t.Run(args.name, func(t *testing.T) {
+			found := false
+			for i := 0; i < len(args.args)-1; i++ {
+				if args.args[i] == "--user" && args.args[i+1] == args.user {
+					found = true
+				}
+			}
+			require.True(t, found, "expected --user immediately followed by %q", args.user)
+			require.NotContains(t, args.args, "root", "argv must never contain the hardcoded literal \"root\"")
+
+			wantMount := "/home/" + args.user + "/workspace:/home/" + args.user + "/bubble"
+			require.Contains(t, args.args, wantMount)
+			for _, a := range args.args {
+				require.NotEqual(t, "/home/"+args.user+"/workspace:/bubble", a, "argv must never contain the old un-relocated /bubble literal")
+			}
+
+			found = false
+			for i := 0; i < len(args.args)-1; i++ {
+				if args.args[i] == "-w" && args.args[i+1] == "/home/"+args.user+"/bubble" {
+					found = true
+				}
+			}
+			require.True(t, found, "expected -w immediately followed by /home/%s/bubble", args.user)
+		})
+	}
+
+	// Proves the literals genuinely differ between the two runUser values —
+	// not coincidentally identical due to a hardcoded fallback.
+	require.NotEqual(t, wandererArgs, otherArgs)
 }
 
 // TestValidateHostHEAD covers the accept/reject cases for a plain-ASCII-hex
