@@ -3,6 +3,7 @@ package vm
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,12 +33,20 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
-		if strings.Contains(joined, "mkdir -p /tmp/bubble-agent") {
+		switch {
+		case strings.Contains(joined, "mkdir -p /tmp/bubble-agent"):
 			order = append(order, "mkdir")
-		} else {
+			return nil, nil
+		case strings.Contains(joined, "id -u"):
+			order = append(order, "discover-uid")
+			return []byte("1001\n"), nil
+		case strings.Contains(joined, "id -g"):
+			order = append(order, "discover-gid")
+			return []byte("1001\n"), nil
+		default:
 			order = append(order, "build")
+			return nil, nil
 		}
-		return nil, nil
 	}
 	runCopy = func(src, dst string) ([]byte, error) {
 		order = append(order, "copy")
@@ -52,11 +61,15 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	err := buildImage("bubble-testimg-0000000000000000", cfg)
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"mkdir", "copy", "build"}, order)
+	require.Equal(t, []string{"mkdir", "copy", "build", "discover-uid", "discover-gid"}, order)
 	require.Equal(t, bubbleAgentDockerfile, copiedFileContents, "staged file must be byte-identical to the embedded Dockerfile")
 
 	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
 	require.NoError(t, statErr, "marker file must exist after a successful build")
+
+	cacheContents, readErr := os.ReadFile(cfg.RunUserIDsCachePath())
+	require.NoError(t, readErr, "run-user-ids cache file must exist after a successful build")
+	require.Equal(t, "1001:1001\n", string(cacheContents))
 }
 
 // TestBuildImage_MkdirFailureNeverWritesMarker proves a mkdir failure
@@ -132,6 +145,99 @@ func TestBuildImage_BuildFailureNeverWritesMarker(t *testing.T) {
 
 	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
 	require.True(t, os.IsNotExist(statErr))
+}
+
+// TestBuildImage_UIDDiscoveryFailureNeverWritesMarkerOrCache proves a
+// failure discovering the sandbox user's UID surfaces the expected error
+// and leaves neither the cache file nor the marker file written (D-02).
+func TestBuildImage_UIDDiscoveryFailureNeverWritesMarkerOrCache(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "mkdir -p /tmp/bubble-agent") {
+			return nil, nil
+		}
+		if strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser) {
+			return nil, errors.New("uid discovery boom")
+		}
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		return nil, nil
+	}
+
+	err := buildImage("bubble-testimg-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to discover sandbox user UID")
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.True(t, os.IsNotExist(statErr))
+	_, cacheStatErr := os.Stat(cfg.RunUserIDsCachePath())
+	require.True(t, os.IsNotExist(cacheStatErr))
+}
+
+// TestBuildImage_GIDDiscoveryFailureNeverWritesMarkerOrCache proves a
+// failure discovering the sandbox user's GID surfaces the expected error
+// and leaves neither the cache file nor the marker file written (D-02).
+func TestBuildImage_GIDDiscoveryFailureNeverWritesMarkerOrCache(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "mkdir -p /tmp/bubble-agent") {
+			return nil, nil
+		}
+		if strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser) {
+			return nil, errors.New("gid discovery boom")
+		}
+		return []byte("1001\n"), nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		return nil, nil
+	}
+
+	err := buildImage("bubble-testimg-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to discover sandbox user GID")
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.True(t, os.IsNotExist(statErr))
+	_, cacheStatErr := os.Stat(cfg.RunUserIDsCachePath())
+	require.True(t, os.IsNotExist(cacheStatErr))
+}
+
+// TestReadRunUserIDs_MalformedContentReturnsError proves readRunUserIDs
+// rejects content that doesn't contain exactly one ":" separator, never
+// silently succeeding with an empty string.
+func TestReadRunUserIDs_MalformedContentReturnsError(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.RunUserIDsCachePath()), 0o755))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("not-valid-content\n"), 0o644))
+
+	uid, gid, err := readRunUserIDs(cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "bubble: error:")
+	require.Empty(t, uid)
+	require.Empty(t, gid)
+}
+
+// TestReadRunUserIDs_MissingFileReturnsError proves readRunUserIDs returns
+// an explicit error, never a panic, when the cache file does not exist.
+func TestReadRunUserIDs_MissingFileReturnsError(t *testing.T) {
+	cfg := testConfig(t)
+
+	uid, gid, err := readRunUserIDs(cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "bubble: error:")
+	require.Empty(t, uid)
+	require.Empty(t, gid)
 }
 
 // TestBubbleAgentDockerfile_InstallsClaudeCodeCLI proves the embedded

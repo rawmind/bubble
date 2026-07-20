@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"bubble/internal/config"
@@ -42,8 +43,26 @@ func buildImage(name string, cfg config.Config) error {
 		return subprocess.WrapExitError("Failed to copy Dockerfile into VM", out, err)
 	}
 
-	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", "bubble-agent", "/tmp/bubble-agent"); err != nil {
+	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", "bubble-agent", "--build-arg", "RUN_USER="+cfg.ContainerdUser, "/tmp/bubble-agent"); err != nil {
 		return subprocess.WrapExitError("Failed to build bubble-agent image", out, err)
+	}
+
+	uidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "bubble-agent", "id", "-u", cfg.ContainerdUser)
+	if err != nil {
+		return subprocess.WrapExitError("Failed to discover sandbox user UID", uidOut, err)
+	}
+	gidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "bubble-agent", "id", "-g", cfg.ContainerdUser)
+	if err != nil {
+		return subprocess.WrapExitError("Failed to discover sandbox user GID", gidOut, err)
+	}
+
+	uid := strings.TrimSpace(string(uidOut))
+	gid := strings.TrimSpace(string(gidOut))
+	if err := os.MkdirAll(filepath.Dir(cfg.RunUserIDsCachePath()), 0o755); err != nil {
+		return fmt.Errorf("bubble: error: could not write sandbox user UID/GID cache: %w", err)
+	}
+	if err := os.WriteFile(cfg.RunUserIDsCachePath(), []byte(uid+":"+gid+"\n"), 0o644); err != nil {
+		return fmt.Errorf("bubble: error: could not write sandbox user UID/GID cache: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755); err != nil {
@@ -54,4 +73,24 @@ func buildImage(name string, cfg config.Config) error {
 	}
 
 	return nil
+}
+
+// readRunUserIDs reads back the cached numeric UID/GID pair buildImage
+// discovers and writes to cfg.RunUserIDsCachePath() (D-02). Every failure
+// mode — a missing file, an unreadable file, or malformed content — returns
+// a non-nil, "bubble: error:"-prefixed error; it never panics or returns an
+// empty-string silent success.
+func readRunUserIDs(cfg config.Config) (uid, gid string, err error) {
+	data, err := os.ReadFile(cfg.RunUserIDsCachePath())
+	if err != nil {
+		return "", "", fmt.Errorf("bubble: error: could not read cached sandbox user UID/GID: %w", err)
+	}
+
+	trimmed := strings.TrimSpace(string(data))
+	parts := strings.SplitN(trimmed, ":", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", fmt.Errorf("bubble: error: malformed cached sandbox user UID/GID %q", trimmed)
+	}
+
+	return parts[0], parts[1], nil
 }

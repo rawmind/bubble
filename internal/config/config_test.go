@@ -60,6 +60,20 @@ func TestConfig_ImageBuiltMarkerPath(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "ImageBuiltMarkerPath must not create the marker file as a side effect")
 }
 
+func TestConfig_RunUserIDsCachePath(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	cfg, err := New("bubble-myproj-abc123")
+	require.NoError(t, err)
+
+	require.Equal(t, filepath.Join(cfg.SandboxDir, "run-user-ids"), cfg.RunUserIDsCachePath())
+
+	_, statErr := os.Stat(cfg.RunUserIDsCachePath())
+	require.Error(t, statErr)
+	require.True(t, os.IsNotExist(statErr), "RunUserIDsCachePath must not create the cache file as a side effect")
+}
+
 func TestConfig_OutputDir(t *testing.T) {
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)

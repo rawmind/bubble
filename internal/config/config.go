@@ -67,6 +67,16 @@ func (c Config) ImageBuiltMarkerPath() string {
 	return filepath.Join(c.SandboxDir, "image-built")
 }
 
+// RunUserIDsCachePath returns the host-side path where buildImage caches
+// the ContainerdUser's discovered numeric UID/GID pair, discovered by
+// actually running the built bubble-agent image rather than assumed
+// (D-02). It lives alongside the image-built marker under SandboxDir. It
+// performs no I/O — the file is not created or checked for existence as a
+// side effect of calling this method.
+func (c Config) RunUserIDsCachePath() string {
+	return filepath.Join(c.SandboxDir, "run-user-ids")
+}
+
 // OutputDir returns the host-side directory `bubble export` writes its
 // patch file into for this sandbox. It performs no I/O — callers are
 // responsible for creating it (e.g. via os.MkdirAll) before relying on its
