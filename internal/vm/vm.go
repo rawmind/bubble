@@ -199,8 +199,10 @@ func EnsureExisting(name string, cfg config.Config) error {
 // ensureRunningAndReady is the shared readiness tail both Ensure and
 // EnsureExisting call once their respective state-dependent
 // create/start/no-op branch has completed: it confirms the VM-side
-// setup-complete sentinel is present (D-07/D-09) and builds the
-// bubble-agent image if it has not already been built (D-08).
+// setup-complete sentinel is present (D-07/D-09), builds the bubble-agent
+// image if it has not already been built or is stale (D-08, Pitfall 3),
+// and unconditionally ensures the VM-native credential paths exist and are
+// chowned to the sandbox user (D-03/D-04).
 func ensureRunningAndReady(name string, cfg config.Config) error {
 	ready, err := checkSentinel(name)
 	if err != nil {
@@ -218,6 +220,49 @@ func ensureRunningAndReady(name string, cfg config.Config) error {
 		if err := buildImage(name, cfg); err != nil {
 			return err
 		}
+	}
+
+	if err := ensureCredentialPaths(name, cfg); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// ensureCredentialPaths unconditionally creates (if missing) and chowns the
+// three VM-native credential paths under /home/<ContainerdUser>/... to the
+// sandbox user's cached numeric UID/GID (D-03/D-04). It runs on every
+// successful Ensure/EnsureExisting invocation, not merely when a fresh
+// image was just built — this is what self-heals a VM created before this
+// phase shipped, whose frozen pre-phase setup.sh never created these paths
+// at all: ensureCredentialPaths creates them on the very next invocation,
+// with no dependency on setup.sh having ever run the new logic.
+//
+// The .claude.json identity file's initial `{}` content is only written if
+// the file does not already exist (matching setup.sh's old idempotency
+// shape so a restart never truncates a real OAuth identity file); the
+// chown itself is never gated behind that existence check and runs every
+// single invocation (D-04/Pitfall 5).
+func ensureCredentialPaths(name string, cfg config.Config) error {
+	uid, gid, err := readRunUserIDs(cfg)
+	if err != nil {
+		return err
+	}
+
+	home := "/home/" + cfg.ContainerdUser
+	claudeDir := home + "/.claude"
+	cursorDir := home + "/.cursor"
+	claudeJSON := home + "/.claude.json"
+
+	script := fmt.Sprintf(
+		"set -e\nmkdir -p -m 0700 %q %q\nif [ ! -f %q ]; then printf '{}' > %q; chmod 0600 %q; fi\nchown -R %s:%s %q %q %q\n",
+		claudeDir, cursorDir,
+		claudeJSON, claudeJSON, claudeJSON,
+		uid, gid, claudeDir, cursorDir, claudeJSON,
+	)
+
+	if out, err := runShellExec(name, "sudo", "sh", "-c", script); err != nil {
+		return subprocess.WrapExitError("Failed to prepare sandbox credential paths", out, err)
 	}
 
 	return nil

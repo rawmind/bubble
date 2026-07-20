@@ -205,6 +205,7 @@ func TestEnsure_ImageMarkerPresentSkipsBuildImage(t *testing.T) {
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := Ensure(name, cfg, testProjectDir)
 	require.NoError(t, err)
@@ -322,6 +323,7 @@ func TestEnsure_StoppedIdempotentResumeSkipsProvisioningAndBuild(t *testing.T) {
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := Ensure(name, cfg, testProjectDir)
 	require.NoError(t, err)
@@ -595,9 +597,107 @@ func TestEnsureExisting_RunningWithImageMarkerPresentSkipsStartAndBuild(t *testi
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
 	require.NoError(t, err)
+}
+
+// TestEnsureCredentialPaths_CalledUnconditionallyEvenWhenImageMarkerCurrent
+// proves ensureCredentialPaths runs on every successful EnsureExisting
+// invocation, not merely when a rebuild just happened: a "sudo", "sh", "-c"
+// shaped call appears in a captured runShellExec call log even though
+// buildImage (verified via runCopy never being invoked) was never called.
+func TestEnsureCredentialPaths_CalledUnconditionallyEvenWhenImageMarkerCurrent(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	var calls [][]string
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runStart = func(n string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called when state is already Running")
+		return nil, nil
+	}
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		calls = append(calls, append([]string{}, args...))
+		return []byte("present\n"), nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the image-built marker is present")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+
+	err := EnsureExisting(name, cfg)
+	require.NoError(t, err)
+
+	found := false
+	for _, call := range calls {
+		if len(call) >= 3 && call[0] == "sudo" && call[1] == "sh" && call[2] == "-c" {
+			found = true
+			break
+		}
+	}
+	require.True(t, found, "expected a \"sudo\", \"sh\", \"-c\"-shaped runShellExec call for ensureCredentialPaths, got calls %v", calls)
+}
+
+// TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget captures the
+// script argument passed to runShellExec and asserts it contains the
+// literal chown -R 1001:1001 given a seeded "1001:1001\n" cache file.
+func TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	var script string
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "sudo" && args[1] == "sh" && args[2] == "-c" {
+			script = args[3]
+		}
+		return []byte("present\n"), nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the image-built marker is present")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+
+	err := EnsureExisting(name, cfg)
+	require.NoError(t, err)
+	require.Contains(t, script, "chown -R 1001:1001")
+}
+
+// TestEnsureCredentialPaths_ReadRunUserIDsFailurePropagates proves that
+// when the UID/GID cache file is absent (readRunUserIDs fails),
+// EnsureExisting propagates a clear error rather than proceeding to chown
+// with an empty or garbage UID/GID.
+func TestEnsureCredentialPaths_ReadRunUserIDsFailurePropagates(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runShellExec = alwaysSucceedShell
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the image-built marker is present")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	// Deliberately no RunUserIDsCachePath() file seeded.
+
+	err := EnsureExisting(name, cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "could not read cached sandbox user UID/GID")
 }
 
 // TestEnsureExisting_RunningWithAbsentSentinelYieldsRecoveryHint covers
