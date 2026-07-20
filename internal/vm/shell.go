@@ -225,6 +225,18 @@ func syncWorkspace(name, projectDir string) error {
 		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
 	}
 
+	cfg, cfgErr := newShellConfig(name)
+	if cfgErr != nil {
+		return cfgErr
+	}
+	uid, gid, err := readRunUserIDs(cfg)
+	if err != nil {
+		return err
+	}
+	if out, err := runShellExec(name, "sudo", "chown", "-R", uid+":"+gid, workspaceDest); err != nil {
+		return subprocess.WrapExitError("Failed to set sandbox workspace ownership", out, err)
+	}
+
 	return nil
 }
 

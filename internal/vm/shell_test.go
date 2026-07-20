@@ -183,8 +183,9 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte("ok"), nil
 	}
+	cfg := syncWorkspaceTestConfig(t)
 	newShellConfig = func(name string) (config.Config, error) {
-		return config.Config{}, nil
+		return cfg, nil
 	}
 	runBuildImage = func(name string, cfg config.Config) error {
 		t.Fatal("runBuildImage must not be called when image inspect succeeds")
@@ -221,8 +222,9 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte("ok"), nil
 	}
+	cfg := syncWorkspaceTestConfig(t)
 	newShellConfig = func(name string) (config.Config, error) {
-		return config.Config{}, nil
+		return cfg, nil
 	}
 	runBuildImage = func(name string, cfg config.Config) error {
 		t.Fatal("runBuildImage must not be called when image inspect succeeds")
@@ -257,8 +259,9 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte("ok"), nil
 	}
+	cfg := syncWorkspaceTestConfig(t)
 	newShellConfig = func(name string) (config.Config, error) {
-		return config.Config{}, nil
+		return cfg, nil
 	}
 	runBuildImage = func(name string, cfg config.Config) error {
 		t.Fatal("runBuildImage must not be called when image inspect succeeds")
@@ -296,8 +299,9 @@ func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte("ok"), nil
 	}
+	cfg := syncWorkspaceTestConfig(t)
 	newShellConfig = func(name string) (config.Config, error) {
-		return config.Config{}, nil
+		return cfg, nil
 	}
 	runBuildImage = func(name string, cfg config.Config) error {
 		t.Fatal("runBuildImage must not be called when image inspect succeeds")
@@ -334,10 +338,14 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 		return []byte("ok"), nil
 	}
 
+	sandboxDir := t.TempDir()
+	testCfg := config.Config{Name: "bubble-testshell-0000000000000000", SandboxDir: sandboxDir, ContainerdUser: "wanderer"}
+	require.NoError(t, os.WriteFile(testCfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+
 	var builtName string
 	var builtCfg config.Config
 	newShellConfig = func(name string) (config.Config, error) {
-		return config.Config{Name: name, SandboxDir: "/tmp/sandbox"}, nil
+		return config.Config{Name: name, SandboxDir: sandboxDir}, nil
 	}
 	runBuildImage = func(name string, cfg config.Config) error {
 		builtName = name
@@ -420,11 +428,35 @@ func TestBuildRsyncArgs_DuplicatePatternPreservedUnchanged(t *testing.T) {
 	require.Equal(t, []string{"rsync", "-a", "--delete", "--exclude", "node_modules/", "--exclude", "node_modules/", "/src/", "/dst/"}, args)
 }
 
+// syncWorkspaceTestConfig returns a fixed, temp-dir-backed config.Config
+// whose RunUserIDsCachePath() is pre-seeded with "1001:1001\n" — used by
+// syncWorkspace-exercising tests to override newShellConfig so the new
+// post-rsync chown call (D-08) can resolve a cached UID/GID without
+// depending on the real config.New/HOME resolution.
+func syncWorkspaceTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	sandboxDir := t.TempDir()
+	cfg := config.Config{
+		Name:           "bubble-testshell-0000000000000000",
+		SandboxDir:     sandboxDir,
+		ContainerdUser: "wanderer",
+	}
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+	return cfg
+}
+
 func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
+	origCfg := newShellConfig
+	t.Cleanup(func() {
+		runShellExec = origExec
+		newShellConfig = origCfg
+	})
 
 	projectDir := t.TempDir()
+
+	cfg := syncWorkspaceTestConfig(t)
+	newShellConfig = func(name string) (config.Config, error) { return cfg, nil }
 
 	var calls [][]string
 	runShellExec = func(name string, args ...string) ([]byte, error) {
@@ -436,6 +468,8 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 			return []byte(""), nil
 		case len(args) >= 1 && args[0] == "rsync":
 			return []byte(""), nil
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
+			return []byte(""), nil
 		}
 		t.Fatalf("unexpected runShellExec args: %v", args)
 		return nil, nil
@@ -444,7 +478,7 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 	err := syncWorkspace("bubble-testshell-0000000000000000", projectDir)
 	require.NoError(t, err)
 
-	require.Len(t, calls, 3)
+	require.Len(t, calls, 4)
 	require.Equal(t, []string{"sh", "-c", "echo $HOME"}, calls[0])
 	require.Equal(t, []string{"mkdir", "-p", "/home/testuser/workspace"}, calls[1])
 	require.Equal(t, []string{"rsync", "-a", "--delete",
@@ -452,13 +486,21 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 		"--exclude", "venv/", "--exclude", "dist/", "--exclude", "build/", "--exclude", "target/",
 		"--exclude", ".next/", "--exclude", "vendor/", "--exclude", "*.pyc",
 		projectDir + "/", "/home/testuser/workspace/"}, calls[2])
+	require.Equal(t, []string{"sudo", "chown", "-R", "1001:1001", "/home/testuser/workspace"}, calls[3])
 }
 
 func TestSyncWorkspace_PrintsSyncBannerOnce(t *testing.T) {
 	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
+	origCfg := newShellConfig
+	t.Cleanup(func() {
+		runShellExec = origExec
+		newShellConfig = origCfg
+	})
 
 	projectDir := t.TempDir()
+
+	cfg := syncWorkspaceTestConfig(t)
+	newShellConfig = func(name string) (config.Config, error) { return cfg, nil }
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		if len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME" {
@@ -516,10 +558,15 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 	origShell := runContainerShell
 	origExec := runShellExec
+	origCfg := newShellConfig
 	t.Cleanup(func() {
 		runContainerShell = origShell
 		runShellExec = origExec
+		newShellConfig = origCfg
 	})
+
+	cfg := syncWorkspaceTestConfig(t)
+	newShellConfig = func(name string) (config.Config, error) { return cfg, nil }
 
 	var order []string
 	runShellExec = func(name string, args ...string) ([]byte, error) {
@@ -536,6 +583,9 @@ func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 		case len(args) >= 1 && args[0] == "rsync":
 			order = append(order, "sync")
 			return []byte("ok"), nil
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
+			order = append(order, "sync")
+			return []byte("ok"), nil
 		}
 		t.Fatalf("unexpected runShellExec args: %v", args)
 		return nil, nil
@@ -549,5 +599,5 @@ func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 	err := EnterShell("bubble-testshell-0000000000000000", t.TempDir())
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"image", "sync", "sync", "sync", "shell"}, order)
+	require.Equal(t, []string{"image", "sync", "sync", "sync", "sync", "shell"}, order)
 }
