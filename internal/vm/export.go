@@ -104,6 +104,24 @@ func checkHostGitAvailable() error {
 // patch always captures every change since the host's synced commit,
 // whether the sandbox committed zero, one, or many times on top of it, or
 // simply left the changes uncommitted.
+//
+// The script `rm -f`s any pre-existing /export/changes.patch immediately
+// before writing a fresh one — deliberately placed AFTER the HEAD-mismatch
+// guard, never before it, so a failed/diverged export still never
+// touches a pre-existing patch file (matching
+// TestExportChanges_HeadMismatchNeverWritesPatchFile's contract). This is
+// necessary, not cosmetic: /export is a bind mount, through gVisor
+// (runsc), of a Lima virtiofs-backed host directory; that directory is
+// world-writable (0o777, vm.go's Ensure stateNonexistent branch) so
+// CREATE/UNLINK always succeed for any user, but virtiofs/gVisor's uid
+// handling on this share never reliably leaves an *existing* file owned
+// or write-permitted by the non-root runUser once any prior run created
+// it — so shell `>` (a truncate-open, which needs file-level write
+// permission) fails with "Permission denied" on every export after the
+// first for a given sandbox. Removing the file first turns every export
+// into a fresh create under the directory's already-permissive mode,
+// matching the always-succeeds first-run path (live-reproduced against a
+// real VM+container — see .planning/debug/export-permission-denied.md).
 func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser string) []string {
 	script := "set -e\n" +
 		"if ! git merge-base --is-ancestor \"$HOST_HEAD\" HEAD; then\n" +
@@ -111,6 +129,7 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser s
 		"  echo \"" + headMismatchMarker + ": container=$CONTAINER_HEAD host=$HOST_HEAD\" >&2\n" +
 		"  exit 17\n" +
 		"fi\n" +
+		"rm -f /export/changes.patch\n" +
 		"git diff --binary \"$HOST_HEAD\" > /export/changes.patch\n" +
 		"git ls-files --others --exclude-standard\n"
 

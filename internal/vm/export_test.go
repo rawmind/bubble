@@ -95,6 +95,17 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	require.Contains(t, script, "git merge-base --is-ancestor \"$HOST_HEAD\" HEAD")
 	require.Contains(t, script, headMismatchMarker)
 	require.Contains(t, script, "git ls-files --others --exclude-standard")
+	require.Contains(t, script, "rm -f /export/changes.patch")
+
+	// The rm -f must sit strictly between the HEAD-mismatch guard's "fi"
+	// and the git diff write — never before the guard (which would delete
+	// a pre-existing patch file even when the export is about to fail on
+	// divergence) and always before the write it exists to unblock.
+	guardEndIdx := strings.Index(script, "fi\n")
+	rmIdx := strings.Index(script, "rm -f /export/changes.patch")
+	writeIdx := strings.Index(script, "git diff --binary \"$HOST_HEAD\" > /export/changes.patch")
+	require.Greater(t, rmIdx, guardEndIdx, "rm -f must come after the HEAD-mismatch guard's exit path, never before it")
+	require.Less(t, rmIdx, writeIdx, "rm -f must come before the git diff write it exists to unblock")
 }
 
 // TestBuildExportContainerArgs_ScriptNeverContainsLiteralHostHEAD proves
