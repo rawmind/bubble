@@ -34,23 +34,41 @@ func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
 	fn()
 }
 
-func buildContainerRunArgs(name, vmWorkspacePath, runUser string) []string {
+var hostTerminalEnvVars = []string{"TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM"}
+
+func hostTerminalEnv() []string {
+	var pairs []string
+	for _, key := range hostTerminalEnvVars {
+		if val, ok := os.LookupEnv(key); ok {
+			pairs = append(pairs, key+"="+val)
+		}
+	}
+	return pairs
+}
+
+func buildContainerRunArgs(name, vmWorkspacePath, runUser string, terminalEnv []string) []string {
 	logger.Debug("entering sandbox shell", "name", name, "vmWorkspacePath", vmWorkspacePath, "runUser", runUser)
 	home := "/home/" + runUser
-	return []string{
+	args := []string{
 		"shell", name, "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", runUser,
-		"-v", home + "/.claude:" + home + "/.claude",
-		"-v", home + "/.cursor:" + home + "/.cursor",
-		"-v", home + "/.claude.json:" + home + "/.claude.json",
-		"-v", vmWorkspacePath + ":" + home + "/bubble",
-		"-w", home + "/bubble",
+	}
+	for _, kv := range terminalEnv {
+		args = append(args, "-e", kv)
+	}
+	args = append(args,
+		"-v", home+"/.claude:"+home+"/.claude",
+		"-v", home+"/.cursor:"+home+"/.cursor",
+		"-v", home+"/.claude.json:"+home+"/.claude.json",
+		"-v", vmWorkspacePath+":"+home+"/bubble",
+		"-w", home+"/bubble",
 		"bubble-agent",
 		"bash", "-l",
-	}
+	)
+	return args
 }
 
 var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -66,7 +84,7 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 		return cfgErr
 	}
 
-	args := buildContainerRunArgs(name, vmWorkspacePath, cfg.ContainerdUser)
+	args := buildContainerRunArgs(name, vmWorkspacePath, cfg.ContainerdUser, hostTerminalEnv())
 	cmd := execCommand("limactl", args...)
 
 	ptmx, err := pty.Start(cmd)
