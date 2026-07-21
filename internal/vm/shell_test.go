@@ -390,9 +390,9 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 func TestReadBubbleignore_MissingFileReturnsNilNil(t *testing.T) {
 	dir := t.TempDir()
 
-	lines, err := readBubbleignore(dir)
+	lines, err := readBubbleIgnore(dir)
 	require.NoError(t, err)
-	require.Nil(t, lines)
+	require.Equal(t, IgnoreMatcher{}, lines)
 }
 
 func TestReadBubbleignore_ParsesCommentsAndBlankLines(t *testing.T) {
@@ -400,19 +400,19 @@ func TestReadBubbleignore_ParsesCommentsAndBlankLines(t *testing.T) {
 	content := "foo/\n\n# a comment\n  bar.log  \n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".bubbleignore"), []byte(content), 0o644))
 
-	lines, err := readBubbleignore(dir)
+	lines, err := readBubbleIgnore(dir)
 	require.NoError(t, err)
-	require.Equal(t, []string{"foo/", "bar.log"}, lines)
+	require.Equal(t, IgnoreMatcher{excludes: []string{"foo/", "bar.log"}}, lines)
 }
 
 func TestBuildRsyncArgs_DefaultAndExtraExcludes(t *testing.T) {
-	args := buildRsyncArgs([]string{"a/", "b/"}, "/src/", "/dst/")
-	require.Equal(t, []string{"rsync", "-a", "--delete", "--exclude", "a/", "--exclude", "b/", "/src/", "/dst/"}, args)
+	args := buildRsyncArgs(IgnoreMatcher{excludes: []string{"a/", "b/"}}, "/src/", "/dst/")
+	require.Equal(t, []string{"rsync", "-a", "--delete", "--delete-excluded", "--exclude", "a/", "--exclude", "b/", "/src/", "/dst/"}, args)
 }
 
 func TestBuildRsyncArgs_DuplicatePatternPreservedUnchanged(t *testing.T) {
-	args := buildRsyncArgs([]string{"node_modules/", "node_modules/"}, "/src/", "/dst/")
-	require.Equal(t, []string{"rsync", "-a", "--delete", "--exclude", "node_modules/", "--exclude", "node_modules/", "/src/", "/dst/"}, args)
+	args := buildRsyncArgs(IgnoreMatcher{excludes: []string{"node_modules/", "node_modules/"}}, "/src/", "/dst/")
+	require.Equal(t, []string{"rsync", "-a", "--delete", "--delete-excluded", "--exclude", "node_modules/", "--exclude", "node_modules/", "/src/", "/dst/"}, args)
 }
 
 func syncWorkspaceTestConfig(t *testing.T) config.Config {
@@ -463,49 +463,9 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 	require.Len(t, calls, 4)
 	require.Equal(t, []string{"sh", "-c", "echo $HOME"}, calls[0])
 	require.Equal(t, []string{"mkdir", "-p", "/home/testuser/workspace"}, calls[1])
-	require.Equal(t, []string{"sudo", "rsync", "-a", "--delete",
-		"--exclude", "node_modules/", "--exclude", "__pycache__/", "--exclude", ".venv/",
-		"--exclude", "venv/", "--exclude", "dist/", "--exclude", "build/", "--exclude", "target/",
-		"--exclude", ".next/", "--exclude", "vendor/", "--exclude", "*.pyc",
+	require.Equal(t, []string{"sudo", "rsync", "-a", "--delete", "--delete-excluded",
 		projectDir + "/", "/home/testuser/workspace/"}, calls[2])
 	require.Equal(t, []string{"sudo", "chown", "-R", "1001:1001", "/home/testuser/workspace"}, calls[3])
-}
-
-func TestSyncWorkspace_PrintsSyncBannerOnce(t *testing.T) {
-	origExec := runShellExec
-	origCfg := newShellConfig
-	t.Cleanup(func() {
-		runShellExec = origExec
-		newShellConfig = origCfg
-	})
-
-	projectDir := t.TempDir()
-
-	cfg := syncWorkspaceTestConfig(t)
-	newShellConfig = func(name string) (config.Config, error) { return cfg, nil }
-
-	runShellExec = func(name string, args ...string) ([]byte, error) {
-		if len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME" {
-			return []byte("/home/testuser\n"), nil
-		}
-		return []byte(""), nil
-	}
-
-	origStdout := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-	t.Cleanup(func() { os.Stdout = origStdout })
-
-	err = syncWorkspace("bubble-testshell-0000000000000000", projectDir)
-	require.NoError(t, err)
-	require.NoError(t, w.Close())
-
-	buf := make([]byte, 1024)
-	n, _ := r.Read(buf)
-	output := string(buf[:n])
-
-	require.Equal(t, 1, strings.Count(output, "bubble: info: syncing project into sandbox..."))
 }
 
 func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {

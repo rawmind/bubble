@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -36,7 +35,7 @@ func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
 }
 
 func buildContainerRunArgs(name, vmWorkspacePath, runUser string) []string {
-	fmt.Fprintf(os.Stderr, "bubble: info: entering sandbox shell (workspace=%s)\n", vmWorkspacePath)
+	logger.Debug("entering sandbox shell", "name", name, "vmWorkspacePath", vmWorkspacePath, "runUser", runUser)
 	home := "/home/" + runUser
 	return []string{
 		"shell", name, "--",
@@ -104,39 +103,16 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 	return cmd.Wait()
 }
 
-var defaultSyncExcludes = []string{"node_modules/", "__pycache__/", ".venv/", "venv/", "dist/", "build/", "target/", ".next/", "vendor/", "*.pyc"}
-
-func readBubbleignore(projectDir string) ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(projectDir, ".bubbleignore"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("bubble: error: could not read .bubbleignore: %w", err)
-	}
-
-	var lines []string
-	for _, line := range strings.Split(string(data), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		lines = append(lines, trimmed)
-	}
-	return lines, nil
-}
-
-func buildRsyncArgs(excludes []string, source, dest string) []string {
-	args := []string{"rsync", "-a", "--delete"}
-	for _, e := range excludes {
-		args = append(args, "--exclude", e)
-	}
+func buildRsyncArgs(ignoreMatcher IgnoreMatcher, source, dest string) []string {
+	args := []string{"rsync", "-a", "--delete", "--delete-excluded"}
+	args = append(args, ignoreMatcher.toRsyncArgs()...)
 	args = append(args, source, dest)
+	logger.Debug("rsync args", "args", args)
 	return args
 }
 
 func syncWorkspace(name, projectDir string) error {
-	extra, err := readBubbleignore(projectDir)
+	ignoreMatcher, err := readBubbleIgnore(projectDir)
 	if err != nil {
 		return err
 	}
@@ -152,10 +128,9 @@ func syncWorkspace(name, projectDir string) error {
 		return subprocess.WrapExitError("Failed to prepare sandbox workspace directory", out, err)
 	}
 
-	fmt.Fprintln(os.Stdout, "bubble: info: syncing project into sandbox...")
+	logger.Debug("syncing workspace", "projectDir", projectDir, "workspaceDest", workspaceDest)
 
-	excludes := append(append([]string{}, defaultSyncExcludes...), extra...)
-	rsyncArgs := buildRsyncArgs(excludes, projectDir+"/", workspaceDest+"/")
+	rsyncArgs := buildRsyncArgs(ignoreMatcher, projectDir+"/", workspaceDest+"/")
 
 	if out, err := runShellExec(name, append([]string{"sudo"}, rsyncArgs...)...); err != nil {
 		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
