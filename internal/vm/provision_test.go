@@ -8,8 +8,9 @@ import (
 )
 
 func TestProbeScript_TimeoutAccommodatesSlowGvisorDownload(t *testing.T) {
-	require.Contains(t, probeScript, "timeout 1800s",
-		"readiness probe must wait long enough for the ~160MB gVisor runsc package to download on a slow VM network; a 300s timeout aborts legitimate first-run provisioning and makes `bubble shell` appear to hang")
+	const msg = "readiness probe must wait long enough for the ~160MB gVisor runsc package to download on a slow VM network; a 300s timeout aborts legitimate first-run provisioning and makes `bubble shell` appear to hang"
+	require.Contains(t, probeScript, "TIMEOUT=1800s", msg)
+	require.Contains(t, probeScript, `timeout "$TIMEOUT"`, msg)
 }
 
 func TestStartTimeouts_NotShorterThanReadinessProbe(t *testing.T) {
