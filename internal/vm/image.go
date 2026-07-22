@@ -21,6 +21,55 @@ var bubbleAgentDockerfile []byte
 
 const imageMarkerVersion = "v2-run-user"
 
+const runContractProbeScript = `fail=0
+if ! id -u %[1]s >/dev/null 2>&1; then echo MISSING_USER; fail=1; fi
+if ! su -s /bin/sh %[1]s -c 'test -w /home/%[1]s' >/dev/null 2>&1; then echo HOME_NOT_WRITABLE; fail=1; fi
+if ! su -s /bin/sh %[1]s -c 'command -v claude' >/dev/null 2>&1; then echo CLAUDE_NOT_FOUND; fail=1; fi
+exit $fail`
+
+func parseProbeFailures(out []byte) []string {
+	known := []string{"MISSING_USER", "HOME_NOT_WRITABLE", "CLAUDE_NOT_FOUND"}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		seen[strings.TrimSpace(line)] = true
+	}
+	var failures []string
+	for _, tok := range known {
+		if seen[tok] {
+			failures = append(failures, tok)
+		}
+	}
+	return failures
+}
+
+func probeChecklistError(cfg config.Config, failures []string) error {
+	source := "the embedded Dockerfile"
+	if cfg.DockerfilePath != "" {
+		source = fmt.Sprintf("%q", cfg.DockerfilePath)
+	}
+	user := cfg.ContainerdUser
+	home := "/home/" + user
+
+	fail := map[string]bool{}
+	for _, f := range failures {
+		fail[f] = true
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "bubble: error: the image built from %s cannot run the sandbox. Fix your Dockerfile so that:\n", source)
+	if fail["MISSING_USER"] {
+		fmt.Fprintf(&b, "  - user %q must exist (e.g. RUN useradd -m -s /bin/bash %s)\n", user, user)
+	}
+	if fail["HOME_NOT_WRITABLE"] {
+		fmt.Fprintf(&b, "  - %s must exist and be writable by %s\n", home, user)
+	}
+	if fail["CLAUDE_NOT_FOUND"] {
+		fmt.Fprintf(&b, "  - 'claude' must be on PATH for %s\n", user)
+	}
+	fmt.Fprintf(&b, "bubble launches every sandbox as user %q with home %s and expects 'claude' on PATH.", user, home)
+	return fmt.Errorf("%s", b.String())
+}
+
 func resolveDockerfileBytes(cfg config.Config) ([]byte, error) {
 	if cfg.DockerfilePath == "" {
 		return bubbleAgentDockerfile, nil
@@ -86,6 +135,15 @@ func buildImage(name string, cfg config.Config) error {
 
 	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", "bubble-agent", "--build-arg", "RUN_USER="+cfg.ContainerdUser, "/tmp/bubble-agent"); err != nil {
 		return subprocess.WrapExitError("Failed to build bubble-agent image", out, err)
+	}
+
+	probeOut, probeErr := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "bubble-agent", "sh", "-lc", fmt.Sprintf(runContractProbeScript, cfg.ContainerdUser))
+	if probeErr != nil {
+		failures := parseProbeFailures(probeOut)
+		if len(failures) == 0 {
+			return subprocess.WrapExitError("Failed to validate sandbox image run contract", probeOut, probeErr)
+		}
+		return probeChecklistError(cfg, failures)
 	}
 
 	uidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "bubble-agent", "id", "-u", cfg.ContainerdUser)

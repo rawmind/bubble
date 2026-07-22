@@ -28,20 +28,27 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	var order []string
 	var copiedFileContents []byte
 
+	cfg := testConfig(t)
+
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "mkdir -p /tmp/bubble-agent"):
 			order = append(order, "mkdir")
 			return nil, nil
-		case strings.Contains(joined, "id -u"):
+		case strings.Contains(joined, "nerdctl build"):
+			order = append(order, "build")
+			return nil, nil
+		case strings.Contains(joined, "nerdctl run --rm bubble-agent sh -lc"):
+			order = append(order, "probe")
+			return nil, nil
+		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser):
 			order = append(order, "discover-uid")
 			return []byte("1001\n"), nil
-		case strings.Contains(joined, "id -g"):
+		case strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
 			order = append(order, "discover-gid")
 			return []byte("1001\n"), nil
 		default:
-			order = append(order, "build")
 			return nil, nil
 		}
 	}
@@ -53,12 +60,10 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 		return nil, nil
 	}
 
-	cfg := testConfig(t)
-
 	err := buildImage("bubble-testimg-0000000000000000", cfg)
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"mkdir", "copy", "build", "discover-uid", "discover-gid"}, order)
+	require.Equal(t, []string{"mkdir", "copy", "build", "probe", "discover-uid", "discover-gid"}, order)
 	require.Equal(t, bubbleAgentDockerfile, copiedFileContents, "staged file must be byte-identical to the embedded Dockerfile")
 
 	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
