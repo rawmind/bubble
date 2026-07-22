@@ -79,7 +79,7 @@ the same sandbox.`,
 			return err
 		}
 
-		if err := enterVMShell(name, cwd, ""); err != nil {
+		if err := enterVMShell(name, cwd, cfg.DockerfilePath); err != nil {
 			return err
 		}
 		return nil
