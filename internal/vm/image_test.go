@@ -70,7 +70,46 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 
 	markerContents, markerReadErr := os.ReadFile(cfg.ImageBuiltMarkerPath())
 	require.NoError(t, markerReadErr)
-	require.Equal(t, imageMarkerVersion, strings.SplitN(string(markerContents), "\n", 2)[0])
+	expectedHash := imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))
+	require.Equal(t, expectedHash, strings.SplitN(string(markerContents), "\n", 2)[0])
+}
+
+func TestBuildImage_CustomDockerfileStagesUserBytes(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	custom := []byte("FROM debian:bookworm-slim\nRUN echo distinctive-custom-marker\n")
+	path := filepath.Join(t.TempDir(), "Custom.Dockerfile")
+	require.NoError(t, os.WriteFile(path, custom, 0o644))
+
+	var copied []byte
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "id -u"):
+			return []byte("1001\n"), nil
+		case strings.Contains(joined, "id -g"):
+			return []byte("1001\n"), nil
+		default:
+			return nil, nil
+		}
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		b, err := os.ReadFile(src)
+		require.NoError(t, err)
+		copied = b
+		return nil, nil
+	}
+
+	cfg := testConfig(t)
+	cfg.DockerfilePath = path
+	require.NoError(t, buildImage("bubble-testimg-0000000000000000", cfg))
+	require.Equal(t, custom, copied, "staged file must be byte-identical to the custom Dockerfile")
+
+	markerContents, err := os.ReadFile(cfg.ImageBuiltMarkerPath())
+	require.NoError(t, err)
+	expectedHash := imageSourceHash(custom, cfg.ContainerdUser, extractBaseImageRef(custom))
+	require.Equal(t, expectedHash, strings.SplitN(string(markerContents), "\n", 2)[0])
 }
 
 func TestBuildImage_MkdirFailureNeverWritesMarker(t *testing.T) {
@@ -242,14 +281,47 @@ func TestImageMarkerIsCurrent_OldFormatTimestampOnlyIsStale(t *testing.T) {
 	require.False(t, current)
 }
 
-func TestImageMarkerIsCurrent_MatchingVersionIsCurrent(t *testing.T) {
+func TestImageMarkerIsCurrent_MatchingHashIsCurrent(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
+	hash := imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(hash+"\nsome-timestamp\n"), 0o644))
+
+	current, err := imageMarkerIsCurrent(cfg)
+	require.NoError(t, err)
+	require.True(t, current)
+}
+
+func TestImageMarkerIsCurrent_LegacyVersionMarkerIsStale(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\nsome-timestamp\n"), 0o644))
 
 	current, err := imageMarkerIsCurrent(cfg)
 	require.NoError(t, err)
-	require.True(t, current)
+	require.False(t, current)
+}
+
+func TestImageMarkerIsCurrent_SourceSwitchIsStale(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
+
+	custom := []byte("FROM debian:bookworm-slim\nRUN echo A\n")
+	pathA := filepath.Join(t.TempDir(), "A.Dockerfile")
+	require.NoError(t, os.WriteFile(pathA, custom, 0o644))
+	cfgA := cfg
+	cfgA.DockerfilePath = pathA
+
+	hashA := imageSourceHash(custom, cfgA.ContainerdUser, extractBaseImageRef(custom))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(hashA+"\nts\n"), 0o644))
+
+	current, err := imageMarkerIsCurrent(cfg)
+	require.NoError(t, err)
+	require.False(t, current)
+
+	currentA, err := imageMarkerIsCurrent(cfgA)
+	require.NoError(t, err)
+	require.True(t, currentA)
 }
 
 func TestImageMarkerIsCurrent_ReadErrorPropagates(t *testing.T) {
