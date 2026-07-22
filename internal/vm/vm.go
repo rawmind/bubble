@@ -10,7 +10,6 @@ import (
 )
 
 const createStartTimeout = "8m"
-
 const resumeStartTimeout = "2m"
 
 func unexpectedStateError(name, status string) error {

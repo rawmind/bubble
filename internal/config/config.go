@@ -8,6 +8,7 @@ import (
 )
 
 const VMWorkspaceDir = "workspace"
+const DefaultContainerdUser = "wanderer"
 
 type Config struct {
 	Name           string
@@ -40,7 +41,7 @@ func New(name string) (Config, error) {
 		BaseDir:        base,
 		SandboxDir:     filepath.Join(base, "sandboxes", name),
 		Debug:          os.Getenv("BUBBLE_DEBUG") != "",
-		ContainerdUser: "wanderer",
+		ContainerdUser: DefaultContainerdUser,
 	}, nil
 }
 

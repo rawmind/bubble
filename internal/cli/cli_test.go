@@ -111,7 +111,7 @@ func TestShellCmd_InvokesInteractiveEntryAfterEnsure(t *testing.T) {
 
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
-	expectedName, err := naming.Name(cwd)
+	expectedName, err := naming.NameWithPostfix(cwd)
 	require.NoError(t, err)
 
 	require.Equal(t, expectedName, ensuredName)
@@ -168,7 +168,7 @@ func TestExportCmd_InvokesExportChangesWithResolvedNameAndCfg(t *testing.T) {
 
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
-	expectedName, err := naming.Name(cwd)
+	expectedName, err := naming.NameWithPostfix(cwd)
 	require.NoError(t, err)
 
 	require.Equal(t, expectedName, exportedName)

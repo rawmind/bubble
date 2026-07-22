@@ -10,12 +10,10 @@ import (
 )
 
 var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
-
 const digestLen = 16
-
 const maxSlugLen = 20
 
-func Name(dir string) (string, error) {
+func NameWithPostfix(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", fmt.Errorf("bubble: error: could not resolve absolute path for %q: %w", dir, err)

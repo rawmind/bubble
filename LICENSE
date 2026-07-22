@@ -1,0 +1,137 @@
+# Bubble Small Business License 1.0.0
+
+Required Notice: Copyright 2026 Andrei Kovrov (https://github.com/rawmind/bubble)
+
+## Acceptance
+
+In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+
+## Copyright License
+
+The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to [Distribution License](#distribution-license) and make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license).
+
+## Distribution License
+
+The licensor grants you an additional copyright license to distribute copies of the software.  Your license to distribute covers distributing the software with changes and new works permitted by [Changes and New Works License](#changes-and-new-works-license).
+
+## Notices
+
+You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.
+
+## Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+
+## Patent License
+
+The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+
+## Noncommercial Purposes
+
+Any noncommercial purpose is a permitted purpose.
+
+## Personal Uses
+
+Personal use for research, experiment, and testing for the benefit of public knowledge, personal study, private entertainment, hobby projects, amateur pursuits, or religious observance, without any anticipated commercial application, is use for a permitted purpose.
+
+## Noncommercial Organizations
+
+Use by any charitable organization, educational institution, public research organization, public safety or health organization, environmental protection organization, or government institution is use for a permitted purpose regardless of the source of funding or obligations resulting from the funding.
+
+## Small Business
+
+Use of the software for the benefit of your company is use for a permitted purpose if your company has fewer than 250 total individuals working as employees and independent contractors, and less than 10,000,000 USD total revenue in the prior tax year.  Your company must meet both limits, and both limits count every organization that is part of your company together.
+
+Sales between organizations that are part of your company do not count as revenue.  Money your company raises from investors does not count as revenue, and these terms do not limit how much it may raise.  Revenue in other currencies is converted to USD at the average exchange rate for the tax year.  If no organization that is part of your company has finished its first tax year, your company meets the revenue limit until one does.
+
+If you work for several organizations that are not part of the same company, only the one you use the software for counts.
+
+## Growing Past the Limits
+
+If your company uses the software as permitted by [Small Business](#small-business) and then stops meeting one of the limits, for any reason, its use remains use for a permitted purpose until 90 days after it knows, or should know, that it no longer meets both limits.  Your company should know its revenue no later than 180 days after the tax year ends.
+
+If your company stops meeting a limit because it becomes part of a larger group, this covers only the organizations that were already using the software, not the rest of the group.
+
+If your company comes back within both limits and later passes one again, it gets a new 90 days only if it met both limits for 12 months in a row in between.  Otherwise it has only what is left of the earlier 90 days.
+
+## Evaluation
+
+Use to evaluate whether the software suits your company is use for a permitted purpose for up to 30 days in a row, once for your whole company.  Evaluation does not cover use on behalf of a client, and a company that has used the software under [Small Business](#small-business) or [Growing Past the Limits](#growing-past-the-limits) cannot use it to extend that use.
+
+## Contractors and Service Providers
+
+If you use the software on behalf of a client, including as a contractor, consultant, freelancer, or agency, [Small Business](#small-business) and [Growing Past the Limits](#growing-past-the-limits) permit that use only if the client also qualifies.  The same is true of [Noncommercial Organizations](#noncommercial-organizations) when the work is paid.  A client qualifies if any of these is true:
+
+- The client's company meets both limits in [Small Business](#small-business).
+
+- The client is an organization of any size covered by [Noncommercial Organizations](#noncommercial-organizations), such as a university, charity, or government institution.
+
+- The client is an individual who wants the work for a noncommercial purpose.
+
+- The client has a commercial license that covers the work.
+
+If these terms do not otherwise permit your use, or the client does not qualify, the use needs a commercial license.  Either of you may get it, and one commercial license that covers the work is enough for both.
+
+If a client stops qualifying while you work for it, your use for that client remains use for a permitted purpose until 90 days after you know, or should know, that it stopped.
+
+Using the software **on behalf of a client** means using it for work made, changed, or run specifically for that client, such as work on the client's code or systems.  This is so even if the software never leaves your own computers.  Offering the software as a hosted service, with or without changes and under any name, is use on behalf of each customer of that service.  So is offering a service whose main purpose is to give customers what the software does, such as running their code or agents in its sandboxes, even if they never see the software.
+
+In all other cases, use on behalf of a client does not include work on your company's own internal tools and systems, or on a product that your company offers in substantially the same form to customers generally, even if the client is one of those customers.  Work on a particular client's code, systems, or deliverables is always use on behalf of that client, however your service is described or sold.  A customer that runs or deploys the software itself, alone or as part of your product, needs its own license, under these terms or a commercial license.
+
+A client is not part of your company only because you work for it as a contractor or service provider.  Work you do for a client is your use of the software, not the client's.
+
+## Commercial Use
+
+Use in the course of business or for paid work is not use for a noncommercial purpose or personal use, even if it is internal, or is for research, testing, or training.  These terms permit it only as [Small Business](#small-business), [Growing Past the Limits](#growing-past-the-limits), [Evaluation](#evaluation), [Contractors and Service Providers](#contractors-and-service-providers), and [Noncommercial Organizations](#noncommercial-organizations) allow.
+
+A business run for profit is not covered by [Noncommercial Organizations](#noncommercial-organizations), even if a government or charity owns it.  Neither is an organization that a business run for profit controls: it counts as part of that business, and the limits in [Small Business](#small-business) apply to them together.
+
+## Larger Companies
+
+If your company does not meet both limits in [Small Business](#small-business) and is not covered by [Noncommercial Organizations](#noncommercial-organizations), use of the software for the benefit of your company needs a commercial license, except as [Growing Past the Limits](#growing-past-the-limits) and [Evaluation](#evaluation) allow.
+
+## Your Own Work
+
+These terms do not cover your own code, patches to your own projects, or other work that you make or change with the help of the software, as long as it does not contain any part of the software.  They still cover your use of the software to make that work.
+
+You may copy the YAML preset files that come with the software into any project, including a client's, and change and share them there, without following these terms.  This does not apply to any other part of the software, whatever it is called.
+
+## Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do not limit them.
+
+## No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.
+
+## Patent Defense
+
+If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+
+## Violations
+
+The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
+
+## No Liability
+
+***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
+
+## Definitions
+
+The **licensor** is the individual or entity offering these terms, and the **software** is the software the licensor makes available under these terms.
+
+**You** refers to the individual or entity agreeing to these terms.
+
+**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
+
+If you are an organization, **your company** is you, plus all organizations that have control over, are under the control of, or are under common control with you.
+
+If you work for yourself, with or without a registered business, **your company** is you, plus any organization you control.
+
+A **client** is a person or organization that you do work for, or provide a service to, other than as its employee.  An organization that only funds research whose results are made public is not a client.
+
+A **commercial license** is a separate written license for the software from the licensor.  To ask for one, write to bubble@devs.team.
+
+**Your licenses** are all the licenses granted to you for the software under these terms.
+
+**Use** means anything you do with the software requiring one of your licenses.

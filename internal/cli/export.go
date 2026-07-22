@@ -42,7 +42,7 @@ workspace before exporting again.`,
 			return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
 		}
 
-		name, err := naming.Name(cwd)
+		name, err := naming.NameWithPostfix(cwd)
 		if err != nil {
 			return err
 		}

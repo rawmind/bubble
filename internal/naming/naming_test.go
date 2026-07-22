@@ -15,20 +15,20 @@ var nameFormatRe = regexp.MustCompile(`^bubble-[a-z0-9-]+-[0-9a-f]{16}$`)
 func TestName_Deterministic(t *testing.T) {
 	dir := "/Users/a/project"
 
-	first, err := Name(dir)
+	first, err := NameWithPostfix(dir)
 	require.NoError(t, err)
 
-	second, err := Name(dir)
+	second, err := NameWithPostfix(dir)
 	require.NoError(t, err)
 
 	require.Equal(t, first, second, "Name must return the identical string for repeated calls with the same path")
 }
 
 func TestName_CollisionSafeAcrossSharedBasenames(t *testing.T) {
-	nameA, err := Name("/Users/a/project")
+	nameA, err := NameWithPostfix("/Users/a/project")
 	require.NoError(t, err)
 
-	nameB, err := Name("/Users/b/project")
+	nameB, err := NameWithPostfix("/Users/b/project")
 	require.NoError(t, err)
 
 	require.NotEqual(t, nameA, nameB, "two different absolute paths sharing a basename must produce different names")
@@ -36,7 +36,7 @@ func TestName_CollisionSafeAcrossSharedBasenames(t *testing.T) {
 
 func TestName_OutputFormat(t *testing.T) {
 	t.Run("simple path", func(t *testing.T) {
-		name, err := Name("/Users/a/project")
+		name, err := NameWithPostfix("/Users/a/project")
 		require.NoError(t, err)
 		require.Regexp(t, nameFormatRe, name)
 
@@ -46,14 +46,14 @@ func TestName_OutputFormat(t *testing.T) {
 	})
 
 	t.Run("adversarial basename still matches strict slug charset", func(t *testing.T) {
-		name, err := Name("/tmp/My Project!")
+		name, err := NameWithPostfix("/tmp/My Project!")
 		require.NoError(t, err)
 		require.Regexp(t, nameFormatRe, name)
 	})
 }
 
 func TestName_SlugifiesUppercaseSpacesAndPunctuation(t *testing.T) {
-	name, err := Name("/tmp/My Project!")
+	name, err := NameWithPostfix("/tmp/My Project!")
 	require.NoError(t, err)
 
 	require.Regexp(t, nameFormatRe, name)
@@ -76,7 +76,7 @@ func TestName_EmptySlugFallsBackToProject(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			name, err := Name(tt.dir)
+			name, err := NameWithPostfix(tt.dir)
 			require.NoError(t, err)
 			require.Regexp(t, nameFormatRe, name)
 			require.NotContains(t, name, "bubble--", "empty slug must fall back to \"project\", never produce a double hyphen")
@@ -96,13 +96,13 @@ func TestName_RelativePathResolvesToSameAsAbsolute(t *testing.T) {
 
 	require.NoError(t, os.Chdir(tmpDir))
 
-	viaRelative, err := Name(".")
+	viaRelative, err := NameWithPostfix(".")
 	require.NoError(t, err)
 
 	resolvedWd, err := os.Getwd()
 	require.NoError(t, err)
 
-	viaAbsolute, err := Name(resolvedWd)
+	viaAbsolute, err := NameWithPostfix(resolvedWd)
 	require.NoError(t, err)
 
 	require.Equal(t, viaAbsolute, viaRelative)
@@ -121,7 +121,7 @@ func TestName_AdversarialBasenamesContainNoShellMetacharacters(t *testing.T) {
 
 	for _, base := range adversarial {
 		t.Run(base, func(t *testing.T) {
-			name, err := Name(filepath.Join("/tmp", base))
+			name, err := NameWithPostfix(filepath.Join("/tmp", base))
 			require.NoError(t, err)
 			require.Regexp(t, nameFormatRe, name)
 
@@ -133,7 +133,7 @@ func TestName_AdversarialBasenamesContainNoShellMetacharacters(t *testing.T) {
 }
 
 func TestName_SlugIsCappedAtTwentyCharacters(t *testing.T) {
-	name, err := Name("/tmp/a-very-long-project-directory-name-indeed")
+	name, err := NameWithPostfix("/tmp/a-very-long-project-directory-name-indeed")
 	require.NoError(t, err)
 	require.Regexp(t, nameFormatRe, name)
 
@@ -145,17 +145,17 @@ func TestName_SlugIsCappedAtTwentyCharacters(t *testing.T) {
 }
 
 func TestName_EmptyDirResolvesToCWD(t *testing.T) {
-	name, err := Name("")
+	name, err := NameWithPostfix("")
 	require.NoError(t, err)
 	require.Regexp(t, nameFormatRe, name)
 }
 
 func TestName_NonASCIIBasenameProducesSaneSlug(t *testing.T) {
-	nameA, err := Name("/tmp/café-app-🚀")
+	nameA, err := NameWithPostfix("/tmp/café-app-🚀")
 	require.NoError(t, err)
 	require.Regexp(t, nameFormatRe, nameA)
 
-	nameB, err := Name("/tmp/résumé-tool-✨")
+	nameB, err := NameWithPostfix("/tmp/résumé-tool-✨")
 	require.NoError(t, err)
 	require.Regexp(t, nameFormatRe, nameB)
 
