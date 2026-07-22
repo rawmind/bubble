@@ -93,7 +93,7 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 
 	}
 
-	return ensureRunningAndReady(name, cfg)
+	return ensureRunningAndReady(name, cfg, true)
 }
 
 func EnsureExisting(name string, cfg config.Config) error {
@@ -124,10 +124,10 @@ func EnsureExisting(name string, cfg config.Config) error {
 
 	}
 
-	return ensureRunningAndReady(name, cfg)
+	return ensureRunningAndReady(name, cfg, false)
 }
 
-func ensureRunningAndReady(name string, cfg config.Config) error {
+func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) error {
 	ready, err := checkSentinel(name)
 	if err != nil {
 		return err
@@ -136,14 +136,16 @@ func ensureRunningAndReady(name string, cfg config.Config) error {
 		return recoveryHintError(name)
 	}
 
-	current, err := imageMarkerIsCurrent(cfg)
-	if err != nil {
-		return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
-	}
-	if !current {
-		fmt.Fprintln(os.Stderr, "bubble: rebuilding sandbox image after an update (this can take a few minutes; no output appears until it finishes)...")
-		if err := buildImage(name, cfg); err != nil {
-			return err
+	if rebuildStale {
+		current, err := imageMarkerIsCurrent(cfg)
+		if err != nil {
+			return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
+		}
+		if !current {
+			fmt.Fprintln(os.Stderr, "bubble: rebuilding sandbox image after an update (this can take a few minutes; no output appears until it finishes)...")
+			if err := buildImage(name, cfg); err != nil {
+				return err
+			}
 		}
 	}
 

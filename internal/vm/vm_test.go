@@ -541,6 +541,9 @@ func TestEnsureExisting_StoppedCallsStartOnlyWithResumeTimeout(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+
 	err := EnsureExisting("bubble-ensuretest-0000000000000000", cfg)
 	require.NoError(t, err)
 	require.Equal(t, 1, startCalls)
@@ -564,6 +567,30 @@ func TestEnsureExisting_RunningWithImageMarkerPresentSkipsStartAndBuild(t *testi
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+
+	err := EnsureExisting(name, cfg)
+	require.NoError(t, err)
+}
+
+func TestEnsureExisting_StaleMarkerDoesNotRebuild(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runStart = func(n string, timeout string) ([]byte, error) {
+		t.Fatal("runStart must never be called when state is already Running")
+		return nil, nil
+	}
+	runShellExec = alwaysSucceedShell
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("EnsureExisting (export path) must never rebuild the image on a stale source-hash marker")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("stale-mismatched-hash\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)

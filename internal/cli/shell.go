@@ -68,6 +68,11 @@ the same sandbox.`,
 			if info.IsDir() {
 				return fmt.Errorf("bubble: error: -f path %q is a directory, not a Dockerfile", resolved)
 			}
+			probe, openErr := os.Open(resolved)
+			if openErr != nil {
+				return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, openErr)
+			}
+			probe.Close()
 			cfg.DockerfilePath = resolved
 		}
 
