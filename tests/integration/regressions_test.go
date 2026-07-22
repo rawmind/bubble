@@ -62,7 +62,7 @@ func TestIntegration_RealSandbox(t *testing.T) {
 		read := enterShell(t, bin, proj,
 			`grep -q BUBBLECRED42 ~/.claude.json && `+okCmd+` || `+badCmd)
 		require.Contains(t, read, okWant,
-			"~/.claude.json (Claude Code's oauthAccount identity) must persist into a new session — reproduces G-03-17/G-03-21: %s", read)
+			"~/.claude.json (Claude Code's oauthAccount identity) must persist into a new session — reproduces: %s", read)
 		require.NotContains(t, read, badWant, read)
 	})
 

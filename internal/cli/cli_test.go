@@ -53,7 +53,7 @@ func TestRootCmd_BareInvocationAndHelpAreIdentical(t *testing.T) {
 	helpOut, helpErr := execRoot(t, []string{"--help"})
 	require.NoError(t, helpErr)
 
-	require.Equal(t, bareOut, helpOut, "bare `bubble` and `bubble --help` must print identical output (D-02, CLI-03)")
+	require.Equal(t, bareOut, helpOut, "bare `bubble` and `bubble --help` must print identical output")
 
 	require.Contains(t, bareOut, rootCmd.Long)
 	require.Contains(t, bareOut, shellCmd.Short, "root help must list the shell subcommand (via its Short text in Available Commands)")

@@ -443,7 +443,7 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check bubble-agent image")
-	require.Contains(t, err.Error(), "permission denied", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
+	require.Contains(t, err.Error(), "permission denied", "the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 }
 
 func TestReadBubbleignore_MissingFileReturnsNilNil(t *testing.T) {
@@ -549,7 +549,7 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 	err := syncWorkspace("bubble-testshell-0000000000000000", projectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to sync project into sandbox")
-	require.Contains(t, err.Error(), "rsync failed", "CR-01: the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
+	require.Contains(t, err.Error(), "rsync failed", "the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
 }
 
 func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {

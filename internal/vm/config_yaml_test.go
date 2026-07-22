@@ -50,9 +50,9 @@ func TestBuildLimaConfig_OnlyOutputMountIsWritable(t *testing.T) {
 
 	require.Len(t, cfg.Mounts, 2)
 	require.Equal(t, absProjectPath, cfg.Mounts[0].Location)
-	require.False(t, cfg.Mounts[0].Writable, "the project mount must remain read-only (D-06)")
+	require.False(t, cfg.Mounts[0].Writable, "the project mount must remain read-only")
 	require.Equal(t, outputDir, cfg.Mounts[1].Location)
-	require.True(t, cfg.Mounts[1].Writable, "the output mount must be writable — the one deliberate exception to D-06 (D-02)")
+	require.True(t, cfg.Mounts[1].Writable, "the output mount must be writable")
 }
 
 func TestProvisionScript_TargetsCorrectedCNIPath(t *testing.T) {

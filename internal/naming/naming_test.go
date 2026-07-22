@@ -42,7 +42,7 @@ func TestName_OutputFormat(t *testing.T) {
 
 		parts := strings.Split(name, "-")
 		digest := parts[len(parts)-1]
-		require.Len(t, digest, 16, "digest must be truncated to 16 hex characters per D-01")
+		require.Len(t, digest, 16, "digest must be truncated to 16 hex characters per")
 	})
 
 	t.Run("adversarial basename still matches strict slug charset", func(t *testing.T) {
