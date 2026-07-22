@@ -260,6 +260,58 @@ func TestImageMarkerIsCurrent_ReadErrorPropagates(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestResolveDockerfileBytes(t *testing.T) {
+	cfg := testConfig(t)
+
+	embedded, err := resolveDockerfileBytes(cfg)
+	require.NoError(t, err)
+	require.Equal(t, bubbleAgentDockerfile, embedded)
+
+	custom := []byte("FROM debian:bookworm-slim\nRUN echo custom\n")
+	path := filepath.Join(t.TempDir(), "My.Dockerfile")
+	require.NoError(t, os.WriteFile(path, custom, 0o644))
+	cfg.DockerfilePath = path
+	got, err := resolveDockerfileBytes(cfg)
+	require.NoError(t, err)
+	require.Equal(t, custom, got)
+
+	missing := filepath.Join(t.TempDir(), "nope.Dockerfile")
+	cfg.DockerfilePath = missing
+	_, err = resolveDockerfileBytes(cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), missing)
+}
+
+func TestExtractBaseImageRef(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"simple", "FROM debian:bookworm-slim\n", "debian:bookworm-slim"},
+		{"leading-comment", "# a comment\n\nFROM debian:bookworm-slim\n", "debian:bookworm-slim"},
+		{"as-stage", "FROM node AS build\n", "node"},
+		{"lowercase", "from x\n", "x"},
+		{"empty", "", ""},
+		{"no-from", "RUN echo hi\n", ""},
+		{"embedded-default", string(bubbleAgentDockerfile), "$BUBBLE_BASE_IMAGE"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, extractBaseImageRef([]byte(tc.in)))
+		})
+	}
+}
+
+func TestImageSourceHash(t *testing.T) {
+	base := imageSourceHash([]byte("FROM a\n"), "wanderer", "a")
+	require.NotEmpty(t, base)
+	require.Equal(t, base, imageSourceHash([]byte("FROM a\n"), "wanderer", "a"))
+	require.NotEqual(t, base, imageSourceHash([]byte("FROM b\n"), "wanderer", "a"))
+	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), "other", "a"))
+	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), "wanderer", "b"))
+}
+
 func TestBubbleAgentDockerfile_InstallsClaudeCodeCLI(t *testing.T) {
 	content := string(bubbleAgentDockerfile)
 	require.Contains(t, content, "npm install -g @anthropic-ai/claude-code")

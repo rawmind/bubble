@@ -17,6 +17,18 @@ var bubbleAgentDockerfile []byte
 
 const imageMarkerVersion = "v2-run-user"
 
+func resolveDockerfileBytes(cfg config.Config) ([]byte, error) {
+	return nil, nil
+}
+
+func extractBaseImageRef(dockerfile []byte) string {
+	return ""
+}
+
+func imageSourceHash(resolvedBytes []byte, runUser, fromRef string) string {
+	return ""
+}
+
 func buildImage(name string, cfg config.Config) error {
 	tmp, err := os.CreateTemp("", "bubble-agent-dockerfile-*")
 	if err != nil {
