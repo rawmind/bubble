@@ -9,8 +9,8 @@ import (
 	"bubble/internal/subprocess"
 )
 
-const createStartTimeout = "8m"
-const resumeStartTimeout = "2m"
+const createStartTimeout = "45m"
+const resumeStartTimeout = "30m"
 
 func unexpectedStateError(name, status string) error {
 	return fmt.Errorf("bubble: error: unexpected VM state %q for sandbox %q — inspect manually with `limactl list %s --json`", status, name, name)
@@ -79,6 +79,7 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 		if out, err := runCreate(name, yamlDoc); err != nil {
 			return subprocess.WrapExitError("Failed to create VM", out, err)
 		}
+		fmt.Fprintln(os.Stderr, "bubble: creating and provisioning sandbox VM (first run installs gVisor — downloads ~160 MB and can take several minutes on a slow network; no output appears until it finishes)...")
 		if out, err := runStart(name, createStartTimeout); err != nil {
 			return subprocess.WrapExitError("Failed to start VM", out, err)
 		}
@@ -140,6 +141,7 @@ func ensureRunningAndReady(name string, cfg config.Config) error {
 		return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
 	}
 	if !current {
+		fmt.Fprintln(os.Stderr, "bubble: rebuilding sandbox image after an update (this can take a few minutes; no output appears until it finishes)...")
 		if err := buildImage(name, cfg); err != nil {
 			return err
 		}

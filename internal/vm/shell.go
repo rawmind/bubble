@@ -185,9 +185,13 @@ func ensureShellImage(name string) error {
 		return cfgErr
 	}
 
+	fmt.Fprintln(os.Stderr, "bubble: building sandbox image (this can take a few minutes on first run or after the image was removed; no output appears until it finishes)...")
+
 	if buildErr := runBuildImage(name, cfg); buildErr != nil {
 		return buildErr
 	}
+
+	fmt.Fprintln(os.Stderr, "bubble: sandbox image ready.")
 
 	return nil
 }
