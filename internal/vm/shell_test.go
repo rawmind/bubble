@@ -10,11 +10,119 @@ import (
 	"testing"
 
 	"bubble/internal/config"
+	"bubble/internal/logging"
 	"bubble/internal/subprocess"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/term"
 )
+
+func indexOf(order []string, want string) int {
+	for i, v := range order {
+		if v == want {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestRunContainerShell_MutesStderrAroundRawModeWindow(t *testing.T) {
+	origExec := runShellExec
+	origExecCommand := execCommand
+	origMakeRaw := termMakeRaw
+	origRestore := termRestore
+	origCfg := newShellConfig
+	origMute := muteStderr
+	origUnmute := unmuteStderr
+	t.Cleanup(func() {
+		runShellExec = origExec
+		execCommand = origExecCommand
+		termMakeRaw = origMakeRaw
+		termRestore = origRestore
+		newShellConfig = origCfg
+		muteStderr = origMute
+		unmuteStderr = origUnmute
+	})
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("/home/testuser\n"), nil
+	}
+	newShellConfig = func(name string) (config.Config, error) {
+		return config.Config{Name: name, ContainerdUser: "wanderer"}, nil
+	}
+	execCommand = func(name string, arg ...string) *exec.Cmd {
+		return exec.Command("sh", "-c", "exit 0")
+	}
+
+	var order []string
+	muteStderr = func() { order = append(order, "mute") }
+	unmuteStderr = func() { order = append(order, "unmute") }
+	termMakeRaw = func(fd int) (*term.State, error) {
+		order = append(order, "makeRaw")
+		return nil, nil
+	}
+	termRestore = func(fd int, oldState *term.State) error {
+		order = append(order, "restore")
+		return nil
+	}
+
+	t.Setenv("HOME", t.TempDir())
+
+	err := runContainerShell("bubble-testshell-0000000000000000", strings.NewReader(""), io.Discard, io.Discard)
+	require.NoError(t, err)
+
+	require.NotEqual(t, -1, indexOf(order, "mute"))
+	require.NotEqual(t, -1, indexOf(order, "makeRaw"))
+	require.NotEqual(t, -1, indexOf(order, "restore"))
+	require.NotEqual(t, -1, indexOf(order, "unmute"))
+	require.Less(t, indexOf(order, "mute"), indexOf(order, "makeRaw"), "MuteStderr must be called before term.MakeRaw")
+	require.Greater(t, indexOf(order, "unmute"), indexOf(order, "restore"), "UnmuteStderr must run after term.Restore (LIFO defer)")
+}
+
+func TestRunContainerShell_LogsArgvAtDebug(t *testing.T) {
+	origExec := runShellExec
+	origExecCommand := execCommand
+	origMakeRaw := termMakeRaw
+	origRestore := termRestore
+	origCfg := newShellConfig
+	t.Cleanup(func() {
+		runShellExec = origExec
+		execCommand = origExecCommand
+		termMakeRaw = origMakeRaw
+		termRestore = origRestore
+		newShellConfig = origCfg
+		_ = logging.Close()
+		logging.Init()
+	})
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("/home/testuser\n"), nil
+	}
+	newShellConfig = func(name string) (config.Config, error) {
+		return config.Config{Name: name, ContainerdUser: "wanderer"}, nil
+	}
+	execCommand = func(name string, arg ...string) *exec.Cmd {
+		return exec.Command("sh", "-c", "exit 0")
+	}
+	termMakeRaw = func(fd int) (*term.State, error) { return nil, nil }
+	termRestore = func(fd int, oldState *term.State) error { return nil }
+
+	logPath := filepath.Join(t.TempDir(), "bubble.log")
+	t.Setenv("BUBBLE_LOG_LEVEL", "debug")
+	t.Setenv("HOME", t.TempDir())
+	logging.Init()
+	require.NoError(t, logging.AttachFile(logPath))
+	logging.MuteStderr()
+
+	err := runContainerShell("bubble-testshell-0000000000000000", strings.NewReader(""), io.Discard, io.Discard)
+	require.NoError(t, err)
+	require.NoError(t, logging.Close())
+
+	content, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	require.Contains(t, string(content), "msg=exec")
+	require.Contains(t, string(content), "exit 0")
+}
 
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "wanderer", nil)

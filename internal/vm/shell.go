@@ -104,6 +104,9 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 	winch <- syscall.SIGWINCH
 	defer func() { signal.Stop(winch); close(winch) }()
 
+	muteStderr()
+	defer unmuteStderr()
+
 	oldState, err := termMakeRaw(int(os.Stdin.Fd()))
 	if err != nil {
 		_ = cmd.Process.Kill()

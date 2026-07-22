@@ -2,6 +2,7 @@ package vm
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
+	"bubble/internal/logging"
 )
 
 const testProjectDir = "/tmp/bubble-vmtest-project"
@@ -643,6 +645,38 @@ func TestEnsureExisting_RunningWithAbsentSentinelYieldsRecoveryHint(t *testing.T
 	require.Error(t, err)
 	require.Contains(t, err.Error(), name)
 	require.Contains(t, err.Error(), "limactl delete "+name)
+}
+
+func TestEnsure_ColdStartNoticeVisibleAtErrorLevel(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) { return nil, nil }
+	runStart = func(name string, timeout string) ([]byte, error) { return nil, nil }
+	runShellExec = alwaysSucceedShell
+	runCopy = alwaysSucceedCopy
+
+	t.Setenv("BUBBLE_LOG_LEVEL", "error")
+	logging.Init()
+	t.Cleanup(func() { logging.Init() })
+
+	cfg := ensureTestConfig(t)
+
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stderr = w
+	t.Cleanup(func() { os.Stderr = origStderr })
+
+	ensureErr := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+
+	require.NoError(t, w.Close())
+	os.Stderr = origStderr
+	out, readErr := io.ReadAll(r)
+	require.NoError(t, readErr)
+
+	require.NoError(t, ensureErr)
+	require.Contains(t, string(out), "bubble: creating and provisioning", "the cold-start notice must survive at BUBBLE_LOG_LEVEL=error because it bypasses slog")
 }
 
 func fakeExitError(code int) *exec.ExitError {
