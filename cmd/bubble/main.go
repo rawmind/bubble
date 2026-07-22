@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"bubble/internal/cli"
+	"bubble/internal/logging"
 	"bubble/internal/subprocess"
 )
 
@@ -25,5 +26,7 @@ func exitCodeForError(err error) int {
 }
 
 func main() {
-	os.Exit(exitCodeForError(cli.Execute()))
+	err := cli.Execute()
+	_ = logging.Close()
+	os.Exit(exitCodeForError(err))
 }

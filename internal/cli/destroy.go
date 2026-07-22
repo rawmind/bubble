@@ -2,10 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/spf13/cobra"
 
+	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
 )
@@ -27,6 +29,15 @@ var destroyCmd = &cobra.Command{
 		name, err := naming.NameWithPostfix(cwd)
 		if err != nil {
 			return err
+		}
+
+		cfg, err := newConfig(name)
+		if err != nil {
+			return err
+		}
+
+		if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
+			slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 		}
 
 		return vm.DestroyVM(name)

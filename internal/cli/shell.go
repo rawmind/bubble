@@ -2,11 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/spf13/cobra"
 
 	"bubble/internal/config"
+	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/preflight"
 	"bubble/internal/vm"
@@ -45,6 +47,10 @@ the same sandbox.`,
 		cfg, err := newConfig(name)
 		if err != nil {
 			return err
+		}
+
+		if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
+			slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 		}
 
 		if err := ensureVM(name, cfg, cwd); err != nil {

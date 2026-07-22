@@ -1,6 +1,10 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
+
+	"bubble/internal/logging"
+)
 
 var rootCmd = &cobra.Command{
 	Use:   "bubble",
@@ -16,6 +20,10 @@ explicitly export a patch.
 Run "bubble shell" from any project directory to get started.`,
 	SilenceErrors: true,
 	SilenceUsage:  true,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		logging.Init()
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return cmd.Help()
 	},
