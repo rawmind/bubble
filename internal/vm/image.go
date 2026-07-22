@@ -1,7 +1,11 @@
 package vm
 
 import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,15 +22,38 @@ var bubbleAgentDockerfile []byte
 const imageMarkerVersion = "v2-run-user"
 
 func resolveDockerfileBytes(cfg config.Config) ([]byte, error) {
-	return nil, nil
+	if cfg.DockerfilePath == "" {
+		return bubbleAgentDockerfile, nil
+	}
+	b, err := os.ReadFile(cfg.DockerfilePath)
+	if err != nil {
+		return nil, fmt.Errorf("bubble: error: could not read custom Dockerfile %q: %w", cfg.DockerfilePath, err)
+	}
+	return b, nil
 }
 
 func extractBaseImageRef(dockerfile []byte) string {
+	sc := bufio.NewScanner(bytes.NewReader(dockerfile))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && strings.EqualFold(fields[0], "FROM") {
+			return fields[1]
+		}
+	}
 	return ""
 }
 
 func imageSourceHash(resolvedBytes []byte, runUser, fromRef string) string {
-	return ""
+	h := sha256.New()
+	h.Write([]byte(imageMarkerVersion))
+	h.Write(resolvedBytes)
+	h.Write([]byte("RUN_USER=" + runUser))
+	h.Write([]byte(fromRef))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func buildImage(name string, cfg config.Config) error {
