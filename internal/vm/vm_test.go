@@ -186,6 +186,33 @@ func TestEnsure_ImageMarkerPresentSkipsBuildImage(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestEnsure_SourceHashMismatchTriggersRebuild(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+
+	buildFired := false
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "build" {
+			buildFired = true
+		}
+		return alwaysSucceedShell(n, args...)
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		buildFired = true
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("stale-hash\n2026-01-01T00:00:00Z\n"), 0o644))
+
+	err := Ensure(name, cfg, testProjectDir)
+	require.NoError(t, err)
+	require.True(t, buildFired, "a stale source-hash marker must trigger buildImage (runCopy / nerdctl build)")
+}
+
 func TestEnsure_CreateFailureWrapped(t *testing.T) {
 	restoreEnsureVars(t)
 
