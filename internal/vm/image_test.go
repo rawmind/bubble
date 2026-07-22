@@ -112,6 +112,71 @@ func TestBuildImage_CustomDockerfileStagesUserBytes(t *testing.T) {
 	require.Equal(t, expectedHash, strings.SplitN(string(markerContents), "\n", 2)[0])
 }
 
+func TestBuildImage_ProbeFailureAbortsWithChecklist(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+
+	idCalled := false
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "mkdir -p /tmp/bubble-agent"):
+			return nil, nil
+		case strings.Contains(joined, "nerdctl build"):
+			return nil, nil
+		case strings.Contains(joined, "nerdctl run --rm bubble-agent sh -lc"):
+			return []byte("MISSING_USER\nCLAUDE_NOT_FOUND\n"), fakeExitError(1)
+		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+			idCalled = true
+			return []byte("1001\n"), nil
+		default:
+			return nil, nil
+		}
+	}
+	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+	err := buildImage("bubble-testimg-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), cfg.ContainerdUser)
+	require.Contains(t, err.Error(), "claude")
+	require.False(t, idCalled, "UID/GID discovery must not run after a probe failure")
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.True(t, os.IsNotExist(statErr), "marker must not be written when the probe fails")
+	_, cacheStatErr := os.Stat(cfg.RunUserIDsCachePath())
+	require.True(t, os.IsNotExist(cacheStatErr), "UID/GID cache must not be written when the probe fails")
+}
+
+func TestBuildImage_RebuildRefreshesRunUserCache(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.RunUserIDsCachePath()), 0o755))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("9999:8888\n"), 0o644))
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser):
+			return []byte("1234\n"), nil
+		case strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+			return []byte("5678\n"), nil
+		default:
+			return nil, nil
+		}
+	}
+	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+	require.NoError(t, buildImage("bubble-testimg-0000000000000000", cfg))
+
+	cacheContents, err := os.ReadFile(cfg.RunUserIDsCachePath())
+	require.NoError(t, err)
+	require.Equal(t, "1234:5678\n", string(cacheContents))
+}
+
 func TestBuildImage_MkdirFailureNeverWritesMarker(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
