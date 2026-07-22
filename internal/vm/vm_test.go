@@ -179,7 +179,7 @@ func TestEnsure_ImageMarkerPresentSkipsBuildImage(t *testing.T) {
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := Ensure(name, cfg, testProjectDir)
@@ -282,7 +282,7 @@ func TestEnsure_StoppedIdempotentResumeSkipsProvisioningAndBuild(t *testing.T) {
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := Ensure(name, cfg, testProjectDir)
@@ -536,7 +536,7 @@ func TestEnsureExisting_RunningWithImageMarkerPresentSkipsStartAndBuild(t *testi
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
@@ -564,7 +564,7 @@ func TestEnsureCredentialPaths_CalledUnconditionallyEvenWhenImageMarkerCurrent(t
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
@@ -599,7 +599,7 @@ func TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget(t *testing.T) {
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
@@ -620,7 +620,7 @@ func TestEnsureCredentialPaths_ReadRunUserIDsFailurePropagates(t *testing.T) {
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
 	require.Error(t, err)

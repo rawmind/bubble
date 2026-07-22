@@ -57,13 +57,18 @@ func imageSourceHash(resolvedBytes []byte, runUser, fromRef string) string {
 }
 
 func buildImage(name string, cfg config.Config) error {
+	resolved, err := resolveDockerfileBytes(cfg)
+	if err != nil {
+		return err
+	}
+
 	tmp, err := os.CreateTemp("", "bubble-agent-dockerfile-*")
 	if err != nil {
 		return fmt.Errorf("bubble: error: could not stage Dockerfile: %w", err)
 	}
 	defer os.Remove(tmp.Name())
 
-	if _, err := tmp.Write(bubbleAgentDockerfile); err != nil {
+	if _, err := tmp.Write(resolved); err != nil {
 		tmp.Close()
 		return fmt.Errorf("bubble: error: could not stage Dockerfile: %w", err)
 	}
@@ -104,7 +109,8 @@ func buildImage(name string, cfg config.Config) error {
 	if err := os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755); err != nil {
 		return fmt.Errorf("bubble: error: could not write image-built marker: %w", err)
 	}
-	if err := os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\n"+time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+	hash := imageSourceHash(resolved, cfg.ContainerdUser, extractBaseImageRef(resolved))
+	if err := os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(hash+"\n"+time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
 		return fmt.Errorf("bubble: error: could not write image-built marker: %w", err)
 	}
 
@@ -120,8 +126,14 @@ func imageMarkerIsCurrent(cfg config.Config) (bool, error) {
 		return false, err
 	}
 
-	firstLine := strings.SplitN(string(data), "\n", 2)[0]
-	return firstLine == imageMarkerVersion, nil
+	resolved, err := resolveDockerfileBytes(cfg)
+	if err != nil {
+		return false, err
+	}
+
+	expected := imageSourceHash(resolved, cfg.ContainerdUser, extractBaseImageRef(resolved))
+	stored := strings.SplitN(string(data), "\n", 2)[0]
+	return stored == expected, nil
 }
 
 func readRunUserIDs(cfg config.Config) (uid, gid string, err error) {
