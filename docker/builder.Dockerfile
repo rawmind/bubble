@@ -4,7 +4,7 @@ FROM $BUBBLE_BASE_IMAGE
 ARG RUN_USER
 ENV LANG=C.UTF-8
 RUN apk update && apk upgrade && apk add --no-cache \
- git ripgrep bash iproute2 sudo curl ca-certificates vim-tiny unzip \
+ git ripgrep bash iproute2 sudo curl ca-certificates unzip \
  && rm -rf /var/cache/apk/*
 RUN adduser -D "$RUN_USER" \
   && echo "$RUN_USER ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/$RUN_USER" \
