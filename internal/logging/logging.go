@@ -70,15 +70,24 @@ func AttachFile(path string) error {
 		return err
 	}
 	tee.mu.Lock()
+	prev := fh
 	tee.file = f
 	fh = f
 	tee.mu.Unlock()
+	if prev != nil {
+		_ = prev.Close()
+	}
 	return nil
 }
 
 func Close() error {
-	if fh != nil {
-		return fh.Close()
+	tee.mu.Lock()
+	f := fh
+	fh = nil
+	tee.file = nil
+	tee.mu.Unlock()
+	if f != nil {
+		return f.Close()
 	}
 	return nil
 }
