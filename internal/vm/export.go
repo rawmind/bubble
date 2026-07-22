@@ -92,7 +92,7 @@ func ExportChanges(name string, cfg config.Config, projectDir string) error {
 		return err
 	}
 
-	if err := ensureShellImage(name); err != nil {
+	if err := ensureShellImage(name, cfg.DockerfilePath); err != nil {
 		return err
 	}
 

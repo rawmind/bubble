@@ -178,7 +178,7 @@ func syncWorkspace(name, projectDir string) error {
 	return nil
 }
 
-func ensureShellImage(name string) error {
+func ensureShellImage(name, dockerfilePath string) error {
 	out, err := runShellExec(name, "sudo", "nerdctl", "image", "inspect", "bubble-agent")
 	if err == nil {
 		return nil
@@ -193,6 +193,7 @@ func ensureShellImage(name string) error {
 	if cfgErr != nil {
 		return cfgErr
 	}
+	cfg.DockerfilePath = dockerfilePath
 
 	fmt.Fprintln(os.Stderr, "bubble: building sandbox image (this can take a few minutes on first run or after the image was removed; no output appears until it finishes)...")
 
@@ -205,8 +206,8 @@ func ensureShellImage(name string) error {
 	return nil
 }
 
-func EnterShell(name, projectDir string) error {
-	if err := ensureShellImage(name); err != nil {
+func EnterShell(name, projectDir, dockerfilePath string) error {
+	if err := ensureShellImage(name, dockerfilePath); err != nil {
 		return err
 	}
 

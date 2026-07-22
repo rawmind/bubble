@@ -362,7 +362,7 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project", "")
 	require.NoError(t, err)
 	require.True(t, called)
 }
@@ -395,7 +395,7 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 		return fakeExitError(7)
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 
 	var silentErr *subprocess.SilentExitError
@@ -432,7 +432,7 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 		return errors.New("exec boom")
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to enter container shell")
 	require.Contains(t, err.Error(), "exec boom")
@@ -467,7 +467,7 @@ func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
 		return innerErr
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 	require.Equal(t, innerErr.Error(), err.Error(), "an already-prefixed error must pass through unmodified, not be wrapped a second time")
 	require.Equal(t, 1, strings.Count(err.Error(), "bubble: error:"), "the error message must contain exactly one bubble: error: prefix")
@@ -513,7 +513,7 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project", "")
 	require.NoError(t, err)
 	require.True(t, called)
 	require.Equal(t, "bubble-testshell-0000000000000000", builtName)
@@ -548,7 +548,7 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check bubble-agent image")
 	require.Contains(t, err.Error(), "permission denied", "the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
@@ -701,7 +701,7 @@ func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", t.TempDir())
+	err := EnterShell("bubble-testshell-0000000000000000", t.TempDir(), "")
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"image", "sync", "sync", "sync", "sync", "shell"}, order)
