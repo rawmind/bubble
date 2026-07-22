@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -53,6 +54,21 @@ the same sandbox.`,
 		cfg, err := newConfig(name)
 		if err != nil {
 			return err
+		}
+
+		if dockerfileFlag != "" {
+			resolved := dockerfileFlag
+			if !filepath.IsAbs(resolved) {
+				resolved = filepath.Join(cwd, resolved)
+			}
+			info, statErr := os.Stat(resolved)
+			if statErr != nil {
+				return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, statErr)
+			}
+			if info.IsDir() {
+				return fmt.Errorf("bubble: error: -f path %q is a directory, not a Dockerfile", resolved)
+			}
+			cfg.DockerfilePath = resolved
 		}
 
 		if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
