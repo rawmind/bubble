@@ -19,7 +19,7 @@ func TestIntegration_RealSandbox(t *testing.T) {
 	bin := buildBinary(t)
 	proj := scratchProject(t)
 
-	name, err := naming.Name(proj)
+	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
 	cfg, err := config.New(name)
 	require.NoError(t, err)
