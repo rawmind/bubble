@@ -74,6 +74,20 @@ func TestConfig_RunUserIDsCachePath(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "RunUserIDsCachePath must not create the cache file as a side effect")
 }
 
+func TestConfig_LogFilePath(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	cfg, err := New("bubble-myproj-abc123")
+	require.NoError(t, err)
+
+	require.Equal(t, filepath.Join(cfg.SandboxDir, "bubble.log"), cfg.LogFilePath())
+
+	_, statErr := os.Stat(cfg.LogFilePath())
+	require.Error(t, statErr)
+	require.True(t, os.IsNotExist(statErr), "LogFilePath must not create the log file as a side effect")
+}
+
 func TestConfig_OutputDir(t *testing.T) {
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)

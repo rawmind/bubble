@@ -14,7 +14,6 @@ type Config struct {
 	Name           string
 	BaseDir        string
 	SandboxDir     string
-	Debug          bool
 	ContainerdUser string
 }
 
@@ -40,7 +39,6 @@ func New(name string) (Config, error) {
 		Name:           name,
 		BaseDir:        base,
 		SandboxDir:     filepath.Join(base, "sandboxes", name),
-		Debug:          os.Getenv("BUBBLE_DEBUG") != "",
 		ContainerdUser: DefaultContainerdUser,
 	}, nil
 }
@@ -51,6 +49,10 @@ func (c Config) ImageBuiltMarkerPath() string {
 
 func (c Config) RunUserIDsCachePath() string {
 	return filepath.Join(c.SandboxDir, "run-user-ids")
+}
+
+func (c Config) LogFilePath() string {
+	return filepath.Join(c.SandboxDir, "bubble.log")
 }
 
 func (c Config) OutputDir() string {
