@@ -19,6 +19,12 @@ var newConfig = config.New
 var ensureVM = vm.Ensure
 var enterVMShell = vm.EnterShell
 
+var dockerfileFlag string
+
+func init() {
+	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
+}
+
 var shellCmd = &cobra.Command{
 	Use:   "shell",
 	Short: "Create or resume the project sandbox and drop into a container shell",

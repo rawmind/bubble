@@ -15,6 +15,7 @@ type Config struct {
 	BaseDir        string
 	SandboxDir     string
 	ContainerdUser string
+	DockerfilePath string
 }
 
 func BaseDir() (string, error) {

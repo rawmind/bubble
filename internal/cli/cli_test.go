@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -134,6 +135,85 @@ func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
 	_, err := execRoot(t, []string{"shell"})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "attach failed")
+}
+
+func TestShellCmd_BadDockerfilePathErrorsBeforeEnsure(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+		dockerfileFlag = ""
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("ensureVM must not be called when the -f path is invalid")
+		return nil
+	}
+	enterVMShell = func(name string, projectDir string) error { return nil }
+
+	missing := filepath.Join(t.TempDir(), "does-not-exist.Dockerfile")
+	_, err := execRoot(t, []string{"shell", "-f", missing})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), missing)
+}
+
+func TestShellCmd_DirectoryDockerfilePathErrorsBeforeEnsure(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+		dockerfileFlag = ""
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("ensureVM must not be called when the -f path is a directory")
+		return nil
+	}
+	enterVMShell = func(name string, projectDir string) error { return nil }
+
+	dir := t.TempDir()
+	_, err := execRoot(t, []string{"shell", "-f", dir})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "directory")
+}
+
+func TestShellCmd_DockerfilePathResolvesRelativeToCwd(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+		dockerfileFlag = ""
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	rel := "My.Dockerfile"
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, rel), []byte("FROM debian:bookworm-slim\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+
+	var captured string
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		captured = cfg.DockerfilePath
+		return nil
+	}
+	enterVMShell = func(name string, projectDir string) error { return nil }
+
+	_, err := execRoot(t, []string{"shell", "-f", rel})
+	require.NoError(t, err)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	require.True(t, filepath.IsAbs(captured))
+	require.Equal(t, filepath.Join(cwd, rel), captured)
 }
 
 func TestExportHelp_DistinctFromRoot(t *testing.T) {
