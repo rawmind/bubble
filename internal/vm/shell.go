@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"bubble/internal/config"
+	"bubble/internal/logging"
 	"bubble/internal/subprocess"
 )
 
@@ -23,6 +25,9 @@ var runBuildImage = buildImage
 var execCommand = exec.Command
 var termMakeRaw = term.MakeRaw
 var termRestore = term.Restore
+
+var muteStderr = logging.MuteStderr
+var unmuteStderr = logging.UnmuteStderr
 
 func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
 	defer func() {
@@ -47,7 +52,7 @@ func hostTerminalEnv() []string {
 }
 
 func buildContainerRunArgs(name, vmWorkspacePath, runUser string, terminalEnv []string) []string {
-	logger.Debug("entering sandbox shell", "name", name, "vmWorkspacePath", vmWorkspacePath, "runUser", runUser)
+	slog.Debug("entering sandbox shell", "name", name, "vmWorkspacePath", vmWorkspacePath, "runUser", runUser)
 	home := "/home/" + runUser
 	args := []string{
 		"shell", name, "--",
@@ -86,6 +91,7 @@ var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Wri
 
 	args := buildContainerRunArgs(name, vmWorkspacePath, cfg.ContainerdUser, hostTerminalEnv())
 	cmd := execCommand("limactl", args...)
+	slog.Debug("exec", "argv", cmd.Args)
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
@@ -125,7 +131,7 @@ func buildRsyncArgs(ignoreMatcher IgnoreMatcher, source, dest string) []string {
 	args := []string{"rsync", "-a", "--delete", "--delete-excluded"}
 	args = append(args, ignoreMatcher.toRsyncArgs()...)
 	args = append(args, source, dest)
-	logger.Debug("rsync args", "args", args)
+	slog.Debug("rsync args", "args", args)
 	return args
 }
 
@@ -146,7 +152,7 @@ func syncWorkspace(name, projectDir string) error {
 		return subprocess.WrapExitError("Failed to prepare sandbox workspace directory", out, err)
 	}
 
-	logger.Debug("syncing workspace", "projectDir", projectDir, "workspaceDest", workspaceDest)
+	slog.Debug("syncing workspace", "projectDir", projectDir, "workspaceDest", workspaceDest)
 
 	rsyncArgs := buildRsyncArgs(ignoreMatcher, projectDir+"/", workspaceDest+"/")
 
