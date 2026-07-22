@@ -266,6 +266,11 @@ func TestBubbleAgentDockerfile_InstallsClaudeCodeCLI(t *testing.T) {
 	require.Contains(t, content, "claude --version")
 }
 
+func TestBubbleAgentDockerfile_SetsUTF8Locale(t *testing.T) {
+	content := string(bubbleAgentDockerfile)
+	require.Contains(t, content, "ENV LANG=C.UTF-8")
+}
+
 func TestBubbleAgentDockerfile_WorkdirIsUnderRunUserHome(t *testing.T) {
 	content := string(bubbleAgentDockerfile)
 	require.Contains(t, content, `BUBBLE_DIR="/home/$RUN_USER/bubble"`)
