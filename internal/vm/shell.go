@@ -19,7 +19,6 @@ import (
 	"bubble/internal/subprocess"
 )
 
-var newShellConfig = config.New
 var runBuildImage = buildImage
 
 var execCommand = exec.Command
@@ -51,11 +50,11 @@ func hostTerminalEnv() []string {
 	return pairs
 }
 
-func buildContainerRunArgs(name, vmWorkspacePath, runUser string, terminalEnv []string) []string {
-	slog.Debug("entering sandbox shell", "name", name, "vmWorkspacePath", vmWorkspacePath, "runUser", runUser)
+func buildContainerRunArgs(vmName, vmWorkspacePath, imageTag, sessionLabel, runUser string, terminalEnv []string) []string {
+	slog.Debug("entering sandbox shell", "vmName", vmName, "vmWorkspacePath", vmWorkspacePath, "imageTag", imageTag, "runUser", runUser)
 	home := "/home/" + runUser
 	args := []string{
-		"shell", name, "--",
+		"shell", vmName, "--",
 		"sudo", "nerdctl", "run", "--rm", "-it",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
@@ -70,26 +69,22 @@ func buildContainerRunArgs(name, vmWorkspacePath, runUser string, terminalEnv []
 		"-v", home+"/.claude.json:"+home+"/.claude.json",
 		"-v", vmWorkspacePath+":"+home+"/bubble",
 		"-w", home+"/bubble",
-		"bubble-agent",
+		"--label", "bubble.session="+sessionLabel,
+		imageTag,
 		"bash", "-l",
 	)
 	return args
 }
 
-var runContainerShell = func(name string, stdin io.Reader, stdout, stderr io.Writer) error {
-	homeOut, err := runShellExec(name, "sh", "-c", "echo $HOME")
+var runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+	homeOut, err := runShellExec(vmName, "sh", "-c", "echo $HOME")
 	if err != nil {
 		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
 	}
 	guestHome := strings.TrimSpace(string(homeOut))
-	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
+	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	cfg, cfgErr := newShellConfig(name)
-	if cfgErr != nil {
-		return cfgErr
-	}
-
-	args := buildContainerRunArgs(name, vmWorkspacePath, cfg.ContainerdUser, hostTerminalEnv())
+	args := buildContainerRunArgs(vmName, vmWorkspacePath, imageTagFor(vmName, cfg), cfg.Name, cfg.ContainerdUser, hostTerminalEnv())
 	cmd := execCommand("limactl", args...)
 	slog.Debug("exec", "argv", cmd.Args)
 
@@ -138,20 +133,20 @@ func buildRsyncArgs(ignoreMatcher IgnoreMatcher, source, dest string) []string {
 	return args
 }
 
-func syncWorkspace(name, projectDir string) error {
+func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	ignoreMatcher, err := readBubbleIgnore(projectDir)
 	if err != nil {
 		return err
 	}
 
-	homeOut, err := runShellExec(name, "sh", "-c", "echo $HOME")
+	homeOut, err := runShellExec(vmName, "sh", "-c", "echo $HOME")
 	if err != nil {
 		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
 	}
 	guestHome := strings.TrimSpace(string(homeOut))
-	workspaceDest := guestHome + "/" + config.VMWorkspaceDir
+	workspaceDest := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	if out, err := runShellExec(name, "mkdir", "-p", workspaceDest); err != nil {
+	if out, err := runShellExec(vmName, "mkdir", "-p", workspaceDest); err != nil {
 		return subprocess.WrapExitError("Failed to prepare sandbox workspace directory", out, err)
 	}
 
@@ -159,27 +154,24 @@ func syncWorkspace(name, projectDir string) error {
 
 	rsyncArgs := buildRsyncArgs(ignoreMatcher, projectDir+"/", workspaceDest+"/")
 
-	if out, err := runShellExec(name, append([]string{"sudo"}, rsyncArgs...)...); err != nil {
+	if out, err := runShellExec(vmName, append([]string{"sudo"}, rsyncArgs...)...); err != nil {
 		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
 	}
 
-	cfg, cfgErr := newShellConfig(name)
-	if cfgErr != nil {
-		return cfgErr
-	}
 	uid, gid, err := readRunUserIDs(cfg)
 	if err != nil {
 		return err
 	}
-	if out, err := runShellExec(name, "sudo", "chown", "-R", uid+":"+gid, workspaceDest); err != nil {
+	if out, err := runShellExec(vmName, "sudo", "chown", "-R", uid+":"+gid, workspaceDest); err != nil {
 		return subprocess.WrapExitError("Failed to set sandbox workspace ownership", out, err)
 	}
 
 	return nil
 }
 
-func ensureShellImage(name, dockerfilePath string) error {
-	out, err := runShellExec(name, "sudo", "nerdctl", "image", "inspect", "bubble-agent")
+func ensureShellImage(vmName string, cfg config.Config) error {
+	imageTag := imageTagFor(vmName, cfg)
+	out, err := runShellExec(vmName, "sudo", "nerdctl", "image", "inspect", imageTag)
 	if err == nil {
 		return nil
 	}
@@ -189,15 +181,9 @@ func ensureShellImage(name, dockerfilePath string) error {
 		return subprocess.WrapExitError("Failed to check bubble-agent image", out, err)
 	}
 
-	cfg, cfgErr := newShellConfig(name)
-	if cfgErr != nil {
-		return cfgErr
-	}
-	cfg.DockerfilePath = dockerfilePath
-
 	fmt.Fprintln(os.Stderr, "bubble: building sandbox image (this can take a few minutes on first run or after the image was removed; no output appears until it finishes)...")
 
-	if buildErr := runBuildImage(name, cfg); buildErr != nil {
+	if buildErr := runBuildImage(vmName, cfg); buildErr != nil {
 		return buildErr
 	}
 
@@ -206,16 +192,16 @@ func ensureShellImage(name, dockerfilePath string) error {
 	return nil
 }
 
-func EnterShell(name, projectDir, dockerfilePath string) error {
-	if err := ensureShellImage(name, dockerfilePath); err != nil {
+func EnterShell(vmName string, cfg config.Config, projectDir string) error {
+	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
 
-	if err := syncWorkspace(name, projectDir); err != nil {
+	if err := syncWorkspace(vmName, cfg, projectDir); err != nil {
 		return err
 	}
 
-	if err := runContainerShell(name, os.Stdin, os.Stdout, os.Stderr); err != nil {
+	if err := runContainerShell(vmName, cfg, os.Stdin, os.Stdout, os.Stderr); err != nil {
 
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

@@ -72,7 +72,7 @@ func TestShellHelp_DistinctFromRoot(t *testing.T) {
 func TestShellCmd_RealExecution_EnsurePathCompletes(t *testing.T) {
 	origEnter := enterVMShell
 	t.Cleanup(func() { enterVMShell = origEnter })
-	enterVMShell = func(name string, projectDir string, dockerfilePath string) error { return nil }
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	if os.Getenv("BUBBLE_TEST_REAL_VM") == "" {
 		t.Skip("set BUBBLE_TEST_REAL_VM=1 to run this test — bubble shell now provisions a real Lima VM via vm.Ensure, which is unsuitable for routine `go test ./...` runs")
@@ -102,7 +102,7 @@ func TestShellCmd_InvokesInteractiveEntryAfterEnsure(t *testing.T) {
 		ensuredName = name
 		return nil
 	}
-	enterVMShell = func(name string, projectDir string, dockerfilePath string) error {
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error {
 		enteredName = name
 		return nil
 	}
@@ -130,7 +130,7 @@ func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
 	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
-	enterVMShell = func(name string, projectDir string, dockerfilePath string) error { return errors.New("attach failed") }
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error { return errors.New("attach failed") }
 
 	_, err := execRoot(t, []string{"shell"})
 	require.Error(t, err)
@@ -152,7 +152,7 @@ func TestShellCmd_BadDockerfilePathErrorsBeforeEnsure(t *testing.T) {
 		t.Fatal("ensureVM must not be called when the -f path is invalid")
 		return nil
 	}
-	enterVMShell = func(name string, projectDir string, dockerfilePath string) error { return nil }
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	missing := filepath.Join(t.TempDir(), "does-not-exist.Dockerfile")
 	_, err := execRoot(t, []string{"shell", "-f", missing})
@@ -175,7 +175,7 @@ func TestShellCmd_DirectoryDockerfilePathErrorsBeforeEnsure(t *testing.T) {
 		t.Fatal("ensureVM must not be called when the -f path is a directory")
 		return nil
 	}
-	enterVMShell = func(name string, projectDir string, dockerfilePath string) error { return nil }
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	dir := t.TempDir()
 	_, err := execRoot(t, []string{"shell", "-f", dir})
@@ -205,7 +205,7 @@ func TestShellCmd_DockerfilePathResolvesRelativeToCwd(t *testing.T) {
 		captured = cfg.DockerfilePath
 		return nil
 	}
-	enterVMShell = func(name string, projectDir string, dockerfilePath string) error { return nil }
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	_, err := execRoot(t, []string{"shell", "-f", rel})
 	require.NoError(t, err)
@@ -235,8 +235,8 @@ func TestShellCmd_ThreadsDockerfilePathToEnterVMShell(t *testing.T) {
 	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var captured string
-	enterVMShell = func(name string, projectDir string, dockerfilePath string) error {
-		captured = dockerfilePath
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error {
+		captured = cfg.DockerfilePath
 		return nil
 	}
 

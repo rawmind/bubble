@@ -258,14 +258,12 @@ func restoreExportChangesVars(t *testing.T) {
 	origRevParse := runHostGitRevParse
 	origEnsureExisting := ensureExistingVM
 	origShellExec := runShellExec
-	origNewShellConfig := newShellConfig
 	origRunBuildImage := runBuildImage
 	t.Cleanup(func() {
 		lookupHostGit = origLookup
 		runHostGitRevParse = origRevParse
 		ensureExistingVM = origEnsureExisting
 		runShellExec = origShellExec
-		newShellConfig = origNewShellConfig
 		runBuildImage = origRunBuildImage
 	})
 }
