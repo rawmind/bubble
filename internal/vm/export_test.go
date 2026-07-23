@@ -16,7 +16,7 @@ import (
 )
 
 func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer")
+	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent")
 
 	for _, a := range args {
 		require.NotEqual(t, "-it", a)
@@ -24,7 +24,7 @@ func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) 
 }
 
 func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer")
+	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent")
 
 	forbidden := []string{
 		"/root/.claude:/root/.claude",
@@ -40,7 +40,7 @@ func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
 
 func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer")
+	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer", "bubble-agent")
 
 	require.Contains(t, args, "bubble-agent")
 
@@ -95,7 +95,7 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 
 func TestBuildExportContainerArgs_ScriptNeverContainsLiteralHostHEAD(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer")
+	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer", "bubble-agent")
 
 	script := args[len(args)-1]
 	require.NotContains(t, script, hostHEAD)
@@ -104,8 +104,8 @@ func TestBuildExportContainerArgs_ScriptNeverContainsLiteralHostHEAD(t *testing.
 func TestBuildExportContainerArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
-	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", hostHEAD, "wanderer")
-	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", "/home/otheruser/output", hostHEAD, "otheruser")
+	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", hostHEAD, "wanderer", "bubble-agent")
+	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", "/home/otheruser/output", hostHEAD, "otheruser", "bubble-agent")
 
 	for _, args := range []struct {
 		name string

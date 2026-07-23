@@ -102,6 +102,8 @@ func imageSourceHash(resolvedBytes []byte, runUser, fromRef string) string {
 }
 
 func buildImage(name string, cfg config.Config) error {
+	tag := imageTagFor(name, cfg)
+
 	resolved, err := resolveDockerfileBytes(cfg)
 	if err != nil {
 		return err
@@ -129,11 +131,11 @@ func buildImage(name string, cfg config.Config) error {
 		return subprocess.WrapExitError("Failed to copy Dockerfile into VM", out, err)
 	}
 
-	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", "bubble-agent", "--build-arg", "RUN_USER="+cfg.ContainerdUser, "/tmp/bubble-agent"); err != nil {
+	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", tag, "--build-arg", "RUN_USER="+cfg.ContainerdUser, "/tmp/bubble-agent"); err != nil {
 		return subprocess.WrapExitError("Failed to build bubble-agent image", out, err)
 	}
 
-	probeOut, probeErr := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "bubble-agent", "sh", "-lc", fmt.Sprintf(runContractProbeScript, cfg.ContainerdUser))
+	probeOut, probeErr := runShellExec(name, "sudo", "nerdctl", "run", "--rm", tag, "sh", "-lc", fmt.Sprintf(runContractProbeScript, cfg.ContainerdUser))
 	if probeErr != nil {
 		failures := parseProbeFailures(probeOut)
 		if len(failures) == 0 {
@@ -142,11 +144,11 @@ func buildImage(name string, cfg config.Config) error {
 		return probeChecklistError(cfg, failures)
 	}
 
-	uidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "bubble-agent", "id", "-u", cfg.ContainerdUser)
+	uidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", tag, "id", "-u", cfg.ContainerdUser)
 	if err != nil {
 		return subprocess.WrapExitError("Failed to discover sandbox user UID", uidOut, err)
 	}
-	gidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "bubble-agent", "id", "-g", cfg.ContainerdUser)
+	gidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", tag, "id", "-g", cfg.ContainerdUser)
 	if err != nil {
 		return subprocess.WrapExitError("Failed to discover sandbox user GID", gidOut, err)
 	}

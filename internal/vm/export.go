@@ -48,7 +48,7 @@ func checkHostGitAvailable() error {
 	return nil
 }
 
-func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser string) []string {
+func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, imageTag string) []string {
 	script := "set -e\n" +
 		"if ! git merge-base --is-ancestor \"$HOST_HEAD\" HEAD; then\n" +
 		"  CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
@@ -68,7 +68,7 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser s
 		"-v", vmWorkspacePath + ":/home/" + runUser + "/bubble",
 		"-v", vmOutputPath + ":/export",
 		"-w", "/home/" + runUser + "/bubble",
-		"bubble-agent",
+		imageTag,
 		"sh", "-c", script,
 	}
 }
@@ -83,16 +83,16 @@ func resolveGuestHome(name string) (string, error) {
 
 var ensureExistingVM = EnsureExisting
 
-func ExportChanges(name string, cfg config.Config, projectDir string) error {
+func ExportChanges(vmName string, cfg config.Config, projectDir string) error {
 	if err := checkHostGitAvailable(); err != nil {
 		return err
 	}
 
-	if err := ensureExistingVM(name, cfg); err != nil {
+	if err := ensureExistingVM(vmName, cfg); err != nil {
 		return err
 	}
 
-	if err := ensureShellImage(name, cfg); err != nil {
+	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
 
@@ -101,13 +101,13 @@ func ExportChanges(name string, cfg config.Config, projectDir string) error {
 		return err
 	}
 
-	guestHome, err := resolveGuestHome(name)
+	guestHome, err := resolveGuestHome(vmName)
 	if err != nil {
 		return err
 	}
-	vmWorkspacePath := guestHome + "/" + config.VMWorkspaceDir
+	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	out, err := runShellExec(name, buildExportContainerArgs(vmWorkspacePath, cfg.OutputDir(), hostHEAD, cfg.ContainerdUser)...)
+	out, err := runShellExec(vmName, buildExportContainerArgs(vmWorkspacePath, cfg.OutputDir(), hostHEAD, cfg.ContainerdUser, imageTagFor(vmName, cfg))...)
 	if err != nil {
 		if strings.Contains(string(out), headMismatchMarker) {
 			return fmt.Errorf(
