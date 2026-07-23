@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"bubble/internal/config"
@@ -43,6 +44,16 @@ func checkSentinel(name string) (bool, error) {
 }
 
 func Ensure(name string, cfg config.Config, projectDir string) error {
+	shared := sharedMode(name, cfg)
+
+	if shared {
+		releaseShared, err := acquireSharedLock()
+		if err != nil {
+			return err
+		}
+		defer releaseShared()
+	}
+
 	release, err := acquireSandboxLock(cfg.SandboxDir)
 	if err != nil {
 		return err
@@ -64,14 +75,19 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			return err
 		}
 
-		if err := os.MkdirAll(cfg.OutputDir(), 0o777); err != nil {
+		outputDir := cfg.OutputDir()
+		if shared {
+			outputDir = filepath.Join(cfg.BaseDir, "output")
+		}
+
+		if err := os.MkdirAll(outputDir, 0o777); err != nil {
 			return fmt.Errorf("bubble: error: could not create export output directory: %w", err)
 		}
-		if err := os.Chmod(cfg.OutputDir(), 0o777); err != nil {
+		if err := os.Chmod(outputDir, 0o777); err != nil {
 			return fmt.Errorf("bubble: error: could not set export output directory permissions: %w", err)
 		}
 
-		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, cfg.OutputDir(), false)
+		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, outputDir, shared)
 		if err != nil {
 			return err
 		}
@@ -97,6 +113,14 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 }
 
 func EnsureExisting(name string, cfg config.Config) error {
+	if sharedMode(name, cfg) {
+		releaseShared, err := acquireSharedLock()
+		if err != nil {
+			return err
+		}
+		defer releaseShared()
+	}
+
 	release, err := acquireSandboxLock(cfg.SandboxDir)
 	if err != nil {
 		return err
