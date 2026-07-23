@@ -27,6 +27,7 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 
 	var order []string
 	var copiedFileContents []byte
+	var probeArgs []string
 
 	cfg := testConfig(t)
 
@@ -39,8 +40,9 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 		case strings.Contains(joined, "nerdctl build"):
 			order = append(order, "build")
 			return nil, nil
-		case strings.Contains(joined, "nerdctl run --rm bubble-agent sh -lc"):
+		case strings.Contains(joined, "nerdctl run --rm --user root bubble-agent sh -lc"):
 			order = append(order, "probe")
+			probeArgs = append([]string(nil), args...)
 			return nil, nil
 		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser):
 			order = append(order, "discover-uid")
@@ -65,6 +67,15 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 
 	require.Equal(t, []string{"mkdir", "copy", "build", "probe", "discover-uid", "discover-gid"}, order)
 	require.Equal(t, bubbleAgentDockerfile, copiedFileContents, "staged file must be byte-identical to the embedded Dockerfile")
+
+	probeJoined := strings.Join(probeArgs, " ")
+	require.Contains(t, probeJoined, "--user root",
+		"probe container must run as root so `su` can drop to the run-user without a password; otherwise the image's non-root USER makes su auth-fail and HOME_NOT_WRITABLE false-positives")
+	userIdx := indexOf(probeArgs, "--user")
+	tagIdx := indexOf(probeArgs, "bubble-agent")
+	require.NotEqual(t, -1, userIdx, "probe must pass --user")
+	require.NotEqual(t, -1, tagIdx, "probe must reference the image tag")
+	require.Less(t, userIdx, tagIdx, "--user root must precede the image tag in the probe run args")
 
 	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
 	require.NoError(t, statErr, "marker file must exist after a successful build")
@@ -131,7 +142,7 @@ func TestBuildImage_ProbeFailureAbortsWithChecklist(t *testing.T) {
 			return nil, nil
 		case strings.Contains(joined, "nerdctl build"):
 			return nil, nil
-		case strings.Contains(joined, "nerdctl run --rm bubble-agent sh -lc"):
+		case strings.Contains(joined, "nerdctl run --rm --user root bubble-agent sh -lc"):
 			return []byte("MISSING_USER\nHOME_NOT_WRITABLE\n"), fakeExitError(1)
 		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
 			idCalled = true

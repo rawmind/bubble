@@ -135,7 +135,7 @@ func buildImage(name string, cfg config.Config) error {
 		return subprocess.WrapExitError("Failed to build bubble-agent image", out, err)
 	}
 
-	probeOut, probeErr := runShellExec(name, "sudo", "nerdctl", "run", "--rm", tag, "sh", "-lc", fmt.Sprintf(runContractProbeScript, cfg.ContainerdUser))
+	probeOut, probeErr := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "--user", "root", tag, "sh", "-lc", fmt.Sprintf(runContractProbeScript, cfg.ContainerdUser))
 	if probeErr != nil {
 		failures := parseProbeFailures(probeOut)
 		if len(failures) == 0 {
