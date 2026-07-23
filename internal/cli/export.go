@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"bubble/internal/config"
 	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
@@ -58,6 +59,16 @@ workspace before exporting again.`,
 			slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 		}
 
-		return exportChanges(name, cfg, cwd)
+		binding, hasBinding, err := config.ReadBinding(cfg)
+		if err != nil {
+			return err
+		}
+
+		vmName := name
+		if hasBinding && binding.Mode == config.BindingModeShared {
+			vmName = vm.SharedVMName
+		}
+
+		return exportChanges(vmName, cfg, cwd)
 	},
 }
