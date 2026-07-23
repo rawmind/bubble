@@ -42,6 +42,14 @@ var runCopy = func(src, dst string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+var runRsyncPush = func(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "rsync", args...)
+	slog.Debug("exec", "argv", cmd.Args)
+	return cmd.CombinedOutput()
+}
+
 var runDestroy = func(name string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
