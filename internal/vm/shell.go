@@ -173,10 +173,25 @@ func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 
 	slog.Debug("syncing workspace", "projectDir", projectDir, "workspaceDest", workspaceDest)
 
-	rsyncArgs := buildRsyncArgs(ignoreMatcher, projectDir+"/", workspaceDest+"/")
-
-	if out, err := runShellExec(vmName, append([]string{"sudo"}, rsyncArgs...)...); err != nil {
-		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
+	if sharedMode(vmName, cfg) {
+		stagedPath, err := stageSSHConfig(cfg, vmName)
+		if err != nil {
+			return err
+		}
+		built := buildRsyncArgs(ignoreMatcher, projectDir+"/", "lima-"+vmName+":"+workspaceDest+"/")[1:]
+		split := len(built) - 2
+		rsyncArgs := make([]string, 0, len(built)+2)
+		rsyncArgs = append(rsyncArgs, built[:split]...)
+		rsyncArgs = append(rsyncArgs, "-e", "ssh -F "+stagedPath)
+		rsyncArgs = append(rsyncArgs, built[split:]...)
+		if out, err := runRsyncPush(rsyncArgs...); err != nil {
+			return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
+		}
+	} else {
+		rsyncArgs := buildRsyncArgs(ignoreMatcher, projectDir+"/", workspaceDest+"/")
+		if out, err := runShellExec(vmName, append([]string{"sudo"}, rsyncArgs...)...); err != nil {
+			return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
+		}
 	}
 
 	uid, gid, err := readRunUserIDs(cfg)
