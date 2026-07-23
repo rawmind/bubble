@@ -11,11 +11,13 @@ import (
 )
 
 func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
-	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project", "/Users/testuser/project/output")
+	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project", "/Users/testuser/project/output", false)
 	require.NoError(t, err)
 
 	var cfg limaConfig
 	require.NoError(t, yaml.Unmarshal(out, &cfg))
+
+	require.Equal(t, "20GiB", cfg.Disk, "default mode must keep the 20GiB per-project disk")
 
 	require.Equal(t, []string{"template:_images/ubuntu"}, cfg.Base,
 		"must never be template:default — it silently drags in an implicit read-only \"~\" mount via template:_default/mounts, which breaks the writable output mount nested under it (Lima issues #873, #2437)")
@@ -42,7 +44,7 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 func TestBuildLimaConfig_OnlyOutputMountIsWritable(t *testing.T) {
 	absProjectPath := "/tmp/some-project"
 	outputDir := "/tmp/some-output"
-	out, err := buildLimaConfig(4, 8.0, "sample-script-text", absProjectPath, outputDir)
+	out, err := buildLimaConfig(4, 8.0, "sample-script-text", absProjectPath, outputDir, false)
 	require.NoError(t, err)
 
 	var cfg limaConfig
@@ -53,6 +55,20 @@ func TestBuildLimaConfig_OnlyOutputMountIsWritable(t *testing.T) {
 	require.False(t, cfg.Mounts[0].Writable, "the project mount must remain read-only")
 	require.Equal(t, outputDir, cfg.Mounts[1].Location)
 	require.True(t, cfg.Mounts[1].Writable, "the output mount must be writable")
+}
+
+func TestBuildLimaConfigSharedSingleOutputMount(t *testing.T) {
+	outputRoot := "/Users/testuser/.config/bubble/output"
+	out, err := buildLimaConfig(4, 8.0, "sample-script-text", "/Users/testuser/project", outputRoot, true)
+	require.NoError(t, err)
+
+	var cfg limaConfig
+	require.NoError(t, yaml.Unmarshal(out, &cfg))
+
+	require.Len(t, cfg.Mounts, 1, "shared mode must emit exactly one mount (the output root); no per-project read-only project mount")
+	require.Equal(t, outputRoot, cfg.Mounts[0].Location)
+	require.True(t, cfg.Mounts[0].Writable, "the shared output-root mount must be writable")
+	require.Equal(t, sharedDiskSize, cfg.Disk, "shared VM must use the larger shared disk")
 }
 
 func TestProvisionScript_TargetsCorrectedCNIPath(t *testing.T) {
@@ -95,7 +111,7 @@ func TestBuildLimaConfig_MemoryIsExactMiBMultiple(t *testing.T) {
 
 	for _, memGiB := range memGiBValues {
 		t.Run(fmt.Sprintf("%.3fGiB", memGiB), func(t *testing.T) {
-			out, err := buildLimaConfig(4, memGiB, "sample-script-text", "/tmp/proj", "/tmp/output")
+			out, err := buildLimaConfig(4, memGiB, "sample-script-text", "/tmp/proj", "/tmp/output", false)
 			require.NoError(t, err)
 
 			var cfg limaConfig

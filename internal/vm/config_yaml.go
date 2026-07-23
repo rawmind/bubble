@@ -48,13 +48,29 @@ func memoryMiBString(memGiB float64) string {
 	return fmt.Sprintf("%dMiB", memMiB)
 }
 
-func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjectPath string, outputDir string) ([]byte, error) {
+const defaultDiskSize = "20GiB"
+const sharedDiskSize = "60GiB"
+
+func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjectPath string, outputDir string, shared bool) ([]byte, error) {
 	memoryStr := memoryMiBString(memGiB)
+
+	disk := defaultDiskSize
+	mounts := []limaMountEntry{
+		{Location: absProjectPath, Writable: false},
+		{Location: outputDir, Writable: true},
+	}
+	if shared {
+		disk = sharedDiskSize
+		mounts = []limaMountEntry{
+			{Location: outputDir, Writable: true},
+		}
+	}
+
 	cfg := limaConfig{
 
 		Base:   []string{"template:_images/ubuntu"},
 		CPUs:   cpus,
-		Disk:   "20GiB",
+		Disk:   disk,
 		Memory: memoryStr,
 		Containerd: limaContainerd{
 			System: true,
@@ -71,10 +87,7 @@ func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjec
 				Hint:        "Provisioning did not finish in time — inspect with `limactl shell <name> -- cat /var/log/cloud-init-output.log`",
 			},
 		},
-		Mounts: []limaMountEntry{
-			{Location: absProjectPath, Writable: false},
-			{Location: outputDir, Writable: true},
-		},
+		Mounts: mounts,
 	}
 
 	out, err := yaml.Marshal(&cfg)

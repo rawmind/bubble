@@ -71,7 +71,7 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			return fmt.Errorf("bubble: error: could not set export output directory permissions: %w", err)
 		}
 
-		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, cfg.OutputDir())
+		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, cfg.OutputDir(), false)
 		if err != nil {
 			return err
 		}
