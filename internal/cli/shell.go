@@ -19,11 +19,14 @@ var checkPreflight = preflight.Check
 var newConfig = config.New
 var ensureVM = vm.Ensure
 var enterVMShell = vm.EnterShell
+var perProjectVMExists = vm.InstanceExists
 
 var dockerfileFlag string
+var sharedFlag bool
 
 func init() {
 	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
+	shellCmd.Flags().BoolVar(&sharedFlag, "shared", false, "run this project inside the single global shared VM (bubble-shared) instead of a per-project VM")
 }
 
 var shellCmd = &cobra.Command{
@@ -56,6 +59,27 @@ the same sandbox.`,
 			return err
 		}
 
+		binding, hasBinding, err := config.ReadBinding(cfg)
+		if err != nil {
+			return err
+		}
+
+		vmName := name
+		if sharedFlag {
+			vmName = vm.SharedVMName
+			if !hasBinding || binding.Mode == config.BindingModePerProject {
+				exists, existsErr := perProjectVMExists(name)
+				if existsErr != nil {
+					slog.Warn("could not determine per-project VM state", "name", name, "err", existsErr)
+				} else if exists {
+					fmt.Fprintf(os.Stderr, "bubble: warning: this project still has a per-project VM (%s) consuming resources — remove it with `bubble destroy` if unneeded\n", name)
+				}
+			}
+		} else if hasBinding && binding.Mode == config.BindingModeShared {
+			fmt.Fprintf(os.Stderr, "bubble: this project is bound to the shared VM (%s) — re-run with `--shared` to continue there, or destroy the binding to move to a per-project VM\n", vm.SharedVMName)
+			return fmt.Errorf("bubble: error: refusing to silently switch a shared-bound project to a per-project VM; re-run with --shared")
+		}
+
 		if dockerfileFlag != "" {
 			resolved := dockerfileFlag
 			if !filepath.IsAbs(resolved) {
@@ -80,12 +104,18 @@ the same sandbox.`,
 			slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 		}
 
-		if err := ensureVM(name, cfg, cwd); err != nil {
+		if err := ensureVM(vmName, cfg, cwd); err != nil {
 			return err
 		}
 
-		if err := enterVMShell(name, cfg, cwd); err != nil {
+		if err := enterVMShell(vmName, cfg, cwd); err != nil {
 			return err
+		}
+
+		if sharedFlag {
+			if err := config.WriteBinding(cfg, config.Binding{VM: vm.SharedVMName, Mode: config.BindingModeShared}); err != nil {
+				return err
+			}
 		}
 		return nil
 	},

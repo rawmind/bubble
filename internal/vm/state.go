@@ -29,6 +29,14 @@ var runList = func(name string) ([]byte, error) {
 	return exec.Command("limactl", "list", name, "--json").Output()
 }
 
+func InstanceExists(name string) (bool, error) {
+	state, _, err := detectState(name)
+	if err != nil {
+		return false, err
+	}
+	return state != stateNonexistent, nil
+}
+
 func detectState(name string) (instanceState, string, error) {
 	out, err := runList(name)
 	if err != nil {
