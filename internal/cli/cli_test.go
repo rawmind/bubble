@@ -311,3 +311,204 @@ func TestExportCmd_PropagatesExportChangesError(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "export failed")
 }
+
+func TestShellSharedResolvesSharedVMAndWritesBinding(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter, origExists := checkPreflight, newConfig, ensureVM, enterVMShell, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell, perProjectVMExists = origPreflight, origNewConfig, origEnsure, origEnter, origExists
+		sharedFlag = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return false, nil }
+
+	var ensuredName, enteredName, enteredCfgName string
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		ensuredName = name
+		return nil
+	}
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error {
+		enteredName = name
+		enteredCfgName = cfg.Name
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"shell", "--shared"})
+	require.NoError(t, err)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	expectedName, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+
+	require.Equal(t, "bubble-shared", ensuredName)
+	require.Equal(t, "bubble-shared", enteredName, "shell --shared must target the shared VM")
+	require.Equal(t, expectedName, enteredCfgName, "cfg.Name must stay the cwd-derived project key")
+
+	cfg, err := config.New(expectedName)
+	require.NoError(t, err)
+	b, ok, err := config.ReadBinding(cfg)
+	require.NoError(t, err)
+	require.True(t, ok, "a successful --shared shell must write binding.json")
+	require.Equal(t, config.BindingModeShared, b.Mode)
+	require.Equal(t, "bubble-shared", b.VM)
+}
+
+func TestShellFlaglessNoBindingUnchanged(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter, origExists := checkPreflight, newConfig, ensureVM, enterVMShell, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell, perProjectVMExists = origPreflight, origNewConfig, origEnsure, origEnter, origExists
+		sharedFlag = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return false, nil }
+
+	var ensuredName string
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		ensuredName = name
+		return nil
+	}
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error { return nil }
+
+	_, err := execRoot(t, []string{"shell"})
+	require.NoError(t, err)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	expectedName, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+
+	require.Equal(t, expectedName, ensuredName, "flagless shell must target the per-project VM")
+
+	cfg, err := config.New(expectedName)
+	require.NoError(t, err)
+	_, ok, err := config.ReadBinding(cfg)
+	require.NoError(t, err)
+	require.False(t, ok, "flagless shell with no binding must not write binding.json")
+}
+
+func TestShellFlaglessWithSharedBindingRefuses(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+		sharedFlag = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteBinding(cfg, config.Binding{VM: "bubble-shared", Mode: config.BindingModeShared}))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("ensureVM must not be called when a shared-bound project is run flagless")
+		return nil
+	}
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("enterVMShell must not be called when a shared-bound project is run flagless (D-06)")
+		return nil
+	}
+
+	_, err = execRoot(t, []string{"shell"})
+	require.Error(t, err, "flagless shell on a shared-bound project must refuse")
+}
+
+func TestExportAutoDetectsSharedBinding(t *testing.T) {
+	origPreflight, origNewConfig, origExport := checkPreflight, newConfig, exportChanges
+	t.Cleanup(func() {
+		checkPreflight, newConfig, exportChanges = origPreflight, origNewConfig, origExport
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteBinding(cfg, config.Binding{VM: "bubble-shared", Mode: config.BindingModeShared}))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+
+	var exportedName, exportedCfgName string
+	exportChanges = func(name string, cfg config.Config, projectDir string) error {
+		exportedName = name
+		exportedCfgName = cfg.Name
+		return nil
+	}
+
+	_, err = execRoot(t, []string{"export"})
+	require.NoError(t, err)
+
+	require.Equal(t, "bubble-shared", exportedName, "export must auto-target the shared VM for a shared-bound project")
+	require.Equal(t, name, exportedCfgName, "cfg must stay project-keyed")
+}
+
+func TestExportNoBindingPerProject(t *testing.T) {
+	origPreflight, origNewConfig, origExport := checkPreflight, newConfig, exportChanges
+	t.Cleanup(func() {
+		checkPreflight, newConfig, exportChanges = origPreflight, origNewConfig, origExport
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+
+	var exportedName string
+	exportChanges = func(name string, cfg config.Config, projectDir string) error {
+		exportedName = name
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"export"})
+	require.NoError(t, err)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	expectedName, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+
+	require.Equal(t, expectedName, exportedName, "export with no binding must target the per-project VM unchanged")
+}
+
+func TestShellSharedFilelessProjectEntersShell(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter, origExists := checkPreflight, newConfig, ensureVM, enterVMShell, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell, perProjectVMExists = origPreflight, origNewConfig, origEnsure, origEnter, origExists
+		sharedFlag = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return false, nil }
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+
+	var entered bool
+	enterVMShell = func(name string, cfg config.Config, projectDir string) error {
+		entered = true
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"shell", "--shared"})
+	require.NoError(t, err)
+	require.True(t, entered, "a file-less project run with --shared must still reach enterVMShell")
+}
