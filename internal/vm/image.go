@@ -24,11 +24,10 @@ const imageMarkerVersion = "v2-run-user"
 const runContractProbeScript = `fail=0
 if ! id -u %[1]s >/dev/null 2>&1; then echo MISSING_USER; fail=1; fi
 if ! su -s /bin/sh %[1]s -c 'test -w /home/%[1]s' >/dev/null 2>&1; then echo HOME_NOT_WRITABLE; fail=1; fi
-if ! su -s /bin/bash -l %[1]s -c 'command -v claude' >/dev/null 2>&1; then echo CLAUDE_NOT_FOUND; fail=1; fi
 exit $fail`
 
 func parseProbeFailures(out []byte) []string {
-	known := []string{"MISSING_USER", "HOME_NOT_WRITABLE", "CLAUDE_NOT_FOUND"}
+	known := []string{"MISSING_USER", "HOME_NOT_WRITABLE"}
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {
 		seen[strings.TrimSpace(line)] = true
@@ -63,10 +62,7 @@ func probeChecklistError(cfg config.Config, failures []string) error {
 	if fail["HOME_NOT_WRITABLE"] {
 		fmt.Fprintf(&b, "  - %s must exist and be writable by %s\n", home, user)
 	}
-	if fail["CLAUDE_NOT_FOUND"] {
-		fmt.Fprintf(&b, "  - 'claude' must be on PATH for %s\n", user)
-	}
-	fmt.Fprintf(&b, "bubble launches every sandbox as user %q with home %s and expects 'claude' on PATH.", user, home)
+	fmt.Fprintf(&b, "bubble launches every sandbox as user %q with home %s.", user, home)
 	return fmt.Errorf("%s", b.String())
 }
 

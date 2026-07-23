@@ -132,7 +132,7 @@ func TestBuildImage_ProbeFailureAbortsWithChecklist(t *testing.T) {
 		case strings.Contains(joined, "nerdctl build"):
 			return nil, nil
 		case strings.Contains(joined, "nerdctl run --rm bubble-agent sh -lc"):
-			return []byte("MISSING_USER\nCLAUDE_NOT_FOUND\n"), fakeExitError(1)
+			return []byte("MISSING_USER\nHOME_NOT_WRITABLE\n"), fakeExitError(1)
 		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
 			idCalled = true
 			return []byte("1001\n"), nil
@@ -145,19 +145,12 @@ func TestBuildImage_ProbeFailureAbortsWithChecklist(t *testing.T) {
 	err := buildImage("bubble-testimg-0000000000000000", cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), cfg.ContainerdUser)
-	require.Contains(t, err.Error(), "claude")
 	require.False(t, idCalled, "UID/GID discovery must not run after a probe failure")
 
 	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
 	require.True(t, os.IsNotExist(statErr), "marker must not be written when the probe fails")
 	_, cacheStatErr := os.Stat(cfg.RunUserIDsCachePath())
 	require.True(t, os.IsNotExist(cacheStatErr), "UID/GID cache must not be written when the probe fails")
-}
-
-func TestProbe_ClaudeCheckUsesLoginShellSoImagePATHIsHonored(t *testing.T) {
-	require.Contains(t, runContractProbeScript, "command -v claude")
-	require.Contains(t, runContractProbeScript, "su -s /bin/bash -l",
-		"the claude check must run in a login shell (matching the sandbox's `bash -l`) so the image's login PATH (e.g. ~/.local/bin via ~/.profile) is honored; a bare `su -s /bin/sh` resets PATH and false-reports CLAUDE_NOT_FOUND on images where claude is reachable in the real session")
 }
 
 func TestBuildImage_RebuildRefreshesRunUserCache(t *testing.T) {
