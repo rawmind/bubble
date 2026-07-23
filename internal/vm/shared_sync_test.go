@@ -76,6 +76,124 @@ func TestSharedSyncUsesRsyncPushWithTransport(t *testing.T) {
 		"staged ssh.config must live under the space-free SandboxDir")
 }
 
+func captureSharedSyncDest(t *testing.T, cfg config.Config, projectDir string) []string {
+	t.Helper()
+	origExec := runShellExec
+	origPush := runRsyncPush
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runRsyncPush = origPush
+	})
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME" {
+			return []byte("/home/lima\n"), nil
+		}
+		return []byte(""), nil
+	}
+	var captured []string
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		captured = args
+		return []byte(""), nil
+	}
+
+	require.NoError(t, syncWorkspace(SharedVMName, cfg, projectDir))
+	return captured
+}
+
+func TestSharedSyncDestIsPerProjectSubdir(t *testing.T) {
+	stageFakeLimaSSHConfig(t, SharedVMName)
+	cfgA := sharedSyncTestConfig(t, "bubble-alpha-1111111111111111")
+	cfgB := sharedSyncTestConfig(t, "bubble-beta-2222222222222222")
+
+	argsA := captureSharedSyncDest(t, cfgA, t.TempDir())
+	argsB := captureSharedSyncDest(t, cfgB, t.TempDir())
+
+	destA := argsA[len(argsA)-1]
+	destB := argsB[len(argsB)-1]
+
+	require.Equal(t, "lima-"+SharedVMName+":/home/lima/workspace/bubble-alpha-1111111111111111/", destA)
+	require.Equal(t, "lima-"+SharedVMName+":/home/lima/workspace/bubble-beta-2222222222222222/", destB)
+	require.NotEqual(t, destA, destB, "distinct projects must never share a workspace dest")
+}
+
+func TestSharedSyncPreservesFiltersAndDelete(t *testing.T) {
+	stageFakeLimaSSHConfig(t, SharedVMName)
+	cfg := sharedSyncTestConfig(t, "bubble-alpha-1111111111111111")
+
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, BubbleIgnoreFileName), []byte("node_modules/\n!keep.txt\n"), 0o644))
+
+	args := captureSharedSyncDest(t, cfg, projectDir)
+
+	require.Contains(t, args, "--delete")
+	require.Contains(t, args, "--delete-excluded")
+	require.Contains(t, args, "--exclude")
+	require.Contains(t, args, "node_modules/")
+	require.Contains(t, args, "--include")
+	require.Contains(t, args, "keep.txt")
+}
+
+func TestSharedSyncNoVMLifecycleCalls(t *testing.T) {
+	origCreate := runCreate
+	origStart := runStart
+	t.Cleanup(func() {
+		runCreate = origCreate
+		runStart = origStart
+	})
+
+	createCalls := 0
+	startCalls := 0
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
+		createCalls++
+		return []byte(""), nil
+	}
+	runStart = func(name, timeout string) ([]byte, error) {
+		startCalls++
+		return []byte(""), nil
+	}
+
+	stageFakeLimaSSHConfig(t, SharedVMName)
+	cfg := sharedSyncTestConfig(t, "bubble-alpha-1111111111111111")
+	_ = captureSharedSyncDest(t, cfg, t.TempDir())
+
+	require.Equal(t, 0, createCalls, "shared sync must not create a VM")
+	require.Equal(t, 0, startCalls, "shared sync must not start a VM")
+}
+
+func TestSharedSyncEmptyProjectCreatesWorkspace(t *testing.T) {
+	origExec := runShellExec
+	origPush := runRsyncPush
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runRsyncPush = origPush
+	})
+
+	stageFakeLimaSSHConfig(t, SharedVMName)
+	cfg := sharedSyncTestConfig(t, "bubble-alpha-1111111111111111")
+
+	var mkdirDest string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/lima\n"), nil
+		case len(args) >= 3 && args[0] == "mkdir" && args[1] == "-p":
+			mkdirDest = args[2]
+			return []byte(""), nil
+		default:
+			return []byte(""), nil
+		}
+	}
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		return []byte(""), nil
+	}
+
+	err := syncWorkspace(SharedVMName, cfg, t.TempDir())
+	require.NoError(t, err)
+	require.Equal(t, "/home/lima/workspace/bubble-alpha-1111111111111111", mkdirDest,
+		"the per-project workspace subdir must be created even with no files to push")
+}
+
 func TestDefaultSyncDoesNotUseRsyncPush(t *testing.T) {
 	origExec := runShellExec
 	origPush := runRsyncPush
