@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -131,6 +132,26 @@ func buildRsyncArgs(ignoreMatcher IgnoreMatcher, source, dest string) []string {
 	args = append(args, source, dest)
 	slog.Debug("rsync args", "args", args)
 	return args
+}
+
+func stageSSHConfig(cfg config.Config, vmName string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
+	}
+	src := filepath.Join(home, ".lima", vmName, "ssh.config")
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", fmt.Errorf("bubble: error: could not read Lima ssh config %q: %w", src, err)
+	}
+	if err := os.MkdirAll(cfg.SandboxDir, 0o755); err != nil {
+		return "", fmt.Errorf("bubble: error: could not stage Lima ssh config: %w", err)
+	}
+	staged := filepath.Join(cfg.SandboxDir, "ssh.config")
+	if err := os.WriteFile(staged, data, 0o644); err != nil {
+		return "", fmt.Errorf("bubble: error: could not stage Lima ssh config: %w", err)
+	}
+	return staged, nil
 }
 
 func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
