@@ -512,3 +512,105 @@ func TestShellSharedFilelessProjectEntersShell(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, entered, "a file-less project run with --shared must still reach enterVMShell")
 }
+
+func TestDestroyFlaglessNeverTouchesSharedVM(t *testing.T) {
+	origPreflight, origNewConfig, origDestroyVM, origDestroyShared, origLive, origExists := checkPreflight, newConfig, destroyVM, destroyShared, listLiveSessions, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, destroyVM, destroyShared, listLiveSessions, perProjectVMExists = origPreflight, origNewConfig, origDestroyVM, origDestroyShared, origLive, origExists
+		destroySharedFlag = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return true, nil }
+	destroyShared = func(confirmed bool) error {
+		t.Fatal("flagless destroy must never invoke DestroyShared")
+		return nil
+	}
+	listLiveSessions = func(vmName string) ([]string, error) {
+		t.Fatal("flagless destroy must never enumerate shared sessions")
+		return nil, nil
+	}
+
+	var destroyedName string
+	destroyVM = func(name string) error {
+		destroyedName = name
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"destroy"})
+	require.NoError(t, err)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	expectedName, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+
+	require.Equal(t, expectedName, destroyedName, "flagless destroy must target the per-project VM")
+	require.NotEqual(t, "bubble-shared", destroyedName, "flagless destroy must never target bubble-shared")
+}
+
+func TestDestroySharedRefusesLiveSession(t *testing.T) {
+	origPreflight, origNewConfig, origDestroyVM, origDestroyShared, origLive := checkPreflight, newConfig, destroyVM, destroyShared, listLiveSessions
+	t.Cleanup(func() {
+		checkPreflight, newConfig, destroyVM, destroyShared, listLiveSessions = origPreflight, origNewConfig, origDestroyVM, origDestroyShared, origLive
+		destroySharedFlag = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	listLiveSessions = func(vmName string) ([]string, error) {
+		require.Equal(t, "bubble-shared", vmName)
+		return []string{"proj-a"}, nil
+	}
+	destroyVM = func(name string) error {
+		t.Fatal("destroy --shared must never call DestroyVM")
+		return nil
+	}
+	destroyShared = func(confirmed bool) error {
+		t.Fatal("destroy --shared must not destroy while a session is live")
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"destroy", "--shared"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "proj-a")
+}
+
+func TestDestroyFlaglessSharedOnlyProjectDestroysNothing(t *testing.T) {
+	origPreflight, origNewConfig, origDestroyVM, origDestroyShared, origLive, origExists := checkPreflight, newConfig, destroyVM, destroyShared, listLiveSessions, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, destroyVM, destroyShared, listLiveSessions, perProjectVMExists = origPreflight, origNewConfig, origDestroyVM, origDestroyShared, origLive, origExists
+		destroySharedFlag = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteBinding(cfg, config.Binding{VM: "bubble-shared", Mode: config.BindingModeShared}))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return false, nil }
+	destroyVM = func(name string) error {
+		t.Fatal("a flagless destroy on a shared-only project must destroy nothing (D-09)")
+		return nil
+	}
+	destroyShared = func(confirmed bool) error {
+		t.Fatal("a flagless destroy must never invoke DestroyShared (D-09)")
+		return nil
+	}
+
+	out, err := execRoot(t, []string{"destroy"})
+	require.NoError(t, err)
+	_ = out
+}
