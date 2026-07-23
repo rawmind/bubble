@@ -24,7 +24,7 @@ const imageMarkerVersion = "v2-run-user"
 const runContractProbeScript = `fail=0
 if ! id -u %[1]s >/dev/null 2>&1; then echo MISSING_USER; fail=1; fi
 if ! su -s /bin/sh %[1]s -c 'test -w /home/%[1]s' >/dev/null 2>&1; then echo HOME_NOT_WRITABLE; fail=1; fi
-if ! su -s /bin/sh %[1]s -c 'command -v claude' >/dev/null 2>&1; then echo CLAUDE_NOT_FOUND; fail=1; fi
+if ! su -s /bin/bash -l %[1]s -c 'command -v claude' >/dev/null 2>&1; then echo CLAUDE_NOT_FOUND; fail=1; fi
 exit $fail`
 
 func parseProbeFailures(out []byte) []string {

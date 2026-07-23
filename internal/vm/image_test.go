@@ -154,6 +154,12 @@ func TestBuildImage_ProbeFailureAbortsWithChecklist(t *testing.T) {
 	require.True(t, os.IsNotExist(cacheStatErr), "UID/GID cache must not be written when the probe fails")
 }
 
+func TestProbe_ClaudeCheckUsesLoginShellSoImagePATHIsHonored(t *testing.T) {
+	require.Contains(t, runContractProbeScript, "command -v claude")
+	require.Contains(t, runContractProbeScript, "su -s /bin/bash -l",
+		"the claude check must run in a login shell (matching the sandbox's `bash -l`) so the image's login PATH (e.g. ~/.local/bin via ~/.profile) is honored; a bare `su -s /bin/sh` resets PATH and false-reports CLAUDE_NOT_FOUND on images where claude is reachable in the real session")
+}
+
 func TestBuildImage_RebuildRefreshesRunUserCache(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
