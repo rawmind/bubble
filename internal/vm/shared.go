@@ -2,6 +2,8 @@ package vm
 
 import "bubble/internal/config"
 
+const SharedVMName = "bubble-shared"
+
 func sharedMode(vmName string, cfg config.Config) bool {
 	return vmName != cfg.Name
 }
