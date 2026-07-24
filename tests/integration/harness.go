@@ -59,10 +59,49 @@ func runBubble(t *testing.T, bin, projectDir string, args ...string) (string, er
 }
 
 
-func enterShell(t *testing.T, bin, projectDir, script string) string {
+func destroySharedBestEffort(t *testing.T, bin, projectDir string) {
 	t.Helper()
 
-	cmd := exec.Command(bin, "shell")
+	cmd := exec.Command(bin, "destroy", "--shared")
+	cmd.Dir = projectDir
+	cmd.Env = os.Environ()
+	cmd.Stdin = strings.NewReader("y\n")
+
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+
+	if err := cmd.Start(); err != nil {
+		t.Logf("teardown: could not start bubble destroy --shared: %v", err)
+		return
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	select {
+	case err := <-done:
+		t.Logf("teardown: bubble destroy --shared (err=%v): %s", err, strings.TrimSpace(buf.String()))
+	case <-time.After(exportTimeout):
+		_ = cmd.Process.Kill()
+		t.Logf("teardown: bubble destroy --shared timed out after %s: %s", exportTimeout, strings.TrimSpace(buf.String()))
+	}
+}
+
+func enterShell(t *testing.T, bin, projectDir, script string) string {
+	t.Helper()
+	return enterShellWithArgs(t, bin, projectDir, script)
+}
+
+func enterSharedShell(t *testing.T, bin, projectDir, script string) string {
+	t.Helper()
+	return enterShellWithArgs(t, bin, projectDir, script, "--shared")
+}
+
+func enterShellWithArgs(t *testing.T, bin, projectDir, script string, extraArgs ...string) string {
+	t.Helper()
+
+	cmd := exec.Command(bin, append([]string{"shell"}, extraArgs...)...)
 	cmd.Dir = projectDir
 	cmd.Env = os.Environ()
 

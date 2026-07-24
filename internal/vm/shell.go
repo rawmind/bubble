@@ -180,9 +180,9 @@ func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 		}
 		built := buildRsyncArgs(ignoreMatcher, projectDir+"/", "lima-"+vmName+":"+workspaceDest+"/")[1:]
 		split := len(built) - 2
-		rsyncArgs := make([]string, 0, len(built)+2)
+		rsyncArgs := make([]string, 0, len(built)+3)
 		rsyncArgs = append(rsyncArgs, built[:split]...)
-		rsyncArgs = append(rsyncArgs, "-e", "ssh -F "+stagedPath)
+		rsyncArgs = append(rsyncArgs, "-e", "ssh -F "+stagedPath, "--rsync-path=sudo rsync")
 		rsyncArgs = append(rsyncArgs, built[split:]...)
 		if out, err := runRsyncPush(rsyncArgs...); err != nil {
 			return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)

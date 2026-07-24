@@ -194,6 +194,61 @@ func TestSharedSyncEmptyProjectCreatesWorkspace(t *testing.T) {
 		"the per-project workspace subdir must be created even with no files to push")
 }
 
+func TestSharedSyncRunsReceivingRsyncAsRoot(t *testing.T) {
+	stageFakeLimaSSHConfig(t, SharedVMName)
+	cfg := sharedSyncTestConfig(t, "bubble-alpha-1111111111111111")
+
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, BubbleIgnoreFileName), []byte("node_modules/\n!keep.txt\n"), 0o644))
+
+	args := captureSharedSyncDest(t, cfg, projectDir)
+
+	require.Contains(t, args, "--rsync-path=sudo rsync",
+		"shared mode must run the receiving rsync as root so it can set times/attrs on container-uid-owned files")
+
+	require.Contains(t, args, "--delete")
+	require.Contains(t, args, "--delete-excluded")
+	require.Contains(t, args, "--exclude")
+	require.Contains(t, args, "node_modules/")
+	require.Contains(t, args, "--include")
+	require.Contains(t, args, "keep.txt")
+
+	rpIdx := indexOf(args, "--rsync-path=sudo rsync")
+	require.Less(t, rpIdx, len(args)-2, "--rsync-path must precede the source and dest operands")
+}
+
+func TestDefaultSyncDoesNotUseRsyncPathOverride(t *testing.T) {
+	origExec := runShellExec
+	origPush := runRsyncPush
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runRsyncPush = origPush
+	})
+
+	cfg := sharedSyncTestConfig(t, "bubble-default-2222222222222222")
+
+	var inVMRsyncArgs []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/lima\n"), nil
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
+			inVMRsyncArgs = args
+			return []byte(""), nil
+		default:
+			return []byte(""), nil
+		}
+	}
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		t.Fatal("default mode must not call runRsyncPush")
+		return nil, nil
+	}
+
+	require.NoError(t, syncWorkspace(cfg.Name, cfg, t.TempDir()))
+	require.NotContains(t, inVMRsyncArgs, "--rsync-path=sudo rsync",
+		"default mode already runs rsync as root in-VM and must stay behaviorally identical")
+}
+
 func TestDefaultSyncDoesNotUseRsyncPush(t *testing.T) {
 	origExec := runShellExec
 	origPush := runRsyncPush
