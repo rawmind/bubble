@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"text/tabwriter"
@@ -18,6 +22,7 @@ var inspectVM = vm.InspectInstance
 var imageMarkerCur = vm.ImageMarkerIsCurrent
 var imageExists = vm.ImageExists
 var isProvisioned = vm.IsProvisioned
+var sessionContainerLogs = vm.SessionContainerLogs
 
 var statusLogFlag bool
 
@@ -125,8 +130,53 @@ a read-only tail of the VM console and this project's container logs.`,
 			}
 		}
 
+		if statusLogFlag {
+			printLogs(out, cfg, vmName, inst.State)
+		}
+
 		return nil
 	},
+}
+
+func printLogs(out io.Writer, cfg config.Config, vmName, state string) {
+	for _, p := range []string{cfg.LogFilePath(), filepath.Join(cfg.SandboxDir, "setup.log")} {
+		printHostLog(out, p, 0)
+	}
+
+	if state != "running" {
+		return
+	}
+
+	if home, err := os.UserHomeDir(); err == nil {
+		printHostLog(out, filepath.Join(home, ".lima", vmName, "serialv.log"), 200)
+	}
+
+	if logs, err := sessionContainerLogs(vmName, cfg.Name); err == nil && len(logs) > 0 {
+		fmt.Fprintf(out, "\n=== container logs (bubble.session=%s) ===\n%s", cfg.Name, tailLines(logs, 200))
+	}
+}
+
+func printHostLog(out io.Writer, path string, tail int) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bubble: warning: could not read %s: %v\n", path, err)
+		return
+	}
+	if tail > 0 {
+		data = tailLines(data, tail)
+	}
+	fmt.Fprintf(out, "\n=== %s ===\n%s", path, data)
+}
+
+func tailLines(data []byte, n int) []byte {
+	lines := bytes.Split(data, []byte("\n"))
+	if len(lines) <= n {
+		return data
+	}
+	return bytes.Join(lines[len(lines)-n:], []byte("\n"))
 }
 
 func yesNo(b bool) string {

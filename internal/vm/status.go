@@ -70,6 +70,22 @@ func IsProvisioned(name string) (bool, error) {
 	return checkSentinel(name)
 }
 
+func SessionContainerLogs(vmName, sessionLabel string) ([]byte, error) {
+	idOut, err := runShellExec(vmName, "sudo", "nerdctl", "ps", "--filter", "label=bubble.session="+sessionLabel, "--format", "{{.ID}}")
+	if err != nil {
+		return nil, subprocess.WrapExitError("Failed to find live session container", idOut, err)
+	}
+	id := strings.TrimSpace(string(idOut))
+	if id == "" {
+		return nil, nil
+	}
+	logsOut, err := runShellExec(vmName, "sudo", "nerdctl", "logs", id)
+	if err != nil {
+		return nil, subprocess.WrapExitError("Failed to read session container logs", logsOut, err)
+	}
+	return logsOut, nil
+}
+
 func formatCPUs(n int) string {
 	if n <= 0 {
 		return "unknown"
