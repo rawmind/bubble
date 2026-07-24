@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -731,6 +732,67 @@ func TestEnsure_ColdStartNoticeVisibleAtErrorLevel(t *testing.T) {
 
 	require.NoError(t, ensureErr)
 	require.Contains(t, string(out), "bubble: creating and provisioning", "the cold-start notice must survive at BUBBLE_LOG_LEVEL=error because it bypasses slog")
+}
+
+func TestSetupLog_OpenPermsTruncate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sandbox")
+	path := filepath.Join(dir, "setup.log")
+
+	f, err := openTruncLog(path)
+	require.NoError(t, err)
+	_, err = f.Write([]byte("stale-content"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	di, err := os.Stat(dir)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o700), di.Mode().Perm())
+
+	f2, err := openTruncLog(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f2.Close() })
+
+	fi, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Empty(t, content, "O_TRUNC must wipe pre-existing content on each cold start")
+}
+
+func TestEnsure_ColdStartPartialLogOnFailure(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) { return nil, nil }
+	runStart = func(name, timeout string) ([]byte, error) {
+		if setupSink != nil {
+			_, _ = setupSink.Write([]byte("partial-provision-output"))
+		}
+		return nil, errors.New("start boom")
+	}
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	require.Error(t, err)
+
+	content, readErr := os.ReadFile(cfg.SetupLogPath())
+	require.NoError(t, readErr)
+	require.Contains(t, string(content), "partial-provision-output", "partial transcript must survive on disk when provisioning fails")
+}
+
+func TestEnsure_StartFailureNamesSetupLogPath(t *testing.T) {
+	restoreEnsureVars(t)
+
+	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
+	runCreate = func(name string, yamlDoc []byte) ([]byte, error) { return nil, nil }
+	runStart = func(name, timeout string) ([]byte, error) { return nil, errors.New("start boom") }
+
+	cfg := ensureTestConfig(t)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), cfg.SetupLogPath())
 }
 
 func fakeExitError(code int) *exec.ExitError {
