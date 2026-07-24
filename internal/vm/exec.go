@@ -3,6 +3,7 @@ package vm
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"os/exec"
 	"time"
@@ -10,19 +11,33 @@ import (
 
 const defaultSubprocessTimeout = 8 * time.Minute
 
+var setupSink io.Writer
+
+func runStreaming(cmd *exec.Cmd, sink io.Writer) ([]byte, error) {
+	var buf bytes.Buffer
+	var w io.Writer = &buf
+	if sink != nil {
+		w = io.MultiWriter(sink, &buf)
+	}
+	cmd.Stdout = w
+	cmd.Stderr = w
+	err := cmd.Run()
+	return buf.Bytes(), err
+}
+
 var runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "limactl", "create", "-y", "--name="+name, "-")
 	cmd.Stdin = bytes.NewReader(yamlDoc)
 	slog.Debug("exec", "argv", cmd.Args)
-	return cmd.CombinedOutput()
+	return runStreaming(cmd, setupSink)
 }
 
 var runStart = func(name string, timeout string) ([]byte, error) {
 	cmd := exec.Command("limactl", "start", "--timeout", timeout, name)
 	slog.Debug("exec", "argv", cmd.Args)
-	return cmd.CombinedOutput()
+	return runStreaming(cmd, setupSink)
 }
 
 var runShellExec = func(name string, args ...string) ([]byte, error) {
