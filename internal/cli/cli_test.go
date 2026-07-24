@@ -14,6 +14,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/vm"
 )
 
 var sandboxNameRe = regexp.MustCompile(`bubble-[a-z0-9-]+-[0-9a-f]{16}`)
@@ -613,4 +614,174 @@ func TestDestroyFlaglessSharedOnlyProjectDestroysNothing(t *testing.T) {
 	out, err := execRoot(t, []string{"destroy"})
 	require.NoError(t, err)
 	_ = out
+}
+
+func TestStatus_NonRunningExitsZeroAndSkipsInVMSeams(t *testing.T) {
+	for _, state := range []string{"nonexistent", "stopped"} {
+		t.Run(state, func(t *testing.T) {
+			origPreflight, origNewConfig, origInspect, origLive, origImg, origProv, origMarker, origExists := checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists
+			t.Cleanup(func() {
+				checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists = origPreflight, origNewConfig, origInspect, origLive, origImg, origProv, origMarker, origExists
+			})
+
+			t.Setenv("HOME", t.TempDir())
+
+			checkPreflight = func() error { return nil }
+			newConfig = config.New
+			perProjectVMExists = func(name string) (bool, error) { return false, nil }
+			inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: state}, nil }
+			listLiveSessions = func(vmName string) ([]string, error) {
+				t.Fatal("listLiveSessions must not be called when the VM is not running")
+				return nil, nil
+			}
+			imageExists = func(vmName string, cfg config.Config) (bool, error) {
+				t.Fatal("imageExists must not be called when the VM is not running")
+				return false, nil
+			}
+			isProvisioned = func(name string) (bool, error) {
+				t.Fatal("isProvisioned must not be called when the VM is not running")
+				return false, nil
+			}
+			imageMarkerCur = func(cfg config.Config) (bool, error) {
+				t.Fatal("imageMarkerCur must not be called when the VM is not running")
+				return false, nil
+			}
+
+			out, err := execRoot(t, []string{"status"})
+			require.NoError(t, err)
+			require.Contains(t, out, state)
+		})
+	}
+}
+
+func TestStatus_RunningExitsZero(t *testing.T) {
+	origPreflight, origNewConfig, origInspect, origLive, origImg, origProv, origMarker, origExists := checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists = origPreflight, origNewConfig, origInspect, origLive, origImg, origProv, origMarker, origExists
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return false, nil }
+	inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "running", CPUs: "12"}, nil }
+	listLiveSessions = func(vmName string) ([]string, error) { return nil, nil }
+	imageExists = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
+	isProvisioned = func(name string) (bool, error) { return true, nil }
+	imageMarkerCur = func(cfg config.Config) (bool, error) { return true, nil }
+
+	out, err := execRoot(t, []string{"status"})
+	require.NoError(t, err)
+	require.Contains(t, out, "running")
+}
+
+func TestStatus_ModeLabelSharedVsPerProject(t *testing.T) {
+	t.Run("shared binding", func(t *testing.T) {
+		origPreflight, origNewConfig, origInspect, origExists := checkPreflight, newConfig, inspectVM, perProjectVMExists
+		t.Cleanup(func() {
+			checkPreflight, newConfig, inspectVM, perProjectVMExists = origPreflight, origNewConfig, origInspect, origExists
+		})
+
+		t.Setenv("HOME", t.TempDir())
+
+		cwd, err := os.Getwd()
+		require.NoError(t, err)
+		name, err := naming.NameWithPostfix(cwd)
+		require.NoError(t, err)
+		cfg, err := config.New(name)
+		require.NoError(t, err)
+		require.NoError(t, config.WriteBinding(cfg, config.Binding{VM: "bubble-shared", Mode: config.BindingModeShared}))
+
+		checkPreflight = func() error { return nil }
+		newConfig = config.New
+		perProjectVMExists = func(name string) (bool, error) { return false, nil }
+		inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "stopped"}, nil }
+
+		out, err := execRoot(t, []string{"status"})
+		require.NoError(t, err)
+		require.Contains(t, out, "shared")
+		require.Contains(t, out, "bubble-shared")
+	})
+
+	t.Run("absent binding", func(t *testing.T) {
+		origPreflight, origNewConfig, origInspect := checkPreflight, newConfig, inspectVM
+		t.Cleanup(func() {
+			checkPreflight, newConfig, inspectVM = origPreflight, origNewConfig, origInspect
+		})
+
+		t.Setenv("HOME", t.TempDir())
+
+		cwd, err := os.Getwd()
+		require.NoError(t, err)
+		expectedName, err := naming.NameWithPostfix(cwd)
+		require.NoError(t, err)
+
+		checkPreflight = func() error { return nil }
+		newConfig = config.New
+		inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "nonexistent"}, nil }
+
+		out, err := execRoot(t, []string{"status"})
+		require.NoError(t, err)
+		require.Contains(t, out, "per-project")
+		require.Contains(t, out, expectedName)
+	})
+}
+
+func TestStatus_OrphanNoteInSharedMode(t *testing.T) {
+	origPreflight, origNewConfig, origInspect, origExists := checkPreflight, newConfig, inspectVM, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, inspectVM, perProjectVMExists = origPreflight, origNewConfig, origInspect, origExists
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteBinding(cfg, config.Binding{VM: "bubble-shared", Mode: config.BindingModeShared}))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "stopped"}, nil }
+	perProjectVMExists = func(name string) (bool, error) { return true, nil }
+
+	out, err := execRoot(t, []string{"status"})
+	require.NoError(t, err)
+	require.Contains(t, out, "still exists")
+}
+
+func TestStatus_SharedSessionCountAndOwnContainer(t *testing.T) {
+	origPreflight, origNewConfig, origInspect, origLive, origImg, origProv, origMarker, origExists := checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists = origPreflight, origNewConfig, origInspect, origLive, origImg, origProv, origMarker, origExists
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteBinding(cfg, config.Binding{VM: "bubble-shared", Mode: config.BindingModeShared}))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return false, nil }
+	inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "running"}, nil }
+	isProvisioned = func(name string) (bool, error) { return false, nil }
+	imageMarkerCur = func(cfg config.Config) (bool, error) { return false, nil }
+	imageExists = func(vmName string, cfg config.Config) (bool, error) { return false, nil }
+	listLiveSessions = func(vmName string) ([]string, error) { return []string{name, "bubble-other-0000000000000000"}, nil }
+
+	out, err := execRoot(t, []string{"status"})
+	require.NoError(t, err)
+	require.Contains(t, out, "Shared live sessions")
+	require.Contains(t, out, "2")
+	require.Contains(t, out, "yes")
 }
