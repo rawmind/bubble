@@ -37,4 +37,5 @@ func init() {
 	rootCmd.AddCommand(shellCmd)
 	rootCmd.AddCommand(exportCmd)
 	rootCmd.AddCommand(destroyCmd)
+	rootCmd.AddCommand(statusCmd)
 }
