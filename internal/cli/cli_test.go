@@ -891,3 +891,15 @@ func TestStatus_LogContainerTailOnlyWhenRunning(t *testing.T) {
 		require.Contains(t, out, "CONTAINER_TAIL_MARKER")
 	})
 }
+
+func TestSanitizeConsole_StripsTerminalControlSequences(t *testing.T) {
+	raw := []byte("Ubuntu 26.04 LTS\r\nlima login: \x1b[22;1R\x1b[22;94R\x1b]0;title\x07\x1bPq6E616D65\x1b\\ok\n")
+	got := string(sanitizeConsole(raw))
+
+	require.NotContains(t, got, "\x1b", "no raw ESC bytes may survive (they corrupt the terminal)")
+	require.NotContains(t, got, "\r", "carriage returns from the serial console are stripped")
+	require.NotContains(t, got, "[22;1R", "cursor-position-report CSI sequences are stripped")
+	require.Contains(t, got, "Ubuntu 26.04 LTS", "printable content is preserved")
+	require.Contains(t, got, "lima login:", "printable content is preserved")
+	require.Contains(t, got, "ok", "printable content after escape sequences is preserved")
+}

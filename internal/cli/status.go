@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"text/tabwriter"
@@ -140,7 +141,7 @@ a read-only tail of the VM console and this project's container logs.`,
 
 func printLogs(out io.Writer, cfg config.Config, vmName, state string) {
 	for _, p := range []string{cfg.LogFilePath(), filepath.Join(cfg.SandboxDir, "setup.log")} {
-		printHostLog(out, p, 0)
+		printHostLog(out, p, 0, false)
 	}
 
 	if state != "running" {
@@ -148,15 +149,15 @@ func printLogs(out io.Writer, cfg config.Config, vmName, state string) {
 	}
 
 	if home, err := os.UserHomeDir(); err == nil {
-		printHostLog(out, filepath.Join(home, ".lima", vmName, "serialv.log"), 200)
+		printHostLog(out, filepath.Join(home, ".lima", vmName, "serialv.log"), 200, true)
 	}
 
 	if logs, err := sessionContainerLogs(vmName, cfg.Name); err == nil && len(logs) > 0 {
-		fmt.Fprintf(out, "\n=== container logs (bubble.session=%s) ===\n%s", cfg.Name, tailLines(logs, 200))
+		fmt.Fprintf(out, "\n=== container logs (bubble.session=%s) ===\n%s", cfg.Name, sanitizeConsole(tailLines(logs, 200)))
 	}
 }
 
-func printHostLog(out io.Writer, path string, tail int) {
+func printHostLog(out io.Writer, path string, tail int, sanitize bool) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return
@@ -168,7 +169,23 @@ func printHostLog(out io.Writer, path string, tail int) {
 	if tail > 0 {
 		data = tailLines(data, tail)
 	}
+	if sanitize {
+		data = sanitizeConsole(data)
+	}
 	fmt.Fprintf(out, "\n=== %s ===\n%s", path, data)
+}
+
+var consoleEscape = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
+
+func sanitizeConsole(data []byte) []byte {
+	data = consoleEscape.ReplaceAll(data, nil)
+	out := make([]byte, 0, len(data))
+	for _, b := range data {
+		if b == '\n' || b == '\t' || (b >= 0x20 && b != 0x7f) {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 func tailLines(data []byte, n int) []byte {
