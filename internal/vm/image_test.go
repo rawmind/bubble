@@ -90,6 +90,94 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	require.Equal(t, expectedHash, strings.SplitN(string(markerContents), "\n", 2)[0])
 }
 
+func TestBuildImage_WritesBuildLog(t *testing.T) {
+	t.Run("success writes transcript at 0600", func(t *testing.T) {
+		origShell, origCopy := runShellExec, runCopy
+		t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+		cfg := testConfig(t)
+		const transcript = "STEP 1/5 FROM debian\nSTEP 5/5 done\n"
+
+		runShellExec = func(name string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "nerdctl build"):
+				return []byte(transcript), nil
+			case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+				return []byte("1001\n"), nil
+			default:
+				return nil, nil
+			}
+		}
+		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+		require.NoError(t, buildImage("bubble-testimg-0000000000000000", cfg))
+
+		info, statErr := os.Stat(cfg.BuildLogPath())
+		require.NoError(t, statErr, "build.log must exist after a successful build")
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "build.log must be 0600")
+
+		got, readErr := os.ReadFile(cfg.BuildLogPath())
+		require.NoError(t, readErr)
+		require.Equal(t, transcript, string(got), "build.log must hold exactly the nerdctl build transcript")
+	})
+
+	t.Run("failure still writes transcript and error names the path", func(t *testing.T) {
+		origShell, origCopy := runShellExec, runCopy
+		t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+		cfg := testConfig(t)
+		const partial = "STEP 1/5 FROM debian\nerror: build failed midway\n"
+
+		runShellExec = func(name string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "nerdctl build") {
+				return []byte(partial), fakeExitError(1)
+			}
+			return nil, nil
+		}
+		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+		err := buildImage("bubble-testimg-0000000000000000", cfg)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), cfg.BuildLogPath(), "the build failure error must name the build.log path")
+
+		got, readErr := os.ReadFile(cfg.BuildLogPath())
+		require.NoError(t, readErr, "build.log must still be written on a failed build")
+		require.Equal(t, partial, string(got), "build.log must hold the partial transcript from the failed build")
+	})
+
+	t.Run("truncates on rebuild", func(t *testing.T) {
+		origShell, origCopy := runShellExec, runCopy
+		t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+		cfg := testConfig(t)
+		transcript := "first build transcript\n"
+
+		runShellExec = func(name string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "nerdctl build"):
+				return []byte(transcript), nil
+			case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+				return []byte("1001\n"), nil
+			default:
+				return nil, nil
+			}
+		}
+		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+		require.NoError(t, buildImage("bubble-testimg-0000000000000000", cfg))
+
+		transcript = "second build transcript\n"
+		require.NoError(t, buildImage("bubble-testimg-0000000000000000", cfg))
+
+		got, readErr := os.ReadFile(cfg.BuildLogPath())
+		require.NoError(t, readErr)
+		require.Equal(t, "second build transcript\n", string(got), "build.log must be truncated per build attempt, not appended")
+	})
+}
+
 func TestBuildImage_SharedModeStagesPerProjectContext(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
