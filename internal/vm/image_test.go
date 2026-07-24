@@ -90,6 +90,78 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	require.Equal(t, expectedHash, strings.SplitN(string(markerContents), "\n", 2)[0])
 }
 
+func TestBuildImage_SharedModeStagesPerProjectContext(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	capture := func(projectName string) (mkdirCmd, copyDest, buildContext string) {
+		cfg, err := config.New(projectName)
+		require.NoError(t, err)
+
+		runShellExec = func(name string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "mkdir -p"):
+				mkdirCmd = joined
+			case strings.Contains(joined, "nerdctl build"):
+				buildContext = args[len(args)-1]
+			case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+				return []byte("1001\n"), nil
+			}
+			return nil, nil
+		}
+		runCopy = func(src, dst string) ([]byte, error) {
+			copyDest = dst
+			return nil, nil
+		}
+
+		require.NoError(t, buildImage(SharedVMName, cfg))
+		return mkdirCmd, copyDest, buildContext
+	}
+
+	mkdirA, copyA, ctxA := capture("bubble-proja-1111111111111111")
+	mkdirB, copyB, ctxB := capture("bubble-projb-2222222222222222")
+
+	require.Equal(t, "/tmp/bubble-proja-1111111111111111", ctxA, "shared-mode build context must be keyed by the per-project image tag")
+	require.Equal(t, "/tmp/bubble-projb-2222222222222222", ctxB)
+	require.NotEqual(t, ctxA, ctxB, "two projects building in the shared VM must use distinct build-context dirs")
+
+	require.Equal(t, SharedVMName+":/tmp/bubble-proja-1111111111111111/Dockerfile", copyA)
+	require.Equal(t, SharedVMName+":/tmp/bubble-projb-2222222222222222/Dockerfile", copyB)
+	require.NotEqual(t, copyA, copyB, "each project must stage its Dockerfile to its own per-project destination")
+
+	require.Contains(t, mkdirA, "/tmp/bubble-proja-1111111111111111")
+	require.Contains(t, mkdirB, "/tmp/bubble-projb-2222222222222222")
+	require.NotContains(t, ctxA, "/tmp/bubble-agent", "shared-mode must not fall back to the shared singleton context")
+	require.NotContains(t, ctxB, "/tmp/bubble-agent")
+}
+
+func TestBuildImage_CleansUpStagingDirAfterBuild(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+
+	var cleaned bool
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "rm -rf /tmp/bubble-agent"):
+			cleaned = true
+		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+			return []byte("1001\n"), nil
+		}
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+	require.NoError(t, buildImage("bubble-testimg-0000000000000000", cfg))
+	require.True(t, cleaned, "staging dir must be removed after the build to avoid unbounded /tmp growth in the long-lived shared VM")
+}
+
 func TestBuildImage_CustomDockerfileStagesUserBytes(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })

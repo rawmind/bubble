@@ -101,8 +101,14 @@ func imageSourceHash(resolvedBytes []byte, runUser, fromRef string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+func imageBuildContextDir(tag string) string {
+	return "/tmp/" + tag
+}
+
 func buildImage(name string, cfg config.Config) error {
 	tag := imageTagFor(name, cfg)
+	stagingDir := imageBuildContextDir(tag)
+	dockerfileDest := stagingDir + "/Dockerfile"
 
 	resolved, err := resolveDockerfileBytes(cfg)
 	if err != nil {
@@ -123,15 +129,16 @@ func buildImage(name string, cfg config.Config) error {
 		return fmt.Errorf("bubble: error: could not stage Dockerfile: %w", err)
 	}
 
-	if out, err := runShellExec(name, "sh", "-lc", "sudo mkdir -p /tmp/bubble-agent && sudo chown $(id -u):$(id -g) /tmp/bubble-agent"); err != nil {
+	if out, err := runShellExec(name, "sh", "-lc", "sudo mkdir -p "+stagingDir+" && sudo chown $(id -u):$(id -g) "+stagingDir); err != nil {
 		return subprocess.WrapExitError("Failed to prepare build context in VM", out, err)
 	}
+	defer func() { _, _ = runShellExec(name, "sh", "-lc", "sudo rm -rf "+stagingDir) }()
 
-	if out, err := runCopy(tmp.Name(), name+":/tmp/bubble-agent/Dockerfile"); err != nil {
+	if out, err := runCopy(tmp.Name(), name+":"+dockerfileDest); err != nil {
 		return subprocess.WrapExitError("Failed to copy Dockerfile into VM", out, err)
 	}
 
-	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", tag, "--build-arg", "RUN_USER="+cfg.ContainerdUser, "/tmp/bubble-agent"); err != nil {
+	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", tag, "--build-arg", "RUN_USER="+cfg.ContainerdUser, stagingDir); err != nil {
 		return subprocess.WrapExitError("Failed to build bubble-agent image", out, err)
 	}
 
