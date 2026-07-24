@@ -785,3 +785,109 @@ func TestStatus_SharedSessionCountAndOwnContainer(t *testing.T) {
 	require.Contains(t, out, "2")
 	require.Contains(t, out, "yes")
 }
+
+func TestStatus_LogPrintsBubbleLogAndSilentlySkipsAbsentSetup(t *testing.T) {
+	origPreflight, origNewConfig, origInspect, origExists := checkPreflight, newConfig, inspectVM, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, inspectVM, perProjectVMExists = origPreflight, origNewConfig, origInspect, origExists
+		statusLogFlag = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.LogFilePath(), []byte("BUBBLE_LOG_MARKER\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return false, nil }
+	inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "nonexistent"}, nil }
+
+	out, err := execRoot(t, []string{"status", "--log"})
+	require.NoError(t, err)
+	require.Contains(t, out, "BUBBLE_LOG_MARKER")
+}
+
+func TestStatus_LogNeverReadsCredentialFiles(t *testing.T) {
+	origPreflight, origNewConfig, origInspect, origExists := checkPreflight, newConfig, inspectVM, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, inspectVM, perProjectVMExists = origPreflight, origNewConfig, origInspect, origExists
+		statusLogFlag = false
+	})
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.LogFilePath(), []byte("BUBBLE_LOG_MARKER\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte("SECRET_CRED_SENTINEL\n"), 0o600))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	perProjectVMExists = func(name string) (bool, error) { return false, nil }
+	inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "nonexistent"}, nil }
+
+	out, err := execRoot(t, []string{"status", "--log"})
+	require.NoError(t, err)
+	require.NotContains(t, out, "SECRET_CRED_SENTINEL")
+}
+
+func TestStatus_LogContainerTailOnlyWhenRunning(t *testing.T) {
+	t.Run("stopped skips container tail", func(t *testing.T) {
+		origPreflight, origNewConfig, origInspect, origExists, origLogs := checkPreflight, newConfig, inspectVM, perProjectVMExists, sessionContainerLogs
+		t.Cleanup(func() {
+			checkPreflight, newConfig, inspectVM, perProjectVMExists, sessionContainerLogs = origPreflight, origNewConfig, origInspect, origExists, origLogs
+			statusLogFlag = false
+		})
+
+		t.Setenv("HOME", t.TempDir())
+
+		checkPreflight = func() error { return nil }
+		newConfig = config.New
+		perProjectVMExists = func(name string) (bool, error) { return false, nil }
+		inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "stopped"}, nil }
+		sessionContainerLogs = func(vmName, sessionLabel string) ([]byte, error) {
+			t.Fatal("sessionContainerLogs must not be called when the VM is not running")
+			return nil, nil
+		}
+
+		_, err := execRoot(t, []string{"status", "--log"})
+		require.NoError(t, err)
+	})
+
+	t.Run("running attempts container tail", func(t *testing.T) {
+		origPreflight, origNewConfig, origInspect, origExists, origLogs, origLive, origImg, origProv, origMarker := checkPreflight, newConfig, inspectVM, perProjectVMExists, sessionContainerLogs, listLiveSessions, imageExists, isProvisioned, imageMarkerCur
+		t.Cleanup(func() {
+			checkPreflight, newConfig, inspectVM, perProjectVMExists, sessionContainerLogs, listLiveSessions, imageExists, isProvisioned, imageMarkerCur = origPreflight, origNewConfig, origInspect, origExists, origLogs, origLive, origImg, origProv, origMarker
+			statusLogFlag = false
+		})
+
+		t.Setenv("HOME", t.TempDir())
+
+		checkPreflight = func() error { return nil }
+		newConfig = config.New
+		perProjectVMExists = func(name string) (bool, error) { return false, nil }
+		inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "running"}, nil }
+		isProvisioned = func(name string) (bool, error) { return true, nil }
+		imageMarkerCur = func(cfg config.Config) (bool, error) { return true, nil }
+		imageExists = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
+		listLiveSessions = func(vmName string) ([]string, error) { return nil, nil }
+		sessionContainerLogs = func(vmName, sessionLabel string) ([]byte, error) { return []byte("CONTAINER_TAIL_MARKER\n"), nil }
+
+		out, err := execRoot(t, []string{"status", "--log"})
+		require.NoError(t, err)
+		require.Contains(t, out, "CONTAINER_TAIL_MARKER")
+	})
+}
