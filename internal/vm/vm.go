@@ -2,6 +2,7 @@ package vm
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,21 @@ import (
 
 const createStartTimeout = "45m"
 const resumeStartTimeout = "30m"
+
+func openTruncLog(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
 
 func unexpectedStateError(name, status string) error {
 	return fmt.Errorf("bubble: error: unexpected VM state %q for sandbox %q — inspect manually with `limactl list %s --json`", status, name, name)
@@ -92,12 +108,22 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			return err
 		}
 
-		if out, err := runCreate(name, yamlDoc); err != nil {
-			return subprocess.WrapExitError("Failed to create VM", out, err)
+		setupLog, err := openTruncLog(cfg.SetupLogPath())
+		if err != nil {
+			return fmt.Errorf("bubble: error: could not open setup log %s: %w", cfg.SetupLogPath(), err)
 		}
-		fmt.Fprintln(os.Stderr, "bubble: creating and provisioning sandbox VM (first run installs gVisor — downloads ~160 MB and can take several minutes on a slow network; no output appears until it finishes)...")
+		defer setupLog.Close()
+
+		setupSink = io.MultiWriter(os.Stderr, setupLog)
+		defer func() { setupSink = nil }()
+
+		fmt.Fprintf(os.Stderr, "bubble: creating and provisioning sandbox VM (first run installs gVisor — downloads ~160 MB and can take several minutes on a slow network; live progress below, full log at %s)...\n", cfg.SetupLogPath())
+
+		if out, err := runCreate(name, yamlDoc); err != nil {
+			return subprocess.WrapExitError(fmt.Sprintf("Failed to create VM (partial log: %s)", cfg.SetupLogPath()), out, err)
+		}
 		if out, err := runStart(name, createStartTimeout); err != nil {
-			return subprocess.WrapExitError("Failed to start VM", out, err)
+			return subprocess.WrapExitError(fmt.Sprintf("Failed to start VM (partial log: %s)", cfg.SetupLogPath()), out, err)
 		}
 
 	case stateStopped:
