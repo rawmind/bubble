@@ -28,7 +28,7 @@ var sessionContainerLogs = vm.SessionContainerLogs
 var statusLogFlag bool
 
 func init() {
-	statusCmd.Flags().BoolVar(&statusLogFlag, "log", false, "also print host log files (bubble.log, setup.log) and, when running, a tail of in-VM logs")
+	statusCmd.Flags().BoolVar(&statusLogFlag, "log", false, "also print host log files (bubble.log, setup.log, build.log) and, when running, a tail of in-VM logs")
 }
 
 var statusCmd = &cobra.Command{
