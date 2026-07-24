@@ -23,6 +23,14 @@ const (
 type limaListEntry struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	CPUs   int    `json:"cpus"`
+	Memory int64  `json:"memory"`
+	Disk   int64  `json:"disk"`
+	Config struct {
+		CPUs   int    `json:"cpus"`
+		Memory string `json:"memory"`
+		Disk   string `json:"disk"`
+	} `json:"config"`
 }
 
 var runList = func(name string) ([]byte, error) {
