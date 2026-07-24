@@ -138,8 +138,13 @@ func buildImage(name string, cfg config.Config) error {
 		return subprocess.WrapExitError("Failed to copy Dockerfile into VM", out, err)
 	}
 
-	if out, err := runShellExec(name, "sudo", "nerdctl", "build", "-t", tag, "--build-arg", "RUN_USER="+cfg.ContainerdUser, stagingDir); err != nil {
-		return subprocess.WrapExitError("Failed to build bubble-agent image", out, err)
+	buildOut, buildErr := runShellExec(name, "sudo", "nerdctl", "build", "-t", tag, "--build-arg", "RUN_USER="+cfg.ContainerdUser, stagingDir)
+	if buildLog, logErr := openTruncLog(cfg.BuildLogPath()); logErr == nil {
+		_, _ = buildLog.Write(buildOut)
+		_ = buildLog.Close()
+	}
+	if buildErr != nil {
+		return subprocess.WrapExitError(fmt.Sprintf("Failed to build bubble-agent image (see %s)", cfg.BuildLogPath()), buildOut, buildErr)
 	}
 
 	probeOut, probeErr := runShellExec(name, "sudo", "nerdctl", "run", "--rm", "--user", "root", tag, "sh", "-lc", fmt.Sprintf(runContractProbeScript, cfg.ContainerdUser))
