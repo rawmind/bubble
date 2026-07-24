@@ -140,7 +140,7 @@ a read-only tail of the VM console and this project's container logs.`,
 }
 
 func printLogs(out io.Writer, cfg config.Config, vmName, state string) {
-	for _, p := range []string{cfg.LogFilePath(), filepath.Join(cfg.SandboxDir, "setup.log")} {
+	for _, p := range []string{cfg.LogFilePath(), cfg.SetupLogPath(), cfg.BuildLogPath()} {
 		printHostLog(out, p, 0, false)
 	}
 
