@@ -46,6 +46,17 @@ func TestNew_NoIOSideEffects(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "New must not create SandboxDir as a side effect")
 }
 
+func TestLogPaths(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	cfg, err := New("bubble-myproj-abc123")
+	require.NoError(t, err)
+
+	require.Equal(t, filepath.Join(cfg.SandboxDir, "setup.log"), cfg.SetupLogPath())
+	require.Equal(t, filepath.Join(cfg.SandboxDir, "build.log"), cfg.BuildLogPath())
+}
+
 func TestConfig_ImageBuiltMarkerPath(t *testing.T) {
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
