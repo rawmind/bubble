@@ -56,6 +56,14 @@ func (c Config) LogFilePath() string {
 	return filepath.Join(c.SandboxDir, "bubble.log")
 }
 
+func (c Config) SetupLogPath() string {
+	return filepath.Join(c.SandboxDir, "setup.log")
+}
+
+func (c Config) BuildLogPath() string {
+	return filepath.Join(c.SandboxDir, "build.log")
+}
+
 func (c Config) BindingFilePath() string {
 	return filepath.Join(c.SandboxDir, "binding.json")
 }
