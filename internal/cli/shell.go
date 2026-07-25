@@ -35,6 +35,9 @@ var shellCmd = &cobra.Command{
 	Long: `Create or resume the Lima VM + gVisor container sandbox for the current
 project directory and drop into an interactive shell inside it.
 
+The sandbox can be either a per-project VM (default) or a single global shared VM (bubble-shared) for all projects.
+The --shared flag selects the shared VM.
+
 The sandbox is named deterministically from the current directory's
 absolute path, so re-running "bubble shell" from the same project resumes
 the same sandbox.`,
