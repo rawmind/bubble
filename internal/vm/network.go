@@ -80,6 +80,13 @@ func patchLoopbackConflist(conflist []byte) ([]byte, bool, error) {
 	return out, true, nil
 }
 
+func isNetworkNotFound(msg string) bool {
+	return strings.Contains(msg, "no such") ||
+		strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "no network found") ||
+		strings.Contains(msg, "unable to find any network matching")
+}
+
 func EnsureNetwork(vmName string, cfg config.Config, networkName string) error {
 	out, err := runShellExec(vmName, "sudo", "nerdctl", "network", "inspect", networkName)
 	if err == nil {
@@ -87,7 +94,7 @@ func EnsureNetwork(vmName string, cfg config.Config, networkName string) error {
 	}
 
 	msg := strings.ToLower(string(out))
-	if !strings.Contains(msg, "no such") && !strings.Contains(msg, "not found") {
+	if !isNetworkNotFound(msg) {
 		return subprocess.WrapExitError("Failed to inspect network", out, err)
 	}
 
@@ -104,7 +111,7 @@ func NetworkExists(vmName, networkName string) (bool, error) {
 		return true, nil
 	}
 	msg := strings.ToLower(string(out))
-	if strings.Contains(msg, "no such") || strings.Contains(msg, "not found") {
+	if isNetworkNotFound(msg) {
 		return false, nil
 	}
 	return false, subprocess.WrapExitError("Failed to inspect network", out, err)
@@ -114,7 +121,7 @@ func RemoveNetwork(vmName, networkName string) error {
 	rmOut, rmErr := runShellExec(vmName, "sudo", "nerdctl", "network", "rm", networkName)
 	if rmErr != nil {
 		msg := strings.ToLower(string(rmOut))
-		if !strings.Contains(msg, "no such") && !strings.Contains(msg, "not found") {
+		if !isNetworkNotFound(msg) {
 			return subprocess.WrapExitError("Failed to remove network", rmOut, rmErr)
 		}
 	}
