@@ -51,7 +51,7 @@ func hostTerminalEnv() []string {
 	return pairs
 }
 
-func buildContainerRunArgs(vmName, vmWorkspacePath, imageTag, sessionLabel, runUser string, terminalEnv []string) []string {
+func buildContainerRunArgs(vmName, vmWorkspacePath, imageTag, sessionLabel, runUser string, terminalEnv []string, networkName string) []string {
 	slog.Debug("entering sandbox shell", "vmName", vmName, "vmWorkspacePath", vmWorkspacePath, "imageTag", imageTag, "runUser", runUser)
 	home := "/home/" + runUser
 	args := []string{
@@ -60,6 +60,9 @@ func buildContainerRunArgs(vmName, vmWorkspacePath, imageTag, sessionLabel, runU
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", runUser,
+	}
+	if networkName != "" {
+		args = append(args, "--network", networkName)
 	}
 	for _, kv := range terminalEnv {
 		args = append(args, "-e", kv)
@@ -77,7 +80,7 @@ func buildContainerRunArgs(vmName, vmWorkspacePath, imageTag, sessionLabel, runU
 	return args
 }
 
-var runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+var runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 	homeOut, err := runShellExec(vmName, "sh", "-c", "echo $HOME")
 	if err != nil {
 		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
@@ -85,7 +88,7 @@ var runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, 
 	guestHome := strings.TrimSpace(string(homeOut))
 	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	args := buildContainerRunArgs(vmName, vmWorkspacePath, imageTagFor(vmName, cfg), cfg.Name, cfg.ContainerdUser, hostTerminalEnv())
+	args := buildContainerRunArgs(vmName, vmWorkspacePath, imageTagFor(vmName, cfg), cfg.Name, cfg.ContainerdUser, hostTerminalEnv(), networkName)
 	cmd := execCommand("limactl", args...)
 	slog.Debug("exec", "argv", cmd.Args)
 
@@ -228,7 +231,17 @@ func ensureShellImage(vmName string, cfg config.Config) error {
 	return nil
 }
 
-func EnterShell(vmName string, cfg config.Config, projectDir string) error {
+func resolveShellNetwork(vmName string, cfg config.Config, explicit string) (string, error) {
+	if explicit != "" {
+		if err := EnsureNetwork(vmName, cfg, explicit); err != nil {
+			return "", err
+		}
+		return explicit, nil
+	}
+	return "", nil
+}
+
+func EnterShell(vmName string, cfg config.Config, projectDir string, networkName string) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
@@ -237,7 +250,12 @@ func EnterShell(vmName string, cfg config.Config, projectDir string) error {
 		return err
 	}
 
-	if err := runContainerShell(vmName, cfg, os.Stdin, os.Stdout, os.Stderr); err != nil {
+	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)
+	if err != nil {
+		return err
+	}
+
+	if err := runContainerShell(vmName, cfg, resolvedNet, os.Stdin, os.Stdout, os.Stderr); err != nil {
 
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

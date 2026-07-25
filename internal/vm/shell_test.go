@@ -64,7 +64,7 @@ func TestRunContainerShell_MutesStderrAroundRawModeWindow(t *testing.T) {
 
 	t.Setenv("HOME", t.TempDir())
 
-	err := runContainerShell("bubble-testshell-0000000000000000", cfg, strings.NewReader(""), io.Discard, io.Discard)
+	err := runContainerShell("bubble-testshell-0000000000000000", cfg, "", strings.NewReader(""), io.Discard, io.Discard)
 	require.NoError(t, err)
 
 	require.NotEqual(t, -1, indexOf(order, "mute"))
@@ -106,7 +106,7 @@ func TestRunContainerShell_LogsArgvAtDebug(t *testing.T) {
 	require.NoError(t, logging.AttachFile(logPath))
 	logging.MuteStderr()
 
-	err := runContainerShell("bubble-testshell-0000000000000000", cfg, strings.NewReader(""), io.Discard, io.Discard)
+	err := runContainerShell("bubble-testshell-0000000000000000", cfg, "", strings.NewReader(""), io.Discard, io.Discard)
 	require.NoError(t, err)
 	require.NoError(t, logging.Close())
 
@@ -117,7 +117,7 @@ func TestRunContainerShell_LogsArgvAtDebug(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil)
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
@@ -136,8 +136,81 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 	}, args)
 }
 
+func TestBuildContainerRunArgs_AppendsNetworkFlagWhenSet(t *testing.T) {
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "bubble-foo_default")
+
+	idx := indexOf(args, "--network")
+	require.NotEqual(t, -1, idx, "argv must contain a --network flag when a network name is set")
+	require.Equal(t, "bubble-foo_default", args[idx+1], "the network name must immediately follow --network")
+
+	for _, a := range args {
+		require.NotEqual(t, "--network=host", a, "attach must never use host networking")
+	}
+}
+
+func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
+
+	require.NotContains(t, args, "--network")
+	require.Equal(t, []string{
+		"shell", "bubble-x", "--",
+		"sudo", "nerdctl", "run", "--rm", "-it",
+		"--runtime", "runsc",
+		"--security-opt=no-new-privileges",
+		"--user", "wanderer",
+		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
+		"-v", "/home/wanderer/.cursor:/home/wanderer/.cursor",
+		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
+		"-w", "/home/wanderer/bubble",
+		"--label", "bubble.session=bubble-x",
+		"bubble-agent",
+		"bash", "-l",
+	}, args, "an empty networkName must yield the pre-change default argv byte-for-byte")
+}
+
+func TestResolveShellNetwork_ExplicitFlagEnsuresNetworkAndReturnsName(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	var order []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "network inspect"):
+			order = append(order, "inspect")
+			return []byte("no such object"), fakeExitError(1)
+		case strings.Contains(joined, "network create"):
+			order = append(order, "create")
+			return nil, nil
+		case strings.Contains(joined, "network connect"):
+			order = append(order, "connect")
+			return nil, nil
+		case strings.Contains(joined, "sudo cat"):
+			order = append(order, "cat")
+			return []byte(unpatchedConflist), nil
+		case strings.Contains(joined, "sudo cp"):
+			order = append(order, "cp")
+			return nil, nil
+		default:
+			return nil, nil
+		}
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		order = append(order, "copy")
+		return nil, nil
+	}
+
+	name, err := resolveShellNetwork("bubble-foo-0000000000000000", config.Config{}, "bubble-foo_default")
+	require.NoError(t, err)
+	require.Equal(t, "bubble-foo_default", name, "the explicit path returns the requested network name")
+	require.Equal(t, []string{"inspect", "create", "cat", "copy", "cp"}, order,
+		"an explicit --network must EnsureNetwork (inspect->create->loopback patch)")
+	require.NotContains(t, order, "connect", "attach is via run-time --network, never nerdctl network connect")
+}
+
 func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil)
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
 
 	for _, a := range args {
 		require.NotEqual(t, "--name", a)
@@ -145,21 +218,21 @@ func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil)
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
 
 	require.Contains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble")
 	require.NotContains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble:ro")
 }
 
 func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
-	first := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", []string{"TERM=xterm-256color"})
-	second := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", []string{"TERM=xterm-256color"})
+	first := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", []string{"TERM=xterm-256color"}, "")
+	second := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", []string{"TERM=xterm-256color"}, "")
 
 	require.Equal(t, first, second)
 }
 
 func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil)
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
 
 	require.Contains(t, args, "/home/wanderer/.claude:/home/wanderer/.claude")
 	require.Contains(t, args, "/home/wanderer/.cursor:/home/wanderer/.cursor")
@@ -170,14 +243,14 @@ func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_NoTerminalEnv_OmitsEFlags(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil)
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
 
 	require.NotContains(t, args, "-e")
 }
 
 func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
 	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer",
-		[]string{"TERM=xterm-256color", "TERM_PROGRAM=iTerm.app"})
+		[]string{"TERM=xterm-256color", "TERM_PROGRAM=iTerm.app"}, "")
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
@@ -230,8 +303,8 @@ func TestHostTerminalEnv_NoneSetReturnsEmpty(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_UserAndMountsUseRunUserParam(t *testing.T) {
-	wanderer := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil)
-	other := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "other", nil)
+	wanderer := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
+	other := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "other", nil, "")
 
 	require.Contains(t, wanderer, "wanderer")
 	require.NotContains(t, wanderer, "other")
@@ -315,7 +388,7 @@ func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.
 	t.Setenv("HOME", t.TempDir())
 
 	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
-	err := runContainerShell("bubble-testshell-0000000000000000", cfg, strings.NewReader(""), io.Discard, io.Discard)
+	err := runContainerShell("bubble-testshell-0000000000000000", cfg, "", strings.NewReader(""), io.Discard, io.Discard)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not a tty (test)")
 
@@ -343,7 +416,7 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 	}
 
 	called := false
-	runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		called = true
 		require.Equal(t, "bubble-testshell-0000000000000000", vmName)
 		require.Equal(t, os.Stdin, stdin)
@@ -352,7 +425,7 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.NoError(t, err)
 	require.True(t, called)
 }
@@ -376,11 +449,11 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 		return nil
 	}
 
-	runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return fakeExitError(7)
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 
 	var silentErr *subprocess.SilentExitError
@@ -408,11 +481,11 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 		return nil
 	}
 
-	runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return errors.New("exec boom")
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to enter container shell")
 	require.Contains(t, err.Error(), "exec boom")
@@ -438,11 +511,11 @@ func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
 	}
 
 	innerErr := subprocess.WrapExitError("Failed to resolve sandbox home directory", []byte("boom"), fakeExitError(1))
-	runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return innerErr
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 	require.Equal(t, innerErr.Error(), err.Error(), "an already-prefixed error must pass through unmodified, not be wrapped a second time")
 	require.Equal(t, 1, strings.Count(err.Error(), "bubble: error:"), "the error message must contain exactly one bubble: error: prefix")
@@ -478,12 +551,12 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 	}
 
 	called := false
-	runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		called = true
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", testCfg, "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", testCfg, "/tmp/bubble-test-project", "")
 	require.NoError(t, err)
 	require.True(t, called)
 	require.Equal(t, "bubble-testshell-0000000000000000", builtName)
@@ -507,13 +580,13 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 		t.Fatal("runBuildImage must not be called for non-missing inspect errors")
 		return nil
 	}
-	runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		t.Fatal("runContainerShell must not be called when inspect fails")
 		return nil
 	}
 
 	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
-	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project")
+	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check bubble-agent image")
 	require.Contains(t, err.Error(), "permission denied", "the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
@@ -656,12 +729,12 @@ func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 		return nil, nil
 	}
 
-	runContainerShell = func(vmName string, cfg config.Config, stdin io.Reader, stdout, stderr io.Writer) error {
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		order = append(order, "shell")
 		return nil
 	}
 
-	err := EnterShell("bubble-testshell-0000000000000000", cfg, t.TempDir())
+	err := EnterShell("bubble-testshell-0000000000000000", cfg, t.TempDir(), "")
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"image", "sync", "sync", "sync", "sync", "shell"}, order)

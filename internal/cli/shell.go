@@ -23,10 +23,12 @@ var perProjectVMExists = vm.InstanceExists
 
 var dockerfileFlag string
 var sharedFlag bool
+var networkFlag string
 
 func init() {
 	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	shellCmd.Flags().BoolVar(&sharedFlag, "shared", false, "run this project inside the single global shared VM (bubble-shared) instead of a per-project VM")
+	shellCmd.Flags().StringVar(&networkFlag, "network", "", "attach the sandbox container to this CNI network (created if missing); overrides the auto-joined project network")
 }
 
 var shellCmd = &cobra.Command{
@@ -111,7 +113,7 @@ the same sandbox.`,
 			return err
 		}
 
-		if err := enterVMShell(vmName, cfg, cwd); err != nil {
+		if err := enterVMShell(vmName, cfg, cwd, networkFlag); err != nil {
 			return err
 		}
 
