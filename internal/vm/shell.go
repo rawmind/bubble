@@ -81,6 +81,8 @@ func buildContainerRunArgs(vmName, vmWorkspacePath, imageTag, sessionLabel, runU
 }
 
 var runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
+	announceNetworkAttach(stderr, networkName)
+
 	homeOut, err := runShellExec(vmName, "sh", "-c", "echo $HOME")
 	if err != nil {
 		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
@@ -238,7 +240,26 @@ func resolveShellNetwork(vmName string, cfg config.Config, explicit string) (str
 		}
 		return explicit, nil
 	}
-	return "", nil
+
+	name := networkNameFor(cfg.Name)
+	exists, err := NetworkExists(vmName, name)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
+		return "", nil
+	}
+	if err := ensureLoopbackPatched(vmName, name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+func announceNetworkAttach(w io.Writer, networkName string) {
+	if networkName == "" {
+		return
+	}
+	fmt.Fprintln(w, "→ attached to network "+networkName)
 }
 
 func EnterShell(vmName string, cfg config.Config, projectDir string, networkName string) error {

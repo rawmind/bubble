@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -209,6 +210,94 @@ func TestResolveShellNetwork_ExplicitFlagEnsuresNetworkAndReturnsName(t *testing
 	require.NotContains(t, order, "connect", "attach is via run-time --network, never nerdctl network connect")
 }
 
+func TestResolveShellNetwork_AutoJoinExistingPatchesNeverCreates(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	var order []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "network inspect"):
+			order = append(order, "inspect")
+			return []byte("[{}]"), nil
+		case strings.Contains(joined, "network create"):
+			order = append(order, "create")
+			return nil, nil
+		case strings.Contains(joined, "sudo cat"):
+			order = append(order, "cat")
+			return []byte(unpatchedConflist), nil
+		case strings.Contains(joined, "sudo cp"):
+			order = append(order, "cp")
+			return nil, nil
+		default:
+			return nil, nil
+		}
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		order = append(order, "copy")
+		return nil, nil
+	}
+
+	cfg := config.Config{Name: "bubble-foo-0000000000000000"}
+	name, err := resolveShellNetwork("bubble-foo-0000000000000000", cfg, "")
+	require.NoError(t, err)
+	require.Equal(t, networkNameFor(cfg.Name), name, "auto-join returns the derived project network name")
+	require.Equal(t, []string{"inspect", "cat", "copy", "cp"}, order,
+		"an existing derived network is inspected then loopback-patched")
+	require.NotContains(t, order, "create", "auto-join must patch-but-never-create")
+}
+
+func TestResolveShellNetwork_AutoJoinMissingReturnsEmpty(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	var order []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "network inspect"):
+			order = append(order, "inspect")
+			return []byte("no such object"), fakeExitError(1)
+		case strings.Contains(joined, "network create"):
+			order = append(order, "create")
+			return nil, nil
+		case strings.Contains(joined, "sudo cat"):
+			order = append(order, "cat")
+			return []byte(unpatchedConflist), nil
+		case strings.Contains(joined, "sudo cp"):
+			order = append(order, "cp")
+			return nil, nil
+		default:
+			return nil, nil
+		}
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		order = append(order, "copy")
+		return nil, nil
+	}
+
+	cfg := config.Config{Name: "bubble-foo-0000000000000000"}
+	name, err := resolveShellNetwork("bubble-foo-0000000000000000", cfg, "")
+	require.NoError(t, err)
+	require.Equal(t, "", name, "a missing derived network yields a plain shell (empty name)")
+	require.Equal(t, []string{"inspect"}, order, "the missing path only inspects, then bails")
+	require.NotContains(t, order, "create")
+	require.NotContains(t, order, "cat")
+	require.NotContains(t, order, "copy")
+	require.NotContains(t, order, "cp")
+}
+
+func TestAnnounceNetworkAttach(t *testing.T) {
+	var buf bytes.Buffer
+	announceNetworkAttach(&buf, "bubble-foo_default")
+	require.Equal(t, "→ attached to network bubble-foo_default\n", buf.String())
+
+	buf.Reset()
+	announceNetworkAttach(&buf, "")
+	require.Equal(t, 0, buf.Len(), "an isolated (empty-name) run announces nothing")
+}
+
 func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
 
@@ -407,6 +496,9 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 	})
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 4 && args[2] == "network" && args[3] == "inspect" {
+			return []byte("no such object"), fakeExitError(1)
+		}
 		return []byte("ok"), nil
 	}
 	cfg := syncWorkspaceTestConfig(t)
@@ -441,6 +533,9 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 	})
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 4 && args[2] == "network" && args[3] == "inspect" {
+			return []byte("no such object"), fakeExitError(1)
+		}
 		return []byte("ok"), nil
 	}
 	cfg := syncWorkspaceTestConfig(t)
@@ -473,6 +568,9 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 	})
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 4 && args[2] == "network" && args[3] == "inspect" {
+			return []byte("no such object"), fakeExitError(1)
+		}
 		return []byte("ok"), nil
 	}
 	cfg := syncWorkspaceTestConfig(t)
@@ -502,6 +600,9 @@ func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
 	})
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 4 && args[2] == "network" && args[3] == "inspect" {
+			return []byte("no such object"), fakeExitError(1)
+		}
 		return []byte("ok"), nil
 	}
 	cfg := syncWorkspaceTestConfig(t)
@@ -534,6 +635,9 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		if len(args) >= 5 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "image" && args[3] == "inspect" && args[4] == "bubble-agent" {
 			return []byte("Error: no such object: bubble-agent"), fakeExitError(1)
+		}
+		if len(args) >= 4 && args[2] == "network" && args[3] == "inspect" {
+			return []byte("no such object"), fakeExitError(1)
 		}
 		return []byte("ok"), nil
 	}
@@ -709,6 +813,8 @@ func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 	var order []string
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		switch {
+		case len(args) >= 4 && args[2] == "network" && args[3] == "inspect":
+			return []byte("no such object"), fakeExitError(1)
 		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "image":
 			order = append(order, "image")
 			return []byte("ok"), nil
