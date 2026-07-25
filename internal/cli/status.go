@@ -24,6 +24,7 @@ var imageMarkerCur = vm.ImageMarkerIsCurrent
 var imageExists = vm.ImageExists
 var isProvisioned = vm.IsProvisioned
 var sessionContainerLogs = vm.SessionContainerLogs
+var netExists = vm.NetworkExists
 
 var statusLogFlag bool
 
@@ -86,6 +87,7 @@ a read-only tail of the VM console and this project's container logs.`,
 		markerCurrent := "unknown"
 		ownSession := "unknown"
 		sharedSessions := "unknown"
+		networkState := "unknown"
 
 		if inst.State == "running" {
 			if ok, provErr := isProvisioned(vmName); provErr == nil {
@@ -101,6 +103,12 @@ a read-only tail of the VM console and this project's container logs.`,
 				ownSession = yesNo(slices.Contains(sessions, cfg.Name))
 				sharedSessions = strconv.Itoa(len(sessions))
 			}
+			netName := vm.ProjectNetworkName(name)
+			if ok, netErr := netExists(vmName, netName); netErr == nil && ok {
+				networkState = netName + " (attached)"
+			} else {
+				networkState = "none"
+			}
 		}
 
 		out := cmd.OutOrStdout()
@@ -112,6 +120,7 @@ a read-only tail of the VM console and this project's container logs.`,
 		fmt.Fprintf(w, "Image built:\t%s\n", imageBuilt)
 		fmt.Fprintf(w, "Marker current:\t%s\n", markerCurrent)
 		fmt.Fprintf(w, "Own session live:\t%s\n", ownSession)
+		fmt.Fprintf(w, "Network:\t%s\n", networkState)
 		if mode == config.BindingModeShared {
 			fmt.Fprintf(w, "Shared live sessions:\t%s\n", sharedSessions)
 		}

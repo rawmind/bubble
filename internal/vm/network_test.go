@@ -88,6 +88,12 @@ func TestNetworkNameFor_ReproducesSpikeProofD(t *testing.T) {
 		"networkNameFor must reproduce nerdctl's <project>_default byte-for-byte (10-SPIKE-FINDINGS Proof d)")
 }
 
+func TestProjectNetworkName_ReproducesDerivedName(t *testing.T) {
+	require.Equal(t, "bubble-foo-0123456789abcdef_default", ProjectNetworkName("bubble-foo-0123456789abcdef"),
+		"the exported wrapper must return the same derived name as networkNameFor (10-SPIKE-FINDINGS Proof d)")
+	require.Equal(t, networkNameFor("bubble-foo-0123456789abcdef"), ProjectNetworkName("bubble-foo-0123456789abcdef"))
+}
+
 func pluginTypes(t *testing.T, conflist []byte) []string {
 	t.Helper()
 	var top map[string]json.RawMessage

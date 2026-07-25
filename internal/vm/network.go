@@ -27,6 +27,10 @@ func networkNameFor(sandboxName string) string {
 	return composeProjectNameFor(sandboxName) + "_default"
 }
 
+func ProjectNetworkName(sandboxName string) string {
+	return networkNameFor(sandboxName)
+}
+
 func conflistPathFor(networkName string) (string, error) {
 	if !networkNameRe.MatchString(networkName) {
 		return "", fmt.Errorf("bubble: error: refusing to build conflist path for invalid network name %q", networkName)
