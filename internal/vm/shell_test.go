@@ -298,6 +298,164 @@ func TestAnnounceNetworkAttach(t *testing.T) {
 	require.Equal(t, 0, buf.Len(), "an isolated (empty-name) run announces nothing")
 }
 
+func TestProbeNetworkReachable_LoopbackDownReturnsChecklist(t *testing.T) {
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+
+	var probeArgs []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "--runtime runsc --network") {
+			probeArgs = args
+			return []byte("LOOPBACK_DOWN\n"), fakeExitError(1)
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	cfg := config.Config{Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
+	err := probeNetworkReachable("bubble-foo-0000000000000000", cfg, "bubble-foo_default")
+	require.Error(t, err)
+
+	msg := err.Error()
+	require.Contains(t, msg, "bubble-foo_default", "the checklist must name the offending network")
+	require.Contains(t, msg, "loopback", "the checklist must name the loopback cause")
+	require.Contains(t, msg, "nc -z", "the checklist must steer to TCP-by-name reachability")
+	require.NotContains(t, msg, "ping", "reachability guidance must not mention ICMP ping")
+	require.NotContains(t, msg, "nslookup", "reachability guidance must not mention DNS nslookup")
+
+	idx := indexOf(probeArgs, "--network")
+	require.NotEqual(t, -1, idx, "the probe must pass the network as a --network argv flag")
+	require.Equal(t, "bubble-foo_default", probeArgs[idx+1], "the network name must immediately follow --network")
+	scriptIdx := indexOf(probeArgs, "-lc")
+	require.NotEqual(t, -1, scriptIdx)
+	require.NotContains(t, probeArgs[scriptIdx+1], "bubble-foo_default", "the probe script must not interpolate the network name (argv-only)")
+}
+
+func TestProbeNetworkReachable_HealthyEmptyNetworkPassesSilently(t *testing.T) {
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "--runtime runsc --network") {
+			return []byte(""), nil
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+
+	cfg := config.Config{Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
+	err := probeNetworkReachable("bubble-foo-0000000000000000", cfg, "bubble-foo_default")
+	require.NoError(t, err, "a healthy loopback-up network with no peers is benign (D-05)")
+}
+
+func TestProbeNetworkReachable_UnrecognizedFailureWraps(t *testing.T) {
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte("some unrelated nerdctl failure"), fakeExitError(1)
+	}
+
+	cfg := config.Config{Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
+	err := probeNetworkReachable("bubble-foo-0000000000000000", cfg, "bubble-foo_default")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to probe sandbox network reachability")
+	require.Contains(t, err.Error(), "some unrelated nerdctl failure")
+}
+
+func TestEnterShell_ProbeFailureAbortsBeforeAttach(t *testing.T) {
+	origShell := runContainerShell
+	origExec := runShellExec
+	origBuild := runBuildImage
+	origProbe := probeNetworkReachable
+	t.Cleanup(func() {
+		runContainerShell = origShell
+		runShellExec = origExec
+		runBuildImage = origBuild
+		probeNetworkReachable = origProbe
+	})
+
+	cfg := syncWorkspaceTestConfig(t)
+	runBuildImage = func(name string, cfg config.Config) error {
+		t.Fatal("runBuildImage must not be called when image inspect succeeds")
+		return nil
+	}
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "network inspect"):
+			return []byte("[{}]"), nil
+		case strings.Contains(joined, "sudo cat"):
+			return []byte(patchedConflist), nil
+		case strings.Contains(joined, "sudo cp"):
+			return nil, nil
+		default:
+			return []byte("ok"), nil
+		}
+	}
+
+	probeNetworkReachable = func(vmName string, cfg config.Config, networkName string) error {
+		return networkProbeChecklistError(networkName, []string{"LOOPBACK_DOWN"})
+	}
+
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
+		t.Fatal("runContainerShell must not be called when the network probe fails")
+		return nil
+	}
+
+	err := EnterShell("bubble-testshell-0000000000000000", cfg, t.TempDir(), "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "loopback", "the aborting error must be the loopback checklist")
+}
+
+func TestEnterShell_ProbeRunsOnNetworkedPath(t *testing.T) {
+	origShell := runContainerShell
+	origExec := runShellExec
+	origBuild := runBuildImage
+	origProbe := probeNetworkReachable
+	t.Cleanup(func() {
+		runContainerShell = origShell
+		runShellExec = origExec
+		runBuildImage = origBuild
+		probeNetworkReachable = origProbe
+	})
+
+	cfg := syncWorkspaceTestConfig(t)
+	runBuildImage = func(name string, cfg config.Config) error { return nil }
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "network inspect"):
+			return []byte("[{}]"), nil
+		case strings.Contains(joined, "sudo cat"):
+			return []byte(patchedConflist), nil
+		case strings.Contains(joined, "sudo cp"):
+			return nil, nil
+		default:
+			return []byte("ok"), nil
+		}
+	}
+
+	var probedNet, attachedNet string
+	probeNetworkReachable = func(vmName string, cfg config.Config, networkName string) error {
+		probedNet = networkName
+		return nil
+	}
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
+		attachedNet = networkName
+		return nil
+	}
+
+	err := EnterShell("bubble-testshell-0000000000000000", cfg, t.TempDir(), "")
+	require.NoError(t, err)
+	require.Equal(t, networkNameFor(cfg.Name), probedNet, "the probe must run against the resolved network before attach")
+	require.Equal(t, networkNameFor(cfg.Name), attachedNet)
+}
+
 func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
 

@@ -262,6 +262,53 @@ func announceNetworkAttach(w io.Writer, networkName string) {
 	fmt.Fprintln(w, "→ attached to network "+networkName)
 }
 
+const networkProbeScript = `if ip link show lo 2>/dev/null | grep -q 'LOOPBACK,UP'; then exit 0; fi
+echo LOOPBACK_DOWN
+exit 1`
+
+func parseNetworkProbeFailures(out []byte) []string {
+	known := []string{"LOOPBACK_DOWN"}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		seen[strings.TrimSpace(line)] = true
+	}
+	var failures []string
+	for _, tok := range known {
+		if seen[tok] {
+			failures = append(failures, tok)
+		}
+	}
+	return failures
+}
+
+func networkProbeChecklistError(networkName string, failures []string) error {
+	fail := map[string]bool{}
+	for _, f := range failures {
+		fail[f] = true
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "bubble: error: network %q is not usable inside the sandbox. Fix it so that:\n", networkName)
+	if fail["LOOPBACK_DOWN"] {
+		fmt.Fprintf(&b, "  - network %q must be loopback-patched — an unpatched network comes up with its loopback device down inside a runsc container\n", networkName)
+		fmt.Fprintf(&b, "  - re-create the network so the loopback CNI patch is applied (re-run bubble shell, or bring the stack up with bubble compose up)\n")
+	}
+	fmt.Fprintf(&b, "verify peers are up with TCP-by-name checks (nc -z <host> <port>, pg_isready), not ICMP or DNS-name tools.")
+	return fmt.Errorf("%s", b.String())
+}
+
+var probeNetworkReachable = func(vmName string, cfg config.Config, networkName string) error {
+	out, err := runShellExec(vmName, "sudo", "nerdctl", "run", "--rm", "--runtime", "runsc", "--network", networkName, imageTagFor(vmName, cfg), "sh", "-lc", networkProbeScript)
+	if err == nil {
+		return nil
+	}
+	failures := parseNetworkProbeFailures(out)
+	if len(failures) == 0 {
+		return subprocess.WrapExitError("Failed to probe sandbox network reachability", out, err)
+	}
+	return networkProbeChecklistError(networkName, failures)
+}
+
 func EnterShell(vmName string, cfg config.Config, projectDir string, networkName string) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
@@ -274,6 +321,12 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)
 	if err != nil {
 		return err
+	}
+
+	if resolvedNet != "" {
+		if err := probeNetworkReachable(vmName, cfg, resolvedNet); err != nil {
+			return err
+		}
 	}
 
 	if err := runContainerShell(vmName, cfg, resolvedNet, os.Stdin, os.Stdout, os.Stderr); err != nil {
