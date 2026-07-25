@@ -12,6 +12,7 @@ import (
 
 const unpatchedConflist = `{"cniVersion":"1.0.0","name":"bubble-foo_default","plugins":[{"type":"bridge"},{"type":"portmap"}]}`
 const patchedConflist = `{"cniVersion":"1.0.0","name":"bubble-foo_default","plugins":[{"type":"loopback"},{"type":"bridge"},{"type":"portmap"}]}`
+const realNetworkNotFound = "no network found matching: bubble-foo_default\nunable to find any network matching the provided request"
 
 func TestEnsureNetwork_CreatePathRunsInspectCreateCatCopyCp(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
@@ -23,7 +24,7 @@ func TestEnsureNetwork_CreatePathRunsInspectCreateCatCopyCp(t *testing.T) {
 		switch {
 		case strings.Contains(joined, "network inspect"):
 			order = append(order, "inspect")
-			return []byte("no such object"), fakeExitError(1)
+			return []byte(realNetworkNotFound), fakeExitError(1)
 		case strings.Contains(joined, "network create"):
 			order = append(order, "create")
 			return nil, nil
@@ -44,7 +45,7 @@ func TestEnsureNetwork_CreatePathRunsInspectCreateCatCopyCp(t *testing.T) {
 
 	require.NoError(t, EnsureNetwork("bubble-foo-0000000000000000", config.Config{}, "bubble-foo_default"))
 	require.Equal(t, []string{"inspect", "create", "cat", "copy", "cp"}, order,
-		"the loopback patch (cat->copy->cp) must land AFTER network create")
+		"D-01 explicit --network must reach network create on nerdctl 2.3.4's real not-found wording")
 }
 
 func TestEnsureNetwork_ExistingAlreadyPatchedIsNoOpWrite(t *testing.T) {
@@ -246,7 +247,7 @@ func TestRemoveNetwork_NotFoundNetworkReturnsNil(t *testing.T) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "network rm"):
-			return []byte("no such network: bubble-foo_default"), fakeExitError(1)
+			return []byte(realNetworkNotFound), fakeExitError(1)
 		case strings.Contains(joined, "rm -f"):
 			conflistRemoved = true
 			return nil, nil
@@ -291,11 +292,11 @@ func TestNetworkExists_Classification(t *testing.T) {
 		origShell := runShellExec
 		t.Cleanup(func() { runShellExec = origShell })
 		runShellExec = func(name string, args ...string) ([]byte, error) {
-			return []byte("no such object: bubble-foo_default"), fakeExitError(1)
+			return []byte(realNetworkNotFound), fakeExitError(1)
 		}
 
 		exists, err := NetworkExists("bubble-foo-0000000000000000", "bubble-foo_default")
-		require.NoError(t, err)
+		require.NoError(t, err, "D-02 auto-join must treat nerdctl 2.3.4's real not-found wording as absent")
 		require.False(t, exists)
 	})
 
