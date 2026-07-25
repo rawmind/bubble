@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -85,4 +86,123 @@ func TestEnsureNetwork_ExistingAlreadyPatchedIsNoOpWrite(t *testing.T) {
 func TestNetworkNameFor_ReproducesSpikeProofD(t *testing.T) {
 	require.Equal(t, "bubble-foo-0123456789abcdef_default", networkNameFor("bubble-foo-0123456789abcdef"),
 		"networkNameFor must reproduce nerdctl's <project>_default byte-for-byte (10-SPIKE-FINDINGS Proof d)")
+}
+
+func pluginTypes(t *testing.T, conflist []byte) []string {
+	t.Helper()
+	var top map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(conflist, &top))
+	var plugins []json.RawMessage
+	require.NoError(t, json.Unmarshal(top["plugins"], &plugins))
+	var types []string
+	for _, plugin := range plugins {
+		var typed struct {
+			Type string `json:"type"`
+		}
+		require.NoError(t, json.Unmarshal(plugin, &typed))
+		types = append(types, typed.Type)
+	}
+	return types
+}
+
+func TestPatchLoopbackConflist_PrependsPreservesKeysAndPluginOrder(t *testing.T) {
+	in := []byte(`{"cniVersion":"1.0.0","name":"bubble-foo_default","plugins":[{"type":"bridge","bridge":"br0"},{"type":"portmap"}]}`)
+
+	out, changed, err := patchLoopbackConflist(in)
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	require.Equal(t, []string{"loopback", "bridge", "portmap"}, pluginTypes(t, out),
+		"loopback must be prepended, existing plugin order preserved")
+
+	var top map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(out, &top))
+	require.JSONEq(t, `"1.0.0"`, string(top["cniVersion"]), "cniVersion must survive the patch")
+	require.JSONEq(t, `"bubble-foo_default"`, string(top["name"]), "name must survive the patch")
+
+	var bridge map[string]json.RawMessage
+	types := pluginTypes(t, out)
+	require.Equal(t, "loopback", types[0])
+	var plugins []json.RawMessage
+	require.NoError(t, json.Unmarshal(top["plugins"], &plugins))
+	require.NoError(t, json.Unmarshal(plugins[1], &bridge))
+	require.JSONEq(t, `"br0"`, string(bridge["bridge"]), "inner bridge plugin bytes must survive the round-trip")
+}
+
+func TestPatchLoopbackConflist_IdempotentByteIdenticalOnSecondCall(t *testing.T) {
+	in := []byte(`{"cniVersion":"1.0.0","name":"bubble-foo_default","plugins":[{"type":"bridge"},{"type":"portmap"}]}`)
+
+	first, changed1, err := patchLoopbackConflist(in)
+	require.NoError(t, err)
+	require.True(t, changed1)
+
+	second, changed2, err := patchLoopbackConflist(first)
+	require.NoError(t, err)
+	require.False(t, changed2, "second patch must be a no-op")
+	require.Equal(t, first, second, "second call must return byte-identical output")
+}
+
+func TestPatchLoopbackConflist_AlreadyLoopbackReturnedUnchanged(t *testing.T) {
+	in := []byte(`{"cniVersion":"1.0.0","name":"x","plugins":[{"type":"loopback"},{"type":"bridge"}]}`)
+
+	out, changed, err := patchLoopbackConflist(in)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, in, out, "an already-loopback conflist must be returned byte-identical")
+}
+
+func TestComposeProjectName_AdversarialContainsNoShellMetacharactersOrTraversal(t *testing.T) {
+	adversarial := []string{
+		"; rm -rf /",
+		"$(whoami)",
+		"`whoami`",
+		"a|b",
+		"a && b",
+		"../evil",
+		"/etc/passwd",
+	}
+	disallowed := []string{";", "$", "(", ")", "`", "|", "&", "/", ".", " "}
+
+	for _, in := range adversarial {
+		t.Run(in, func(t *testing.T) {
+			got := composeProjectNameFor(in)
+			require.NotContains(t, got, "..", "output must never contain a path-traversal token")
+			for _, ch := range disallowed {
+				require.NotContains(t, got, ch, "output must never contain %q", ch)
+			}
+			require.Regexp(t, `^[a-z0-9_-]+$`, got, "output must stay within compose's charset")
+		})
+	}
+}
+
+func TestComposeProjectName_EmptyAndJunkFallBackToBubble(t *testing.T) {
+	cases := []string{"", "!!!", "///", "---", "___", "-_-", "  "}
+	for _, in := range cases {
+		t.Run(in, func(t *testing.T) {
+			require.Equal(t, "bubble", composeProjectNameFor(in),
+				"empty/junk input must fall back to \"bubble\", never a bare _default or leading separator")
+		})
+	}
+}
+
+func TestComposeProjectName_Deterministic(t *testing.T) {
+	require.Equal(t, composeProjectNameFor("bubble-foo-0123456789abcdef"), composeProjectNameFor("bubble-foo-0123456789abcdef"))
+}
+
+func TestConflistPath_RejectsTraversalBeforeBuildingPath(t *testing.T) {
+	invalid := []string{"../evil", "/etc/passwd", "foo/bar", "foo bar", "foo;bar", "Foo", ""}
+	for _, name := range invalid {
+		t.Run(name, func(t *testing.T) {
+			path, err := conflistPathFor(name)
+			require.Error(t, err, "a name failing ^[a-z0-9_-]+$ must be rejected")
+			require.Empty(t, path, "no path may be built for a rejected name")
+		})
+	}
+}
+
+func TestConflistPath_ValidNameYieldsNamespacedPath(t *testing.T) {
+	path, err := conflistPathFor("bubble-foo_default")
+	require.NoError(t, err)
+	require.Equal(t, "/etc/cni/net.d/default/nerdctl-bubble-foo_default.conflist", path,
+		"user-created conflists live in the namespaced default/ subdir (10-SPIKE-FINDINGS Proof a)")
 }
