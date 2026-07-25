@@ -94,6 +94,37 @@ func EnsureNetwork(vmName string, cfg config.Config, networkName string) error {
 	return ensureLoopbackPatched(vmName, networkName)
 }
 
+func NetworkExists(vmName, networkName string) (bool, error) {
+	out, err := runShellExec(vmName, "sudo", "nerdctl", "network", "inspect", networkName)
+	if err == nil {
+		return true, nil
+	}
+	msg := strings.ToLower(string(out))
+	if strings.Contains(msg, "no such") || strings.Contains(msg, "not found") {
+		return false, nil
+	}
+	return false, subprocess.WrapExitError("Failed to inspect network", out, err)
+}
+
+func RemoveNetwork(vmName, networkName string) error {
+	rmOut, rmErr := runShellExec(vmName, "sudo", "nerdctl", "network", "rm", networkName)
+	if rmErr != nil {
+		msg := strings.ToLower(string(rmOut))
+		if !strings.Contains(msg, "no such") && !strings.Contains(msg, "not found") {
+			return subprocess.WrapExitError("Failed to remove network", rmOut, rmErr)
+		}
+	}
+
+	conflistPath, err := conflistPathFor(networkName)
+	if err != nil {
+		return err
+	}
+	if out, err := runShellExec(vmName, "sudo", "rm", "-f", conflistPath); err != nil {
+		return subprocess.WrapExitError("Failed to remove network conflist", out, err)
+	}
+	return nil
+}
+
 func ensureLoopbackPatched(vmName, networkName string) error {
 	conflistPath, err := conflistPathFor(networkName)
 	if err != nil {

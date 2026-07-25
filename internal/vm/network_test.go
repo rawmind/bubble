@@ -206,3 +206,102 @@ func TestConflistPath_ValidNameYieldsNamespacedPath(t *testing.T) {
 	require.Equal(t, "/etc/cni/net.d/default/nerdctl-bubble-foo_default.conflist", path,
 		"user-created conflists live in the namespaced default/ subdir (10-SPIKE-FINDINGS Proof a)")
 }
+
+func TestRemoveNetwork_IssuesRmAndConflistCleanup(t *testing.T) {
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+
+	var order []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "network rm"):
+			order = append(order, "rm")
+			return nil, nil
+		case strings.Contains(joined, "rm -f"):
+			order = append(order, "rm-conflist")
+			return nil, nil
+		default:
+			return nil, nil
+		}
+	}
+
+	require.NoError(t, RemoveNetwork("bubble-foo-0000000000000000", "bubble-foo_default"))
+	require.Equal(t, []string{"rm", "rm-conflist"}, order,
+		"RemoveNetwork must issue both network rm and the conflist rm -f (Pitfall-5)")
+}
+
+func TestRemoveNetwork_NotFoundNetworkReturnsNil(t *testing.T) {
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+
+	var conflistRemoved bool
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "network rm"):
+			return []byte("no such network: bubble-foo_default"), fakeExitError(1)
+		case strings.Contains(joined, "rm -f"):
+			conflistRemoved = true
+			return nil, nil
+		default:
+			return nil, nil
+		}
+	}
+
+	require.NoError(t, RemoveNetwork("bubble-foo-0000000000000000", "bubble-foo_default"),
+		"a not-found network rm must be treated as success (idempotent)")
+	require.True(t, conflistRemoved, "the conflist must still be cleaned up even when the network was already gone")
+}
+
+func TestRemoveNetwork_RealRmErrorPropagates(t *testing.T) {
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "network rm") {
+			return []byte("permission denied"), fakeExitError(1)
+		}
+		return nil, nil
+	}
+
+	err := RemoveNetwork("bubble-foo-0000000000000000", "bubble-foo_default")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to remove network")
+}
+
+func TestNetworkExists_Classification(t *testing.T) {
+	t.Run("exists", func(t *testing.T) {
+		origShell := runShellExec
+		t.Cleanup(func() { runShellExec = origShell })
+		runShellExec = func(name string, args ...string) ([]byte, error) { return []byte("[{}]"), nil }
+
+		exists, err := NetworkExists("bubble-foo-0000000000000000", "bubble-foo_default")
+		require.NoError(t, err)
+		require.True(t, exists)
+	})
+
+	t.Run("not found maps to false,nil", func(t *testing.T) {
+		origShell := runShellExec
+		t.Cleanup(func() { runShellExec = origShell })
+		runShellExec = func(name string, args ...string) ([]byte, error) {
+			return []byte("no such object: bubble-foo_default"), fakeExitError(1)
+		}
+
+		exists, err := NetworkExists("bubble-foo-0000000000000000", "bubble-foo_default")
+		require.NoError(t, err)
+		require.False(t, exists)
+	})
+
+	t.Run("unclassified error propagates", func(t *testing.T) {
+		origShell := runShellExec
+		t.Cleanup(func() { runShellExec = origShell })
+		runShellExec = func(name string, args ...string) ([]byte, error) {
+			return []byte("permission denied"), fakeExitError(1)
+		}
+
+		exists, err := NetworkExists("bubble-foo-0000000000000000", "bubble-foo_default")
+		require.Error(t, err)
+		require.False(t, exists)
+	})
+}
