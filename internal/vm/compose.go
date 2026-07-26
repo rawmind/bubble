@@ -452,6 +452,9 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	netName := networkNameFor(cfg.Name)
 	if err := EnsureNetwork(vmName, cfg, netName); err != nil {
 		if isStaleBridgeError(strings.ToLower(err.Error())) {
+			if sharedMode(vmName, cfg) {
+				return fmt.Errorf("bubble: error: the project network could not be recreated after a previous down left a stale bridge — run 'bubble compose down' for this project (or 'sudo nerdctl network rm %s' inside the shared VM %s) and retry; leave the shared VM itself running", netName, SharedVMName)
+			}
 			return fmt.Errorf("bubble: error: the project network could not be recreated after a previous down left a stale bridge — run 'bubble destroy' to clear it, then retry")
 		}
 		return err

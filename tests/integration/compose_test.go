@@ -20,6 +20,13 @@ const composeManifest = `services:
     image: nginx:alpine
 `
 
+const composePortManifest = `services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+`
+
 func TestIntegration_ComposeLifecycle(t *testing.T) {
 	requireRealVM(t)
 
@@ -86,7 +93,7 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 	bin := buildBinary(t)
 
 	projA := scratchProject(t)
-	require.NoError(t, os.WriteFile(filepath.Join(projA, "compose.yaml"), []byte(composeManifest), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(projA, "compose.yaml"), []byte(composePortManifest), 0o644))
 	nameA, err := naming.NameWithPostfix(projA)
 	require.NoError(t, err)
 	cfgA, err := config.New(nameA)
@@ -99,19 +106,30 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 	cfgB, err := config.New(nameB)
 	require.NoError(t, err)
 
+	projC := scratchProject(t)
+	require.NoError(t, os.WriteFile(filepath.Join(projC, "compose.yaml"), []byte(composePortManifest), 0o644))
+	nameC, err := naming.NameWithPostfix(projC)
+	require.NoError(t, err)
+	cfgC, err := config.New(nameC)
+	require.NoError(t, err)
+
 	netA := vm.ProjectNetworkName(nameA)
 	netB := vm.ProjectNetworkName(nameB)
 	require.NotEqual(t, netA, netB,
 		"two distinct projects must derive distinct <proj>_default networks so their stacks never collide in the one shared VM")
+	projAStack := strings.TrimSuffix(netA, "_default")
 
 	t.Cleanup(func() {
 		out, err := runBubble(t, bin, projA, "compose", "down")
 		t.Logf("teardown: project A compose down (%v): %s", err, strings.TrimSpace(out))
 		out, err = runBubble(t, bin, projB, "compose", "down")
 		t.Logf("teardown: project B compose down (%v): %s", err, strings.TrimSpace(out))
+		out, err = runBubble(t, bin, projC, "compose", "down")
+		t.Logf("teardown: project C compose down (%v): %s", err, strings.TrimSpace(out))
 		destroySharedBestEffort(t, bin, projA)
 		_ = os.RemoveAll(cfgA.SandboxDir)
 		_ = os.RemoveAll(cfgB.SandboxDir)
+		_ = os.RemoveAll(cfgC.SandboxDir)
 	})
 
 	bindA := enterSharedShell(t, bin, projA, "true")
@@ -131,6 +149,16 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 	psB, err := runBubble(t, bin, projB, "compose", "ps")
 	require.NoError(t, err, "project B compose ps must succeed host-side: %s", psB)
 	require.Contains(t, psB, "Up", "project B stack must coexist Up in the shared VM: %s", psB)
+
+	bindC := enterSharedShell(t, bin, projC, "true")
+	t.Logf("project C shared bind transcript: %s", strings.TrimSpace(bindC))
+	clash, clashErr := runBubbleTimeout(t, bin, projC, shellTimeout, "compose", "up")
+	require.Error(t, clashErr,
+		"D-04: project C publishing host port 8080 (already held by project A) must be refused before nerdctl compose up: %s", clash)
+	require.Contains(t, clash, "8080",
+		"D-04: the collision refusal must name the conflicting host port: %s", clash)
+	require.Contains(t, clash, projAStack,
+		"D-04: the collision refusal must name the sibling stack (project A's compose project) holding the port: %s", clash)
 
 	nerdctlPs := enterSharedShell(t, bin, projA, "sudo nerdctl ps --format '{{json .}}' || true")
 	t.Logf("shared-VM `nerdctl ps --format '{{json .}}'` field shape (pins D-04 A1/A2 for plan 14-02):\n%s", nerdctlPs)
