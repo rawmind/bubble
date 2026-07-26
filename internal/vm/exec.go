@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"time"
 )
@@ -47,6 +48,20 @@ var runShellExec = func(name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "limactl", fullArgs...)
 	slog.Debug("exec", "argv", cmd.Args)
 	return cmd.CombinedOutput()
+}
+
+func buildLimaShellCmd(name string, args ...string) *exec.Cmd {
+	fullArgs := append([]string{"shell", name, "--"}, args...)
+	return exec.Command("limactl", fullArgs...)
+}
+
+var runShellStream = func(name string, args ...string) error {
+	cmd := buildLimaShellCmd(name, args...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Stdin = os.Stdin
+	slog.Debug("exec", "argv", cmd.Args)
+	return cmd.Run()
 }
 
 var runCopy = func(src, dst string) ([]byte, error) {

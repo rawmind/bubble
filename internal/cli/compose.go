@@ -15,12 +15,15 @@ import (
 
 var composeUp = vm.ComposeUp
 var composeDown = vm.ComposeDown
+var composeLogs = vm.ComposeLogs
 var composeResolveFile = vm.ResolveComposeFile
 var composePreflight = vm.RunComposePreflight
 
 var composeFileFlag string
 var composeUpNoSync bool
 var composeDownVolumes bool
+var composeLogsFollow bool
+var composeLogsTail int
 
 var composeCmd = &cobra.Command{
 	Use:   "compose",
@@ -41,13 +44,24 @@ var composeDownCmd = &cobra.Command{
 	RunE:  runComposeDown,
 }
 
+var composeLogsCmd = &cobra.Command{
+	Use:   "logs [service]",
+	Short: "Stream the compose stack's logs from inside the sandbox",
+	Args:  cobra.MaximumNArgs(1),
+	RunE:  runComposeLogs,
+}
+
 func init() {
 	composeUpCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
 	composeUpCmd.Flags().BoolVar(&composeUpNoSync, "no-sync", false, "skip the workspace rsync before bringing the stack up")
 	composeDownCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
 	composeDownCmd.Flags().BoolVarP(&composeDownVolumes, "volumes", "v", false, "also remove named volumes declared in the compose file")
+	composeLogsCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")
+	composeLogsCmd.Flags().BoolVarP(&composeLogsFollow, "follow", "f", false, "stream new log output until interrupted")
+	composeLogsCmd.Flags().IntVar(&composeLogsTail, "tail", 0, "number of trailing lines to show per service (0 shows all)")
 	composeCmd.AddCommand(composeUpCmd)
 	composeCmd.AddCommand(composeDownCmd)
+	composeCmd.AddCommand(composeLogsCmd)
 }
 
 func runComposeUp(cmd *cobra.Command, args []string) error {
@@ -138,4 +152,52 @@ func runComposeDown(cmd *cobra.Command, args []string) error {
 	}
 
 	return composeDown(vmName, cfg, cwd, relFile, composeDownVolumes)
+}
+
+func runComposeLogs(cmd *cobra.Command, args []string) error {
+	if err := checkPreflight(); err != nil {
+		return err
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+	}
+
+	name, err := naming.NameWithPostfix(cwd)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := newConfig(name)
+	if err != nil {
+		return err
+	}
+
+	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
+		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
+	}
+
+	resolved, err := composeResolveFile(cwd, composeFileFlag)
+	if err != nil {
+		return err
+	}
+
+	relFile, err := filepath.Rel(cwd, resolved)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not resolve compose file path relative to project: %w", err)
+	}
+
+	var service string
+	if len(args) == 1 {
+		service = args[0]
+	}
+
+	vmName := name
+
+	if err := ensureVM(vmName, cfg, cwd); err != nil {
+		return err
+	}
+
+	return composeLogs(vmName, cfg, relFile, service, composeLogsFollow, composeLogsTail)
 }

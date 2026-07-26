@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -284,4 +285,31 @@ func ComposeDown(vmName string, cfg config.Config, projectDir, vmRelComposeFile 
 
 	fmt.Fprintf(os.Stdout, "✓ stopped stack %s (see %s)\n", proj, cfg.ComposeLogPath())
 	return nil
+}
+
+func ComposeLogs(vmName string, cfg config.Config, vmRelComposeFile, service string, follow bool, tail int) error {
+	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+	if err != nil {
+		return err
+	}
+
+	argv := []string{"sudo", "nerdctl", "compose",
+		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "logs"}
+	if follow {
+		argv = append(argv, "-f")
+	}
+	if tail > 0 {
+		argv = append(argv, "--tail", strconv.Itoa(tail))
+	}
+	if service != "" {
+		argv = append(argv, service)
+	}
+
+	if follow {
+		return runShellStream(vmName, argv...)
+	}
+
+	out, cerr := runShellExec(vmName, argv...)
+	_, _ = os.Stdout.Write(out)
+	return cerr
 }
