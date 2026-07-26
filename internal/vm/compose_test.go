@@ -372,6 +372,109 @@ func TestComposeLogs_SurfacesExecErrorHostSide(t *testing.T) {
 	require.Error(t, err, "a buffered logs failure must surface nerdctl's message host-side, not be swallowed (Pitfall 4)")
 }
 
+func composeSubcommandExec(t *testing.T, keyword string, captured *[]string, out []byte, cerr error) func(string, ...string) ([]byte, error) {
+	t.Helper()
+	return func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case strings.Contains(joined, "compose") && strings.Contains(joined, keyword):
+			*captured = args
+			return out, cerr
+		default:
+			t.Fatalf("unexpected runShellExec args: %v", args)
+			return nil, nil
+		}
+	}
+}
+
+func TestComposePs_ArgvPinsProjectAndFileNoExtraFlags(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeSubcommandExec(t, "ps", &captured, []byte(""), nil)
+
+	require.NoError(t, ComposePs(cfg.Name, cfg, "compose.yaml"))
+
+	expected := []string{
+		"sudo", "nerdctl", "compose",
+		"-p", composeProjectNameFor(cfg.Name),
+		"-f", "/home/testuser/workspace/compose.yaml",
+		"--project-directory", "/home/testuser/workspace",
+		"ps",
+	}
+	require.Equal(t, expected, captured,
+		"ps must pin -p/-f/--project-directory and carry no flag beyond them (D-06)")
+}
+
+func TestComposePs_SurfacesExecErrorHostSide(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeSubcommandExec(t, "ps", &captured, []byte("no compose file found"), fakeExitError(1))
+
+	err := ComposePs(cfg.Name, cfg, "compose.yaml")
+	require.Error(t, err, "an empty/absent stack must surface nerdctl's message host-side, not be swallowed (Pitfall 4)")
+}
+
+func TestComposeRestart_EmptyServiceRestartsAll(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeSubcommandExec(t, "restart", &captured, []byte(""), nil)
+
+	require.NoError(t, ComposeRestart(cfg.Name, cfg, "compose.yaml", ""))
+
+	expected := []string{
+		"sudo", "nerdctl", "compose",
+		"-p", composeProjectNameFor(cfg.Name),
+		"-f", "/home/testuser/workspace/compose.yaml",
+		"--project-directory", "/home/testuser/workspace",
+		"restart",
+	}
+	require.Equal(t, expected, captured,
+		"restart with no service must omit the positional so nerdctl restarts ALL services (COMPOSE-07)")
+	require.Equal(t, "restart", captured[len(captured)-1], "the final argv element must be a bare restart")
+}
+
+func TestComposeRestart_NamedServiceAppendsPositional(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeSubcommandExec(t, "restart", &captured, []byte(""), nil)
+
+	require.NoError(t, ComposeRestart(cfg.Name, cfg, "compose.yaml", "db"))
+
+	require.Equal(t, "db", captured[len(captured)-1], "a named service must append as the final positional")
+	require.Equal(t, "restart", captured[len(captured)-2], "the service positional must immediately follow restart")
+}
+
+func TestComposeRestart_SurfacesExecErrorHostSide(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeSubcommandExec(t, "restart", &captured, []byte("no running stack"), fakeExitError(1))
+
+	err := ComposeRestart(cfg.Name, cfg, "compose.yaml", "")
+	require.Error(t, err, "a restart against no running stack must surface nerdctl's message host-side (Pitfall 4)")
+}
+
 func TestResolveComposeFile_MinimalPickAndExplicit(t *testing.T) {
 	t.Run("picks the first existing candidate", func(t *testing.T) {
 		cwd := t.TempDir()

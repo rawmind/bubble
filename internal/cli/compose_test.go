@@ -141,6 +141,109 @@ func TestComposeLogs_DashFMeansFollowNotFile(t *testing.T) {
 	require.True(t, capturedFollow, "-f on logs must mean --follow, not --file (the --file flag is long-only on logs to avoid the -f collision)")
 }
 
+func TestComposePs_PositionalRejected(t *testing.T) {
+	_, err := execRoot(t, []string{"compose", "ps", "extra"})
+	require.Error(t, err, "ps takes no positional args (cobra.NoArgs)")
+}
+
+func TestComposePs_UnknownFlagRejected(t *testing.T) {
+	_, err := execRoot(t, []string{"compose", "ps", "--anything"})
+	require.Error(t, err, "ps exposes no flags beyond --file — unknown flags rejected (D-06)")
+}
+
+func TestComposeRestart_ExcessPositionalRejected(t *testing.T) {
+	_, err := execRoot(t, []string{"compose", "restart", "a", "b"})
+	require.Error(t, err, "restart takes at most one service positional (MaximumNArgs(1))")
+}
+
+func TestComposeRestart_ServiceThreaded(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origRestart, origResolve := checkPreflight, newConfig, ensureVM, composeRestart, composeResolveFile
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composeRestart, composeResolveFile = origPreflight, origNewConfig, origEnsure, origRestart, origResolve
+		composeFileFlag = ""
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yml"), []byte("services:\n  api:\n    image: nginx\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+
+	var capturedRel, capturedSvc string
+	composeRestart = func(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
+		capturedRel = vmRelComposeFile
+		capturedSvc = service
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "restart", "--file", "compose.yml", "db"})
+	require.NoError(t, err)
+	require.Equal(t, "compose.yml", capturedRel, "the explicit --file must thread through as the VM-relative compose file")
+	require.Equal(t, "db", capturedSvc, "the service positional must thread through to vm.ComposeRestart")
+}
+
+func TestComposeRestart_NoServiceThreadsEmpty(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origRestart, origResolve := checkPreflight, newConfig, ensureVM, composeRestart, composeResolveFile
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composeRestart, composeResolveFile = origPreflight, origNewConfig, origEnsure, origRestart, origResolve
+		composeFileFlag = ""
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yaml"), []byte("services:\n  api:\n    image: nginx\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+
+	var capturedSvc string
+	sentinel := "unset"
+	capturedSvc = sentinel
+	composeRestart = func(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
+		capturedSvc = service
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "restart"})
+	require.NoError(t, err)
+	require.Equal(t, "", capturedSvc, "no service positional must thread an empty service so ALL services restart (COMPOSE-07)")
+}
+
+func TestComposePs_Threaded(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origPs, origResolve := checkPreflight, newConfig, ensureVM, composePs, composeResolveFile
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composePs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origPs, origResolve
+		composeFileFlag = ""
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yml"), []byte("services:\n  api:\n    image: nginx\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+
+	var capturedRel string
+	composePs = func(vmName string, cfg config.Config, vmRelComposeFile string) error {
+		capturedRel = vmRelComposeFile
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "ps", "--file", "compose.yml"})
+	require.NoError(t, err)
+	require.Equal(t, "compose.yml", capturedRel, "the explicit --file must thread through as the VM-relative compose file")
+}
+
 func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 	origPreflight, origNewConfig, origEnsure, origUp := checkPreflight, newConfig, ensureVM, composeUp
 	t.Cleanup(func() {
