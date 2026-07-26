@@ -16,6 +16,8 @@ import (
 var composeUp = vm.ComposeUp
 var composeDown = vm.ComposeDown
 var composeLogs = vm.ComposeLogs
+var composePs = vm.ComposePs
+var composeRestart = vm.ComposeRestart
 var composeResolveFile = vm.ResolveComposeFile
 var composePreflight = vm.RunComposePreflight
 
@@ -51,6 +53,20 @@ var composeLogsCmd = &cobra.Command{
 	RunE:  runComposeLogs,
 }
 
+var composePsCmd = &cobra.Command{
+	Use:   "ps",
+	Short: "List the compose stack's service state inside the sandbox",
+	Args:  cobra.NoArgs,
+	RunE:  runComposePs,
+}
+
+var composeRestartCmd = &cobra.Command{
+	Use:   "restart [service]",
+	Short: "Restart one or all of the compose stack's services inside the sandbox",
+	Args:  cobra.MaximumNArgs(1),
+	RunE:  runComposeRestart,
+}
+
 func init() {
 	composeUpCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
 	composeUpCmd.Flags().BoolVar(&composeUpNoSync, "no-sync", false, "skip the workspace rsync before bringing the stack up")
@@ -59,9 +75,13 @@ func init() {
 	composeLogsCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")
 	composeLogsCmd.Flags().BoolVarP(&composeLogsFollow, "follow", "f", false, "stream new log output until interrupted")
 	composeLogsCmd.Flags().IntVar(&composeLogsTail, "tail", 0, "number of trailing lines to show per service (0 shows all)")
+	composePsCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")
+	composeRestartCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")
 	composeCmd.AddCommand(composeUpCmd)
 	composeCmd.AddCommand(composeDownCmd)
 	composeCmd.AddCommand(composeLogsCmd)
+	composeCmd.AddCommand(composePsCmd)
+	composeCmd.AddCommand(composeRestartCmd)
 }
 
 func runComposeUp(cmd *cobra.Command, args []string) error {
@@ -200,4 +220,95 @@ func runComposeLogs(cmd *cobra.Command, args []string) error {
 	}
 
 	return composeLogs(vmName, cfg, relFile, service, composeLogsFollow, composeLogsTail)
+}
+
+func runComposePs(cmd *cobra.Command, args []string) error {
+	if err := checkPreflight(); err != nil {
+		return err
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+	}
+
+	name, err := naming.NameWithPostfix(cwd)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := newConfig(name)
+	if err != nil {
+		return err
+	}
+
+	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
+		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
+	}
+
+	resolved, err := composeResolveFile(cwd, composeFileFlag)
+	if err != nil {
+		return err
+	}
+
+	relFile, err := filepath.Rel(cwd, resolved)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not resolve compose file path relative to project: %w", err)
+	}
+
+	vmName := name
+
+	if err := ensureVM(vmName, cfg, cwd); err != nil {
+		return err
+	}
+
+	return composePs(vmName, cfg, relFile)
+}
+
+func runComposeRestart(cmd *cobra.Command, args []string) error {
+	if err := checkPreflight(); err != nil {
+		return err
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+	}
+
+	name, err := naming.NameWithPostfix(cwd)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := newConfig(name)
+	if err != nil {
+		return err
+	}
+
+	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
+		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
+	}
+
+	resolved, err := composeResolveFile(cwd, composeFileFlag)
+	if err != nil {
+		return err
+	}
+
+	relFile, err := filepath.Rel(cwd, resolved)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not resolve compose file path relative to project: %w", err)
+	}
+
+	var service string
+	if len(args) == 1 {
+		service = args[0]
+	}
+
+	vmName := name
+
+	if err := ensureVM(vmName, cfg, cwd); err != nil {
+		return err
+	}
+
+	return composeRestart(vmName, cfg, relFile, service)
 }

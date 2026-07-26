@@ -313,3 +313,32 @@ func ComposeLogs(vmName string, cfg config.Config, vmRelComposeFile, service str
 	_, _ = os.Stdout.Write(out)
 	return cerr
 }
+
+func ComposePs(vmName string, cfg config.Config, vmRelComposeFile string) error {
+	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+	if err != nil {
+		return err
+	}
+
+	out, cerr := runShellExec(vmName, "sudo", "nerdctl", "compose",
+		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "ps")
+	_, _ = os.Stdout.Write(out)
+	return cerr
+}
+
+func ComposeRestart(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
+	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+	if err != nil {
+		return err
+	}
+
+	argv := []string{"sudo", "nerdctl", "compose",
+		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "restart"}
+	if service != "" {
+		argv = append(argv, service)
+	}
+
+	out, cerr := runShellExec(vmName, argv...)
+	_, _ = os.Stdout.Write(out)
+	return cerr
+}
