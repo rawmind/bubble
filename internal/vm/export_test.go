@@ -536,6 +536,73 @@ func TestExportChanges_SummaryPrintedOnRealExport(t *testing.T) {
 	require.Contains(t, buf.String(), "2 files changed, 5 insertions(+), 1 deletion(-)", "every real export must print a one-line summary")
 }
 
+func TestExportChanges_OutputPath(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	out := []byte(" 1 file changed, 1 insertion(+)\n" + untrackedMarker + "\n")
+	var calls [][]string
+	runShellExec = newRoutingShellExec(out, nil, &calls)
+
+	patchContent := []byte("diff --git a/foo b/foo\n+bar\n")
+
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), patchContent, 0o644))
+	target := filepath.Join(t.TempDir(), "chosen.patch")
+
+	var buf bytes.Buffer
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Output: target, InfoWriter: &buf})
+	require.NoError(t, err)
+
+	got, readErr := os.ReadFile(target)
+	require.NoError(t, readErr)
+	require.Equal(t, patchContent, got, "the patch must be written to the chosen -o path")
+	_, statErr := os.Stat(cfg.PatchFilePath())
+	require.True(t, os.IsNotExist(statErr), "relocating with -o must not leave a stale default patch")
+
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), patchContent, 0o644))
+	buf.Reset()
+	err = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{InfoWriter: &buf})
+	require.NoError(t, err)
+	got, readErr = os.ReadFile(cfg.PatchFilePath())
+	require.NoError(t, readErr)
+	require.Equal(t, patchContent, got, "an empty -o must leave the patch at the default path")
+}
+
+func TestExportChanges_StdoutClean(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	patchContent := []byte("diff --git a/foo b/foo\n@@ -0,0 +1 @@\n+bar\n")
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), patchContent, 0o644))
+
+	out := []byte(" 1 file changed, 1 insertion(+)\n" + untrackedMarker + "\n")
+	var calls [][]string
+	runShellExec = newRoutingShellExec(out, nil, &calls)
+
+	var callErr error
+	stdout, stderr := captureOutput(t, func() {
+		callErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Output: "-"})
+	})
+	require.NoError(t, callErr)
+
+	require.Equal(t, string(patchContent), stdout, "stdout must be byte-exact the patch content in -o - mode")
+	require.NotContains(t, stdout, "bubble:", "stdout must carry no info/warning/summary text in -o - mode")
+	require.Contains(t, stderr, "bubble: info: patch streamed to stdout", "the info line must be on stderr")
+	require.Contains(t, stderr, "1 file changed, 1 insertion(+)", "the summary must be on stderr, not stdout")
+}
+
 func TestExportChanges_NeverInvokesRsync(t *testing.T) {
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)

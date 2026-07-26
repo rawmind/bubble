@@ -147,6 +147,9 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	if infoW == nil {
 		infoW = os.Stdout
 	}
+	if opts.Output == "-" {
+		infoW = os.Stderr
+	}
 
 	if err := checkHostGitAvailable(); err != nil {
 		return err
@@ -218,13 +221,52 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 		return nil
 	}
 
-	if fileInfo.Size() == 0 {
-		fmt.Fprintf(infoW, "bubble: info: no changes found to export — an empty patch was written to %s\n", cfg.PatchFilePath())
-	} else {
-		fmt.Fprintf(infoW, "bubble: info: changes exported to %s\n", cfg.PatchFilePath())
+	switch opts.Output {
+	case "-":
+		patchBytes, readErr := os.ReadFile(cfg.PatchFilePath())
+		if readErr != nil {
+			return fmt.Errorf("bubble: error: exported patch file could not be read: %w", readErr)
+		}
+		if _, writeErr := os.Stdout.Write(patchBytes); writeErr != nil {
+			return fmt.Errorf("bubble: error: failed to stream patch to stdout: %w", writeErr)
+		}
+		if fileInfo.Size() == 0 {
+			fmt.Fprintf(infoW, "bubble: info: no changes found to export — an empty patch was streamed to stdout\n")
+		} else {
+			fmt.Fprintf(infoW, "bubble: info: patch streamed to stdout\n")
+		}
+	case "":
+		if fileInfo.Size() == 0 {
+			fmt.Fprintf(infoW, "bubble: info: no changes found to export — an empty patch was written to %s\n", cfg.PatchFilePath())
+		} else {
+			fmt.Fprintf(infoW, "bubble: info: changes exported to %s\n", cfg.PatchFilePath())
+		}
+	default:
+		if err := relocatePatch(cfg.PatchFilePath(), opts.Output); err != nil {
+			return err
+		}
+		if fileInfo.Size() == 0 {
+			fmt.Fprintf(infoW, "bubble: info: no changes found to export — an empty patch was written to %s\n", opts.Output)
+		} else {
+			fmt.Fprintf(infoW, "bubble: info: changes exported to %s\n", opts.Output)
+		}
 	}
 	printExportSummary(infoW, summary)
 
+	return nil
+}
+
+func relocatePatch(srcPath, destPath string) error {
+	data, err := os.ReadFile(srcPath)
+	if err != nil {
+		return fmt.Errorf("bubble: error: exported patch file could not be read: %w", err)
+	}
+	if err := os.WriteFile(destPath, data, 0o644); err != nil {
+		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", destPath, err)
+	}
+	if err := os.Remove(srcPath); err != nil {
+		return fmt.Errorf("bubble: error: failed to remove the default patch file after relocation: %w", err)
+	}
 	return nil
 }
 
