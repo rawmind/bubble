@@ -762,6 +762,29 @@ func TestStatus_NetworkLine(t *testing.T) {
 		require.NoError(t, err)
 		require.Regexp(t, `Network:\s+none`, out)
 	})
+
+	t.Run("unknown when inspect errors", func(t *testing.T) {
+		origPreflight, origNewConfig, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet := checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists
+		t.Cleanup(func() {
+			checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists = origPreflight, origNewConfig, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet
+		})
+
+		t.Setenv("HOME", t.TempDir())
+
+		checkPreflight = func() error { return nil }
+		newConfig = config.New
+		perProjectVMExists = func(name string) (bool, error) { return false, nil }
+		inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "running"}, nil }
+		listLiveSessions = func(vmName string) ([]string, error) { return nil, nil }
+		imageExists = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
+		isProvisioned = func(name string) (bool, error) { return true, nil }
+		imageMarkerCur = func(cfg config.Config) (bool, error) { return true, nil }
+		netExists = func(vmName, networkName string) (bool, error) { return false, errors.New("inspect failed") }
+
+		out, err := execRoot(t, []string{"status"})
+		require.NoError(t, err)
+		require.Regexp(t, `Network:\s+unknown`, out)
+	})
 }
 
 func TestStatus_ModeLabelSharedVsPerProject(t *testing.T) {

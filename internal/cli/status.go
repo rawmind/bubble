@@ -104,7 +104,9 @@ a read-only tail of the VM console and this project's container logs.`,
 				sharedSessions = strconv.Itoa(len(sessions))
 			}
 			netName := vm.ProjectNetworkName(name)
-			if ok, netErr := netExists(vmName, netName); netErr == nil && ok {
+			if ok, netErr := netExists(vmName, netName); netErr != nil {
+				networkState = "unknown"
+			} else if ok {
 				networkState = netName + " (attached)"
 			} else {
 				networkState = "none"
