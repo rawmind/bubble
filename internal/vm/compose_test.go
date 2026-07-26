@@ -285,6 +285,93 @@ func TestComposeDown_FailureNamesComposeLogPath(t *testing.T) {
 	require.Contains(t, err.Error(), cfg.ComposeLogPath(), "a down failure must name the compose.log path")
 }
 
+func composeGuestHomeExec(t *testing.T) func(string, ...string) ([]byte, error) {
+	t.Helper()
+	return func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME" {
+			return []byte("/home/testuser\n"), nil
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+}
+
+func TestComposeLogs_FollowRoutesThroughStreamSeam(t *testing.T) {
+	origExec, origStream := runShellExec, runShellStream
+	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	runShellExec = composeGuestHomeExec(t)
+	var streamArgs []string
+	runShellStream = func(name string, args ...string) error {
+		streamArgs = args
+		return nil
+	}
+
+	require.NoError(t, ComposeLogs(cfg.Name, cfg, "compose.yaml", "api", true, 0))
+
+	expected := []string{
+		"sudo", "nerdctl", "compose",
+		"-p", composeProjectNameFor(cfg.Name),
+		"-f", "/home/testuser/workspace/compose.yaml",
+		"--project-directory", "/home/testuser/workspace",
+		"logs", "-f", "api",
+	}
+	require.Equal(t, expected, streamArgs,
+		"follow logs must route through the timeout-free runShellStream seam with -f and the service positional (Pitfall 1)")
+}
+
+func TestComposeLogs_TailRoutesThroughBufferedExec(t *testing.T) {
+	origExec, origStream := runShellExec, runShellStream
+	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME" {
+			return []byte("/home/testuser\n"), nil
+		}
+		captured = args
+		return []byte(""), nil
+	}
+	runShellStream = func(name string, args ...string) error {
+		t.Fatal("non-follow logs must not stream — it must use the buffered runShellExec (Pitfall 1)")
+		return nil
+	}
+
+	require.NoError(t, ComposeLogs(cfg.Name, cfg, "compose.yaml", "", false, 100))
+
+	expected := []string{
+		"sudo", "nerdctl", "compose",
+		"-p", composeProjectNameFor(cfg.Name),
+		"-f", "/home/testuser/workspace/compose.yaml",
+		"--project-directory", "/home/testuser/workspace",
+		"logs", "--tail", "100",
+	}
+	require.Equal(t, expected, captured,
+		"non-follow logs with --tail must use the buffered exec, carry --tail 100, and omit -f and the empty service positional")
+}
+
+func TestComposeLogs_SurfacesExecErrorHostSide(t *testing.T) {
+	origExec, origStream := runShellExec, runShellStream
+	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME" {
+			return []byte("/home/testuser\n"), nil
+		}
+		return []byte("no compose file found"), fakeExitError(1)
+	}
+	runShellStream = func(name string, args ...string) error { return nil }
+
+	err := ComposeLogs(cfg.Name, cfg, "compose.yaml", "", false, 0)
+	require.Error(t, err, "a buffered logs failure must surface nerdctl's message host-side, not be swallowed (Pitfall 4)")
+}
+
 func TestResolveComposeFile_MinimalPickAndExplicit(t *testing.T) {
 	t.Run("picks the first existing candidate", func(t *testing.T) {
 		cwd := t.TempDir()

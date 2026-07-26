@@ -63,6 +63,84 @@ func TestComposeDown_VolumesFlagThreaded(t *testing.T) {
 	require.True(t, capturedDrop, "--volumes must thread dropVolumes=true through to vm.ComposeDown")
 }
 
+func TestComposeLogs_UnknownFlagRejected(t *testing.T) {
+	_, err := execRoot(t, []string{"compose", "logs", "--nope"})
+	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough (D-06)")
+}
+
+func TestComposeLogs_ExcessPositionalRejected(t *testing.T) {
+	_, err := execRoot(t, []string{"compose", "logs", "a", "b"})
+	require.Error(t, err, "logs takes at most one service positional (MaximumNArgs(1))")
+}
+
+func TestComposeLogs_FollowTailServiceThreaded(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origLogs, origResolve := checkPreflight, newConfig, ensureVM, composeLogs, composeResolveFile
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composeLogs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origLogs, origResolve
+		composeFileFlag = ""
+		composeLogsFollow = false
+		composeLogsTail = 0
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yml"), []byte("services:\n  api:\n    image: nginx\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+
+	var capturedRel, capturedSvc string
+	var capturedFollow bool
+	var capturedTail int
+	composeLogs = func(vmName string, cfg config.Config, vmRelComposeFile, service string, follow bool, tail int) error {
+		capturedRel = vmRelComposeFile
+		capturedSvc = service
+		capturedFollow = follow
+		capturedTail = tail
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "logs", "--file", "compose.yml", "--follow", "--tail", "50", "api"})
+	require.NoError(t, err)
+	require.Equal(t, "compose.yml", capturedRel, "the explicit --file must thread through as the VM-relative compose file")
+	require.Equal(t, "api", capturedSvc, "the service positional must thread through")
+	require.True(t, capturedFollow, "--follow must thread follow=true through to vm.ComposeLogs")
+	require.Equal(t, 50, capturedTail, "--tail must thread through to vm.ComposeLogs")
+}
+
+func TestComposeLogs_DashFMeansFollowNotFile(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origLogs, origResolve := checkPreflight, newConfig, ensureVM, composeLogs, composeResolveFile
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composeLogs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origLogs, origResolve
+		composeFileFlag = ""
+		composeLogsFollow = false
+		composeLogsTail = 0
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yaml"), []byte("services:\n  api:\n    image: nginx\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+
+	var capturedFollow bool
+	composeLogs = func(vmName string, cfg config.Config, vmRelComposeFile, service string, follow bool, tail int) error {
+		capturedFollow = follow
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "logs", "-f"})
+	require.NoError(t, err)
+	require.True(t, capturedFollow, "-f on logs must mean --follow, not --file (the --file flag is long-only on logs to avoid the -f collision)")
+}
+
 func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 	origPreflight, origNewConfig, origEnsure, origUp := checkPreflight, newConfig, ensureVM, composeUp
 	t.Cleanup(func() {

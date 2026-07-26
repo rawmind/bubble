@@ -37,3 +37,13 @@ func TestRunStreaming_NonZeroExitReturnsTranscript(t *testing.T) {
 	require.Equal(t, 3, exitErr.ExitCode())
 	require.Contains(t, string(out), "boom")
 }
+
+func TestBuildLimaShellCmd_ArgvNoDeadline(t *testing.T) {
+	cmd := buildLimaShellCmd("vm0", "sudo", "nerdctl", "compose", "logs", "-f")
+	require.Equal(t,
+		[]string{"limactl", "shell", "vm0", "--", "sudo", "nerdctl", "compose", "logs", "-f"},
+		cmd.Args,
+		"the streaming seam must build a discrete-argv limactl shell command (never sh -c)")
+	require.Nil(t, cmd.Cancel,
+		"the streaming seam must impose no deadline — follow-mode is unbounded (Pitfall 1)")
+}
