@@ -207,6 +207,21 @@ func countStarted(out []byte) int {
 	return count
 }
 
+func composeVMPaths(vmName string, cfg config.Config, vmRelComposeFile string) (proj, vmWorkspace, vmFile string, err error) {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return "", "", "", err
+	}
+	vmWorkspace = guestHome + "/" + workspaceRelPathFor(vmName, cfg)
+	vmFile = vmWorkspace + "/" + vmRelComposeFile
+	proj = composeProjectNameFor(cfg.Name)
+	return proj, vmWorkspace, vmFile, nil
+}
+
+func isStaleBridgeError(msg string) bool {
+	return strings.Contains(msg, "already has an ip address different from")
+}
+
 func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
@@ -220,16 +235,16 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 
 	netName := networkNameFor(cfg.Name)
 	if err := EnsureNetwork(vmName, cfg, netName); err != nil {
+		if isStaleBridgeError(strings.ToLower(err.Error())) {
+			return fmt.Errorf("bubble: error: the project network could not be recreated after a previous down left a stale bridge — run 'bubble destroy' to clear it, then retry")
+		}
 		return err
 	}
 
-	guestHome, err := resolveGuestHome(vmName)
+	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
 	if err != nil {
 		return err
 	}
-	vmWorkspace := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
-	vmFile := vmWorkspace + "/" + vmRelComposeFile
-	proj := composeProjectNameFor(cfg.Name)
 
 	out, cerr := runShellExec(vmName, "sudo", "nerdctl", "compose",
 		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "up", "-d")
@@ -243,5 +258,30 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 
 	fmt.Fprintf(os.Stdout, "→ network %s ready\n", netName)
 	fmt.Fprintf(os.Stdout, "✓ started %d services (see %s)\n", countStarted(out), cfg.ComposeLogPath())
+	return nil
+}
+
+func ComposeDown(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, dropVolumes bool) error {
+	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+	if err != nil {
+		return err
+	}
+
+	argv := []string{"sudo", "nerdctl", "compose",
+		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "down"}
+	if dropVolumes {
+		argv = append(argv, "-v")
+	}
+
+	out, cerr := runShellExec(vmName, argv...)
+	if lf, lerr := openTruncLog(cfg.ComposeLogPath()); lerr == nil {
+		_, _ = lf.Write(out)
+		_ = lf.Close()
+	}
+	if cerr != nil {
+		return subprocess.WrapExitError(fmt.Sprintf("Failed to tear compose stack down (see %s)", cfg.ComposeLogPath()), out, cerr)
+	}
+
+	fmt.Fprintf(os.Stdout, "✓ stopped stack %s (see %s)\n", proj, cfg.ComposeLogPath())
 	return nil
 }
