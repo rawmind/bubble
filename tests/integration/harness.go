@@ -36,6 +36,11 @@ func repoRoot(t *testing.T) string {
 
 func runBubble(t *testing.T, bin, projectDir string, args ...string) (string, error) {
 	t.Helper()
+	return runBubbleTimeout(t, bin, projectDir, exportTimeout, args...)
+}
+
+func runBubbleTimeout(t *testing.T, bin, projectDir string, timeout time.Duration, args ...string) (string, error) {
+	t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = projectDir
 	cmd.Env = os.Environ()
@@ -51,9 +56,9 @@ func runBubble(t *testing.T, bin, projectDir string, args ...string) (string, er
 	select {
 	case err := <-done:
 		return buf.String(), err
-	case <-time.After(exportTimeout):
+	case <-time.After(timeout):
 		_ = cmd.Process.Kill()
-		t.Fatalf("bubble %v timed out after %s; output:\n%s", args, exportTimeout, buf.String())
+		t.Fatalf("bubble %v timed out after %s; output:\n%s", args, timeout, buf.String())
 		return buf.String(), nil
 	}
 }
