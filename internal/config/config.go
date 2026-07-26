@@ -64,6 +64,10 @@ func (c Config) BuildLogPath() string {
 	return filepath.Join(c.SandboxDir, "build.log")
 }
 
+func (c Config) ComposeLogPath() string {
+	return filepath.Join(c.SandboxDir, "compose.log")
+}
+
 func (c Config) BindingFilePath() string {
 	return filepath.Join(c.SandboxDir, "binding.json")
 }

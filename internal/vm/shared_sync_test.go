@@ -58,7 +58,7 @@ func TestSharedSyncUsesRsyncPushWithTransport(t *testing.T) {
 		return []byte(""), nil
 	}
 
-	err := syncWorkspace(SharedVMName, cfg, t.TempDir())
+	err := SyncWorkspace(SharedVMName, cfg, t.TempDir())
 	require.NoError(t, err)
 	require.True(t, pushCalled, "shared mode must push over host rsync")
 
@@ -97,7 +97,7 @@ func captureSharedSyncDest(t *testing.T, cfg config.Config, projectDir string) [
 		return []byte(""), nil
 	}
 
-	require.NoError(t, syncWorkspace(SharedVMName, cfg, projectDir))
+	require.NoError(t, SyncWorkspace(SharedVMName, cfg, projectDir))
 	return captured
 }
 
@@ -188,7 +188,7 @@ func TestSharedSyncEmptyProjectCreatesWorkspace(t *testing.T) {
 		return []byte(""), nil
 	}
 
-	err := syncWorkspace(SharedVMName, cfg, t.TempDir())
+	err := SyncWorkspace(SharedVMName, cfg, t.TempDir())
 	require.NoError(t, err)
 	require.Equal(t, "/home/lima/workspace/bubble-alpha-1111111111111111", mkdirDest,
 		"the per-project workspace subdir must be created even with no files to push")
@@ -244,7 +244,7 @@ func TestDefaultSyncDoesNotUseRsyncPathOverride(t *testing.T) {
 		return nil, nil
 	}
 
-	require.NoError(t, syncWorkspace(cfg.Name, cfg, t.TempDir()))
+	require.NoError(t, SyncWorkspace(cfg.Name, cfg, t.TempDir()))
 	require.NotContains(t, inVMRsyncArgs, "--rsync-path=sudo rsync",
 		"default mode already runs rsync as root in-VM and must stay behaviorally identical")
 }
@@ -276,7 +276,7 @@ func TestDefaultSyncDoesNotUseRsyncPush(t *testing.T) {
 		return nil, nil
 	}
 
-	err := syncWorkspace(cfg.Name, cfg, t.TempDir())
+	err := SyncWorkspace(cfg.Name, cfg, t.TempDir())
 	require.NoError(t, err)
 	require.True(t, sawInVMRsync, "default mode must run the in-VM sudo rsync")
 }

@@ -159,7 +159,7 @@ func stageSSHConfig(cfg config.Config, vmName string) (string, error) {
 	return staged, nil
 }
 
-func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
+func SyncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	ignoreMatcher, err := readBubbleIgnore(projectDir)
 	if err != nil {
 		return err
@@ -314,7 +314,7 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
-	if err := syncWorkspace(vmName, cfg, projectDir); err != nil {
+	if err := SyncWorkspace(vmName, cfg, projectDir); err != nil {
 		return err
 	}
 
