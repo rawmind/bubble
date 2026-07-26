@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"bubble/internal/config"
 	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
@@ -84,6 +85,17 @@ func init() {
 	composeCmd.AddCommand(composeRestartCmd)
 }
 
+func requirePerProjectBinding(cfg config.Config) error {
+	binding, hasBinding, err := config.ReadBinding(cfg)
+	if err != nil {
+		return err
+	}
+	if hasBinding && binding.Mode == config.BindingModeShared {
+		return fmt.Errorf("bubble: error: compose is per-project only in v1.2, but this project is bound to the shared VM %s — run the stack from a per-project session or use `bubble shell --shared`; targeting the shared VM from compose is deferred to a later milestone", vm.SharedVMName)
+	}
+	return nil
+}
+
 func runComposeUp(cmd *cobra.Command, args []string) error {
 	if err := checkPreflight(); err != nil {
 		return err
@@ -106,6 +118,10 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 
 	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
+	}
+
+	if err := requirePerProjectBinding(cfg); err != nil {
+		return err
 	}
 
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
@@ -155,6 +171,10 @@ func runComposeDown(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
+	if err := requirePerProjectBinding(cfg); err != nil {
+		return err
+	}
+
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
 	if err != nil {
 		return err
@@ -196,6 +216,10 @@ func runComposeLogs(cmd *cobra.Command, args []string) error {
 
 	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
+	}
+
+	if err := requirePerProjectBinding(cfg); err != nil {
+		return err
 	}
 
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
@@ -246,6 +270,10 @@ func runComposePs(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
+	if err := requirePerProjectBinding(cfg); err != nil {
+		return err
+	}
+
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
 	if err != nil {
 		return err
@@ -287,6 +315,10 @@ func runComposeRestart(cmd *cobra.Command, args []string) error {
 
 	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
+	}
+
+	if err := requirePerProjectBinding(cfg); err != nil {
+		return err
 	}
 
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
