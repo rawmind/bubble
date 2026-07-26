@@ -15,26 +15,72 @@ import (
 
 var exportChanges = vm.ExportChanges
 
+var exportApply bool
+var exportDryRun bool
+var exportMerge bool
+var exportNoUntracked bool
+var exportOutput string
+var exportStdout bool
+
 var exportCmd = &cobra.Command{
 	Use:   "export",
 	Short: "Export the agent's changes as a patch file you can apply on the host",
 	Long: `Capture the agent's sandboxed changes as a patch file you can review and
 apply on the host.
 
-Runs "git diff --binary HEAD" from inside the sandbox container, relative
-to HEAD, and writes the result to a fixed path:
+Runs "git diff --binary" from inside the sandbox container, relative to the
+host's HEAD, and by default writes the result to a fixed path:
 
     ~/.config/bubble/output/<slug>/changes.patch
 
-Any previous export at that path is overwritten. Untracked files (never
-staged with "git add") are listed as a warning and are always excluded
-from the patch.
+Untracked files (never staged with "git add") are captured by default as
+new-file additions in the same patch; pass --no-untracked to restore the old
+tracked-only export. Any previous export at the default path is overwritten.
+
+Flags:
+
+    --apply           apply the patch to the host working tree in one step
+                      (never auto-commits, keeps the index clean); terminal —
+                      cannot be combined with -o/--output or --stdout
+    --merge           opt into "git apply --3way" merge-where-possible with
+                      conflict markers; only valid together with --apply
+    --dry-run         preview a diffstat plus the untracked-file list, writing
+                      and applying nothing; cannot be combined with --apply
+    -o, --output PATH write the patch to PATH instead of the default path
+    --stdout          stream the patch to stdout (sugar for -o -); human-facing
+                      output goes to stderr so stdout stays a clean patch
+    --no-untracked    exclude untracked files, restoring tracked-only export
 
 This command requires an existing sandbox — if none exists yet, run
 "bubble shell" first. It also requires the host's "git rev-parse HEAD" to
 match the sandbox's; if they differ, re-run "bubble shell" to resync the
 workspace before exporting again.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+
+		if exportDryRun && exportApply {
+			return fmt.Errorf("bubble: error: --dry-run and --apply cannot be combined; --dry-run only previews and never applies")
+		}
+
+		if exportApply && cmd.Flags().Changed("output") {
+			return fmt.Errorf("bubble: error: --apply is terminal and cannot be combined with -o/--output; drop one")
+		}
+
+		if exportApply && exportStdout {
+			return fmt.Errorf("bubble: error: --apply is terminal and cannot be combined with --stdout; drop one")
+		}
+
+		if exportMerge && !exportApply {
+			return fmt.Errorf("bubble: error: --merge is only valid together with --apply")
+		}
+
+		if cmd.Flags().Changed("output") && exportStdout {
+			return fmt.Errorf("bubble: error: -o/--output and --stdout cannot be combined; use --stdout (or -o -) alone to stream")
+		}
+
+		output := exportOutput
+		if exportStdout {
+			output = "-"
+		}
 
 		if err := checkPreflight(); err != nil {
 			return err
@@ -69,6 +115,21 @@ workspace before exporting again.`,
 			vmName = vm.SharedVMName
 		}
 
-		return exportChanges(vmName, cfg, cwd, vm.ExportOptions{})
+		return exportChanges(vmName, cfg, cwd, vm.ExportOptions{
+			Apply:       exportApply,
+			DryRun:      exportDryRun,
+			Merge:       exportMerge,
+			NoUntracked: exportNoUntracked,
+			Output:      output,
+		})
 	},
+}
+
+func init() {
+	exportCmd.Flags().BoolVar(&exportApply, "apply", false, "apply the patch to the host working tree (terminal; keeps the index clean, never auto-commits)")
+	exportCmd.Flags().BoolVar(&exportMerge, "merge", false, "opt into git apply --3way merge-where-possible with conflict markers (only valid with --apply)")
+	exportCmd.Flags().BoolVar(&exportDryRun, "dry-run", false, "preview a diffstat plus the untracked-file list without writing or applying anything")
+	exportCmd.Flags().StringVarP(&exportOutput, "output", "o", "", "write the patch to this path instead of the default (use - to stream to stdout)")
+	exportCmd.Flags().BoolVar(&exportStdout, "stdout", false, "stream the patch to stdout (sugar for -o -); human-facing output goes to stderr")
+	exportCmd.Flags().BoolVar(&exportNoUntracked, "no-untracked", false, "exclude untracked files, restoring tracked-only export")
 }
