@@ -85,15 +85,15 @@ func init() {
 	composeCmd.AddCommand(composeRestartCmd)
 }
 
-func requirePerProjectBinding(cfg config.Config) error {
+func resolveComposeVM(cfg config.Config, name string) (string, error) {
 	binding, hasBinding, err := config.ReadBinding(cfg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if hasBinding && binding.Mode == config.BindingModeShared {
-		return fmt.Errorf("bubble: error: compose is per-project only in v1.2, but this project is bound to the shared VM %s — run the stack from a per-project session or use `bubble shell --shared`; targeting the shared VM from compose is deferred to a later milestone", vm.SharedVMName)
+		return vm.SharedVMName, nil
 	}
-	return nil
+	return name, nil
 }
 
 func runComposeUp(cmd *cobra.Command, args []string) error {
@@ -120,10 +120,6 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	if err := requirePerProjectBinding(cfg); err != nil {
-		return err
-	}
-
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
 	if err != nil {
 		return err
@@ -138,7 +134,10 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("bubble: error: could not resolve compose file path relative to project: %w", err)
 	}
 
-	vmName := name
+	vmName, err := resolveComposeVM(cfg, name)
+	if err != nil {
+		return err
+	}
 
 	if err := ensureVM(vmName, cfg, cwd); err != nil {
 		return err
@@ -171,10 +170,6 @@ func runComposeDown(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	if err := requirePerProjectBinding(cfg); err != nil {
-		return err
-	}
-
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
 	if err != nil {
 		return err
@@ -185,7 +180,10 @@ func runComposeDown(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("bubble: error: could not resolve compose file path relative to project: %w", err)
 	}
 
-	vmName := name
+	vmName, err := resolveComposeVM(cfg, name)
+	if err != nil {
+		return err
+	}
 
 	if err := ensureVM(vmName, cfg, cwd); err != nil {
 		return err
@@ -218,10 +216,6 @@ func runComposeLogs(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	if err := requirePerProjectBinding(cfg); err != nil {
-		return err
-	}
-
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
 	if err != nil {
 		return err
@@ -237,7 +231,10 @@ func runComposeLogs(cmd *cobra.Command, args []string) error {
 		service = args[0]
 	}
 
-	vmName := name
+	vmName, err := resolveComposeVM(cfg, name)
+	if err != nil {
+		return err
+	}
 
 	if err := ensureVM(vmName, cfg, cwd); err != nil {
 		return err
@@ -270,10 +267,6 @@ func runComposePs(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	if err := requirePerProjectBinding(cfg); err != nil {
-		return err
-	}
-
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
 	if err != nil {
 		return err
@@ -284,7 +277,10 @@ func runComposePs(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("bubble: error: could not resolve compose file path relative to project: %w", err)
 	}
 
-	vmName := name
+	vmName, err := resolveComposeVM(cfg, name)
+	if err != nil {
+		return err
+	}
 
 	if err := ensureVM(vmName, cfg, cwd); err != nil {
 		return err
@@ -317,10 +313,6 @@ func runComposeRestart(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	if err := requirePerProjectBinding(cfg); err != nil {
-		return err
-	}
-
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
 	if err != nil {
 		return err
@@ -336,7 +328,10 @@ func runComposeRestart(cmd *cobra.Command, args []string) error {
 		service = args[0]
 	}
 
-	vmName := name
+	vmName, err := resolveComposeVM(cfg, name)
+	if err != nil {
+		return err
+	}
 
 	if err := ensureVM(vmName, cfg, cwd); err != nil {
 		return err
