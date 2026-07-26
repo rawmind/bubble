@@ -1,12 +1,15 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"gopkg.in/yaml.v3"
 
@@ -237,6 +240,19 @@ func isStaleBridgeError(msg string) bool {
 	return strings.Contains(msg, "already has an ip address different from")
 }
 
+func classifyComposeExit(context string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGINT {
+			return nil
+		}
+		return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
+	}
+	return subprocess.WrapExitError(context, nil, err)
+}
+
 func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
@@ -320,12 +336,12 @@ func ComposeLogs(vmName string, cfg config.Config, vmRelComposeFile, service str
 	}
 
 	if follow {
-		return runShellStream(vmName, argv...)
+		return classifyComposeExit("Failed to stream compose logs", runShellStream(vmName, argv...))
 	}
 
 	out, cerr := runShellExec(vmName, argv...)
 	_, _ = os.Stdout.Write(out)
-	return cerr
+	return classifyComposeExit("Failed to read compose logs", cerr)
 }
 
 func ComposePs(vmName string, cfg config.Config, vmRelComposeFile string) error {
@@ -337,7 +353,7 @@ func ComposePs(vmName string, cfg config.Config, vmRelComposeFile string) error 
 	out, cerr := runShellExec(vmName, "sudo", "nerdctl", "compose",
 		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "ps")
 	_, _ = os.Stdout.Write(out)
-	return cerr
+	return classifyComposeExit("Failed to list compose services", cerr)
 }
 
 func ComposeRestart(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
@@ -354,5 +370,5 @@ func ComposeRestart(vmName string, cfg config.Config, vmRelComposeFile, service 
 
 	out, cerr := runShellExec(vmName, argv...)
 	_, _ = os.Stdout.Write(out)
-	return cerr
+	return classifyComposeExit("Failed to restart compose services", cerr)
 }

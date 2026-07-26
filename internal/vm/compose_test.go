@@ -1,13 +1,30 @@
 package vm
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"bubble/internal/subprocess"
 )
+
+func fakeSignalError(t *testing.T, sig syscall.Signal) *exec.ExitError {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", "kill -"+strconv.Itoa(int(sig))+" $$")
+	err := cmd.Run()
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		t.Fatalf("expected *exec.ExitError from a signal-killed subprocess, got %T", err)
+	}
+	return exitErr
+}
 
 func composeFakeExec(t *testing.T, order *[]string, capturedComposeArgs *[]string, upOut []byte, upErr error) func(string, ...string) ([]byte, error) {
 	t.Helper()
@@ -370,6 +387,67 @@ func TestComposeLogs_SurfacesExecErrorHostSide(t *testing.T) {
 
 	err := ComposeLogs(cfg.Name, cfg, "compose.yaml", "", false, 0)
 	require.Error(t, err, "a buffered logs failure must surface nerdctl's message host-side, not be swallowed (Pitfall 4)")
+}
+
+func TestComposeLogs_FollowSigintExitsClean(t *testing.T) {
+	origExec, origStream := runShellExec, runShellStream
+	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	runShellExec = composeGuestHomeExec(t)
+	runShellStream = func(name string, args ...string) error { return fakeSignalError(t, syscall.SIGINT) }
+
+	require.NoError(t, ComposeLogs(cfg.Name, cfg, "compose.yaml", "", true, 0),
+		"Ctrl-C (SIGINT) of a followed log stream is the normal way to stop and must exit cleanly, never leak a raw signal error (WR-03)")
+}
+
+func TestComposeLogs_FollowFailureIsSilentExitError(t *testing.T) {
+	origExec, origStream := runShellExec, runShellStream
+	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	runShellExec = composeGuestHomeExec(t)
+	runShellStream = func(name string, args ...string) error { return fakeExitError(7) }
+
+	err := ComposeLogs(cfg.Name, cfg, "compose.yaml", "", true, 0)
+	var silent *subprocess.SilentExitError
+	require.True(t, errors.As(err, &silent),
+		"a non-signal follow failure must become a SilentExitError so main prints no raw 'exit status N' (WR-03)")
+	require.Equal(t, 7, silent.Code, "the child's exit code must be preserved")
+}
+
+func TestComposePs_ExecErrorIsSilentAfterStreamingOutput(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeSubcommandExec(t, "ps", &captured, []byte("no compose file found"), fakeExitError(1))
+
+	err := ComposePs(cfg.Name, cfg, "compose.yaml")
+	var silent *subprocess.SilentExitError
+	require.True(t, errors.As(err, &silent),
+		"a failed ps already streamed nerdctl's message to stdout, so its error must be silent-with-code, not a raw exit status (WR-03)")
+	require.Equal(t, 1, silent.Code)
+}
+
+func TestComposeRestart_ExecErrorIsSilentAfterStreamingOutput(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeSubcommandExec(t, "restart", &captured, []byte("no running stack"), fakeExitError(1))
+
+	err := ComposeRestart(cfg.Name, cfg, "compose.yaml", "")
+	var silent *subprocess.SilentExitError
+	require.True(t, errors.As(err, &silent),
+		"a failed restart already streamed nerdctl's message, so its error must be silent-with-code (WR-03)")
+	require.Equal(t, 1, silent.Code)
 }
 
 func composeSubcommandExec(t *testing.T, keyword string, captured *[]string, out []byte, cerr error) func(string, ...string) ([]byte, error) {
