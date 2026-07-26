@@ -194,6 +194,69 @@ func TestComposeUp_StaleBridgeDiagnosticNamesDestroy(t *testing.T) {
 		"a stale-bridge re-up must point the user at bubble destroy (Pitfall 3), never an opaque nerdctl error")
 }
 
+func staleBridgeFakeExec(t *testing.T) func(string, ...string) ([]byte, error) {
+	t.Helper()
+	return func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "image inspect"):
+			return []byte("[{}]"), nil
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 2 && args[0] == "mkdir" && args[1] == "-p":
+			return []byte(""), nil
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
+			return []byte(""), nil
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
+			return []byte(""), nil
+		case strings.Contains(joined, "network inspect"):
+			return []byte("no such object"), fakeExitError(1)
+		case strings.Contains(joined, "network create"):
+			return []byte("Error: network foo_default already has an IP address different from br-abc123def"), fakeExitError(1)
+		default:
+			t.Fatalf("unexpected runShellExec args: %v", args)
+			return nil, nil
+		}
+	}
+}
+
+func TestComposeUp_StaleBridgeMessage(t *testing.T) {
+	t.Run("shared mode advises compose down + targeted network rm, never the whole-VM teardown", func(t *testing.T) {
+		origShell, origCopy := runShellExec, runCopy
+		t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+		cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+		runShellExec = staleBridgeFakeExec(t)
+		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+		err := ComposeUp(SharedVMName, cfg, t.TempDir(), "compose.yaml", true)
+		require.Error(t, err)
+		msg := err.Error()
+		require.Contains(t, msg, "bubble compose down",
+			"a shared-bound stale bridge must advise the compose down subcommand for this project")
+		require.Contains(t, msg, "network rm",
+			"a shared-bound stale bridge must advise a targeted nerdctl network rm")
+		require.Contains(t, msg, SharedVMName,
+			"a shared-bound stale bridge must reference the shared VM by name")
+		require.NotContains(t, msg, "destroy",
+			"a shared-bound stale bridge must never steer the user at the whole-VM destroy command (D-05)")
+	})
+
+	t.Run("per-project mode keeps the existing bubble destroy remediation", func(t *testing.T) {
+		origShell, origCopy := runShellExec, runCopy
+		t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+		cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+		runShellExec = staleBridgeFakeExec(t)
+		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+		err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", true)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "bubble destroy",
+			"the per-project stale-bridge remediation must be unchanged (D-05)")
+	})
+}
+
 func TestComposeUp_CleanNetworkEmitsNoStaleBridgeDiagnostic(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
