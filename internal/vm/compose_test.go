@@ -139,6 +139,66 @@ func TestComposeUp_FailureNamesComposeLogPath(t *testing.T) {
 	require.Contains(t, err.Error(), cfg.ComposeLogPath(), "an up failure must name the compose.log path")
 }
 
+func TestComposeUp_StaleBridgeDiagnosticNamesDestroy(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	projectDir := t.TempDir()
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "image inspect"):
+			return []byte("[{}]"), nil
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 2 && args[0] == "mkdir" && args[1] == "-p":
+			return []byte(""), nil
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
+			return []byte(""), nil
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
+			return []byte(""), nil
+		case strings.Contains(joined, "network inspect"):
+			return []byte("no such object"), fakeExitError(1)
+		case strings.Contains(joined, "network create"):
+			return []byte("Error: network bubblecompose0000000000000000_default already has an IP address different from br-abc123def"), fakeExitError(1)
+		default:
+			t.Fatalf("unexpected runShellExec args: %v", args)
+			return nil, nil
+		}
+	}
+	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "bubble destroy",
+		"a stale-bridge re-up must point the user at bubble destroy (Pitfall 3), never an opaque nerdctl error")
+}
+
+func TestComposeUp_CleanNetworkEmitsNoStaleBridgeDiagnostic(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	projectDir := t.TempDir()
+
+	var order []string
+	var composeArgs []string
+	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte("Creating container foo\n"), nil)
+	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false)
+	require.NoError(t, err, "a clean EnsureNetwork success must not surface the stale-bridge diagnostic (no false positive)")
+}
+
+func TestIsStaleBridgeError_Classifier(t *testing.T) {
+	require.True(t, isStaleBridgeError("network foo already has an ip address different from br-123"))
+	require.True(t, isStaleBridgeError(strings.ToLower("Already Has An IP Address Different From br-123")))
+	require.False(t, isStaleBridgeError("no such network"))
+	require.False(t, isStaleBridgeError(""))
+}
+
 func composeDownFakeExec(t *testing.T, captured *[]string, out []byte, cerr error) func(string, ...string) ([]byte, error) {
 	t.Helper()
 	return func(name string, args ...string) ([]byte, error) {
