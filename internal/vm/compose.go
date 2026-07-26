@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"bubble/internal/config"
 	"bubble/internal/subprocess"
@@ -30,6 +33,10 @@ func resolveComposeFile(cwd, explicit string) (string, error) {
 		return p, nil
 	}
 
+	if fileExists(filepath.Join(cwd, "compose.yaml")) && fileExists(filepath.Join(cwd, "compose.yml")) {
+		return "", fmt.Errorf("bubble: error: both compose.yaml and compose.yml are present — remove one or pass -f to pick the compose file explicitly")
+	}
+
 	for _, name := range composePrecedence {
 		if p := filepath.Join(cwd, name); fileExists(p) {
 			return p, nil
@@ -40,6 +47,154 @@ func resolveComposeFile(cwd, explicit string) (string, error) {
 
 func ResolveComposeFile(cwd, explicit string) (string, error) {
 	return resolveComposeFile(cwd, explicit)
+}
+
+type composeDoc struct {
+	Services map[string]composeService `yaml:"services"`
+	Volumes  map[string]yaml.Node      `yaml:"volumes"`
+}
+
+type composeService struct {
+	Build   yaml.Node   `yaml:"build"`
+	Volumes []yaml.Node `yaml:"volumes"`
+	EnvFile yaml.Node   `yaml:"env_file"`
+}
+
+func withinDir(base, target string) bool {
+	base = filepath.Clean(base)
+	target = filepath.Clean(target)
+	return target == base || strings.HasPrefix(target, base+string(os.PathSeparator))
+}
+
+func classifyBindSource(cwd, src string) (bool, string) {
+	if strings.HasPrefix(src, "/") {
+		return true, src + " → absolute path is not inside the synced workspace"
+	}
+	if strings.HasPrefix(src, "~") {
+		return true, src + " → home-relative path is not inside the synced workspace"
+	}
+	if strings.HasPrefix(src, ".") {
+		abs := filepath.Clean(filepath.Join(cwd, src))
+		if !withinDir(cwd, abs) {
+			return true, src + " → escapes the project directory"
+		}
+		if _, err := os.Stat(abs); err != nil {
+			return true, src + " → not in synced workspace"
+		}
+		return false, ""
+	}
+	return false, ""
+}
+
+func shortVolumeSource(entry string) string {
+	if i := strings.Index(entry, ":"); i >= 0 {
+		return entry[:i]
+	}
+	return entry
+}
+
+func classifyVolumeNode(node yaml.Node, cwd string) (bool, string) {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return classifyBindSource(cwd, shortVolumeSource(node.Value))
+	case yaml.MappingNode:
+		var m struct {
+			Type   string `yaml:"type"`
+			Source string `yaml:"source"`
+		}
+		if err := node.Decode(&m); err != nil {
+			return false, ""
+		}
+		if m.Type == "volume" || m.Source == "" {
+			return false, ""
+		}
+		return classifyBindSource(cwd, m.Source)
+	}
+	return false, ""
+}
+
+func envFileEntries(node yaml.Node) []string {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return []string{node.Value}
+	case yaml.SequenceNode:
+		var list []string
+		_ = node.Decode(&list)
+		return list
+	}
+	return nil
+}
+
+func classifyEnvFile(cwd, entry string) (bool, string) {
+	if strings.HasPrefix(entry, "~") {
+		return true, entry + " → home-relative path is not inside the synced workspace"
+	}
+	abs := entry
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Clean(filepath.Join(cwd, entry))
+	} else {
+		return true, entry + " → absolute path is not inside the synced workspace"
+	}
+	if !withinDir(cwd, abs) {
+		return true, entry + " → escapes the project directory"
+	}
+	if _, err := os.Stat(abs); err != nil {
+		return true, entry + " → not found"
+	}
+	return false, ""
+}
+
+func runComposePreflight(cwd, composeFilePath string) error {
+	data, err := os.ReadFile(composeFilePath)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not read compose file %q: %w", composeFilePath, err)
+	}
+
+	var doc composeDoc
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("bubble: error: could not parse compose file %q: %w", composeFilePath, err)
+	}
+
+	names := make([]string, 0, len(doc.Services))
+	for name := range doc.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var offenders []string
+	for _, name := range names {
+		svc := doc.Services[name]
+		if svc.Build.Kind != 0 {
+			offenders = append(offenders, fmt.Sprintf("service %q uses build: (unsupported — image-based services only)", name))
+		}
+		for _, vol := range svc.Volumes {
+			if offends, detail := classifyVolumeNode(vol, cwd); offends {
+				offenders = append(offenders, fmt.Sprintf("service %q volumes %s", name, detail))
+			}
+		}
+		for _, entry := range envFileEntries(svc.EnvFile) {
+			if offends, detail := classifyEnvFile(cwd, entry); offends {
+				offenders = append(offenders, fmt.Sprintf("service %q env_file %s", name, detail))
+			}
+		}
+	}
+
+	if len(offenders) == 0 {
+		return nil
+	}
+
+	var b strings.Builder
+	b.WriteString("bubble: error: this compose file cannot run in the sandbox. Fix these before retrying:\n")
+	for _, line := range offenders {
+		fmt.Fprintf(&b, "  • %s\n", line)
+	}
+	b.WriteString("  (prefer named volumes over relative bind mounts — relative binds are VM-ephemeral)\n")
+	b.WriteString("→ fix compose file and retry")
+	return fmt.Errorf("%s", b.String())
+}
+
+func RunComposePreflight(cwd, composeFilePath string) error {
+	return runComposePreflight(cwd, composeFilePath)
 }
 
 func countStarted(out []byte) int {

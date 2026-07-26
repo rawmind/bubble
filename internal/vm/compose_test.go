@@ -171,3 +171,108 @@ func TestResolveComposeFile_MinimalPickAndExplicit(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestResolveComposeFile_PrecedenceAndAmbiguity(t *testing.T) {
+	t.Run("compose.yaml wins over docker-compose.yml", func(t *testing.T) {
+		cwd := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), []byte("services: {}\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "docker-compose.yml"), []byte("services: {}\n"), 0o644))
+
+		got, err := resolveComposeFile(cwd, "")
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(cwd, "compose.yaml"), got, "compose.yaml has highest precedence (D-01)")
+	})
+
+	t.Run("compose.yaml AND compose.yml is the sole ambiguity error naming both", func(t *testing.T) {
+		cwd := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), []byte("services: {}\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yml"), []byte("services: {}\n"), 0o644))
+
+		_, err := resolveComposeFile(cwd, "")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "compose.yaml")
+		require.Contains(t, err.Error(), "compose.yml")
+	})
+
+	t.Run("explicit -f overrides the compose.yaml+compose.yml ambiguity", func(t *testing.T) {
+		cwd := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yaml"), []byte("services: {}\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "compose.yml"), []byte("services: {}\n"), 0o644))
+		explicit := filepath.Join(cwd, "pick.yml")
+		require.NoError(t, os.WriteFile(explicit, []byte("services: {}\n"), 0o644))
+
+		got, err := resolveComposeFile(cwd, "pick.yml")
+		require.NoError(t, err)
+		require.Equal(t, explicit, got, "-f overrides everything, including the ambiguity error (D-02/D-03)")
+	})
+}
+
+const preflightOffenderCompose = `services:
+  api:
+    build: .
+    env_file:
+      - .env.missing
+  db:
+    image: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../escape:/x
+      - ./data:/y
+volumes:
+  pgdata:
+`
+
+func TestComposePreflight_AggregatesEveryOffenderButNotNamedVolume(t *testing.T) {
+	cwd := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "data"), 0o755))
+	composePath := filepath.Join(cwd, "compose.yaml")
+	require.NoError(t, os.WriteFile(composePath, []byte(preflightOffenderCompose), 0o644))
+
+	err := runComposePreflight(cwd, composePath)
+	require.Error(t, err)
+
+	msg := err.Error()
+	require.Contains(t, msg, "uses build:", "a build: directive must be flagged")
+	require.Contains(t, msg, "../escape", "an escaping relative bind must be flagged")
+	require.Contains(t, msg, ".env.missing", "a missing env_file must be flagged")
+	require.NotContains(t, msg, "pgdata", "a named-volume reference must NOT be flagged")
+	require.NotContains(t, msg, "./data", "an existing in-workspace relative bind must NOT be flagged")
+	require.Contains(t, msg, "→ fix compose file and retry", "the checklist must close with the fix hint")
+}
+
+func TestComposePreflight_BuildMapFormFlagged(t *testing.T) {
+	cwd := t.TempDir()
+	composePath := filepath.Join(cwd, "compose.yaml")
+	require.NoError(t, os.WriteFile(composePath, []byte("services:\n  api:\n    build:\n      context: .\n"), 0o644))
+
+	err := runComposePreflight(cwd, composePath)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "uses build:", "the {context:} map form of build: must also be flagged")
+}
+
+func TestComposePreflight_CleanFilePasses(t *testing.T) {
+	cwd := t.TempDir()
+	composePath := filepath.Join(cwd, "compose.yaml")
+	require.NoError(t, os.WriteFile(composePath, []byte("services:\n  api:\n    image: nginx\n    volumes:\n      - data:/x\nvolumes:\n  data:\n"), 0o644))
+
+	require.NoError(t, runComposePreflight(cwd, composePath))
+}
+
+func TestComposePreflight_NeverInvokesRunShellExec(t *testing.T) {
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+
+	var invoked bool
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		invoked = true
+		return nil, nil
+	}
+
+	cwd := t.TempDir()
+	composePath := filepath.Join(cwd, "compose.yaml")
+	require.NoError(t, os.WriteFile(composePath, []byte("services:\n  api:\n    build: .\n"), 0o644))
+
+	err := runComposePreflight(cwd, composePath)
+	require.Error(t, err)
+	require.False(t, invoked, "preflight must run host-side before any VM work — no runShellExec (D-04)")
+}

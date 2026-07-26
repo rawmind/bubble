@@ -15,6 +15,7 @@ import (
 
 var composeUp = vm.ComposeUp
 var composeResolveFile = vm.ResolveComposeFile
+var composePreflight = vm.RunComposePreflight
 
 var composeFileFlag string
 var composeUpNoSync bool
@@ -63,6 +64,10 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 
 	resolved, err := composeResolveFile(cwd, composeFileFlag)
 	if err != nil {
+		return err
+	}
+
+	if err := composePreflight(cwd, resolved); err != nil {
 		return err
 	}
 

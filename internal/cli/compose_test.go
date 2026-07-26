@@ -57,3 +57,33 @@ func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 	require.Equal(t, "compose.yml", capturedRel, "the explicit -f file must be threaded through as the VM-relative compose file")
 	require.False(t, capturedNoSync)
 }
+
+func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origUp := checkPreflight, newConfig, ensureVM, composeUp
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composeUp = origPreflight, origNewConfig, origEnsure, origUp
+		composeFileFlag = ""
+		composeUpNoSync = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yaml"), []byte("services:\n  api:\n    build: .\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("ensureVM must not be called when the compose preflight fails (D-04)")
+		return nil
+	}
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool) error {
+		t.Fatal("composeUp must not be called when the compose preflight fails (D-04)")
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "up"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "uses build:", "a build: offender must surface host-side before any VM work")
+}
