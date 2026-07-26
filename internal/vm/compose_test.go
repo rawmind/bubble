@@ -139,6 +139,92 @@ func TestComposeUp_FailureNamesComposeLogPath(t *testing.T) {
 	require.Contains(t, err.Error(), cfg.ComposeLogPath(), "an up failure must name the compose.log path")
 }
 
+func composeDownFakeExec(t *testing.T, captured *[]string, out []byte, cerr error) func(string, ...string) ([]byte, error) {
+	t.Helper()
+	return func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case strings.Contains(joined, "compose") && strings.Contains(joined, "down"):
+			*captured = args
+			return out, cerr
+		default:
+			t.Fatalf("unexpected runShellExec args: %v", args)
+			return nil, nil
+		}
+	}
+}
+
+func TestComposeDown_DefaultArgvOmitsVolumes(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeDownFakeExec(t, &captured, []byte(""), nil)
+
+	require.NoError(t, ComposeDown(cfg.Name, cfg, t.TempDir(), "compose.yaml", false))
+
+	expected := []string{
+		"sudo", "nerdctl", "compose",
+		"-p", composeProjectNameFor(cfg.Name),
+		"-f", "/home/testuser/workspace/compose.yaml",
+		"--project-directory", "/home/testuser/workspace",
+		"down",
+	}
+	require.Equal(t, expected, captured,
+		"default down must pin -p/-f like up and end with a bare `down` (D-09/D-11)")
+	require.NotContains(t, captured, "-v", "default down must preserve named volumes (D-09)")
+}
+
+func TestComposeDown_VolumesFlagAppendsV(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeDownFakeExec(t, &captured, []byte(""), nil)
+
+	require.NoError(t, ComposeDown(cfg.Name, cfg, t.TempDir(), "compose.yaml", true))
+
+	require.Equal(t, "-v", captured[len(captured)-1], "--volumes must append -v as the final argv element (D-06)")
+	require.Equal(t, "down", captured[len(captured)-2], "-v must immediately follow down")
+}
+
+func TestComposeDown_WritesComposeLogOnSuccess(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	transcript := []byte("Removing container foo\nRemoving network bubblecompose0000000000000000_default\n")
+	var captured []string
+	runShellExec = composeDownFakeExec(t, &captured, transcript, nil)
+
+	require.NoError(t, ComposeDown(cfg.Name, cfg, t.TempDir(), "compose.yaml", false))
+
+	logged, err := os.ReadFile(cfg.ComposeLogPath())
+	require.NoError(t, err)
+	require.Equal(t, transcript, logged, "the down transcript must be truncate-written to compose.log verbatim")
+}
+
+func TestComposeDown_FailureNamesComposeLogPath(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+
+	var captured []string
+	runShellExec = composeDownFakeExec(t, &captured, []byte("boom"), fakeExitError(1))
+
+	err := ComposeDown(cfg.Name, cfg, t.TempDir(), "compose.yaml", false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), cfg.ComposeLogPath(), "a down failure must name the compose.log path")
+}
+
 func TestResolveComposeFile_MinimalPickAndExplicit(t *testing.T) {
 	t.Run("picks the first existing candidate", func(t *testing.T) {
 		cwd := t.TempDir()
