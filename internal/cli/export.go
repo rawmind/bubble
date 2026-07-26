@@ -69,6 +69,6 @@ workspace before exporting again.`,
 			vmName = vm.SharedVMName
 		}
 
-		return exportChanges(vmName, cfg, cwd)
+		return exportChanges(vmName, cfg, cwd, vm.ExportOptions{})
 	},
 }

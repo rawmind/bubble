@@ -2,6 +2,7 @@ package vm
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -15,6 +16,17 @@ var hostHEADPattern = regexp.MustCompile("^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 
 const headMismatchMarker = "bubble-export: HOST_HEAD_MISMATCH"
 
+const untrackedMarker = "bubble-export: UNTRACKED"
+
+type ExportOptions struct {
+	Apply       bool
+	DryRun      bool
+	Merge       bool
+	NoUntracked bool
+	Output      string
+	InfoWriter  io.Writer
+}
+
 func validateHostHEAD(head string) error {
 	if hostHEADPattern.MatchString(head) {
 		return nil
@@ -24,6 +36,11 @@ func validateHostHEAD(head string) error {
 
 var runHostGitRevParse = func(projectDir string) ([]byte, error) {
 	return exec.Command("git", "-C", projectDir, "rev-parse", "HEAD").CombinedOutput()
+}
+
+var runHostGitApply = func(projectDir string, args ...string) ([]byte, error) {
+	full := append([]string{"-C", projectDir, "apply"}, args...)
+	return exec.Command("git", full...).CombinedOutput()
 }
 
 func hostGitHEAD(projectDir string) (string, error) {
@@ -48,15 +65,26 @@ func checkHostGitAvailable() error {
 	return nil
 }
 
-func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, imageTag string) []string {
+func envFlag(enabled bool) string {
+	if enabled {
+		return "1"
+	}
+	return ""
+}
+
+func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, imageTag string, noUntracked, dryRun bool) []string {
 	script := "set -e\n" +
 		"if ! git merge-base --is-ancestor \"$HOST_HEAD\" HEAD; then\n" +
 		"  CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
 		"  echo \"" + headMismatchMarker + ": container=$CONTAINER_HEAD host=$HOST_HEAD\" >&2\n" +
 		"  exit 17\n" +
 		"fi\n" +
+		"if [ -z \"$NO_UNTRACKED\" ]; then\n" +
+		"  git ls-files -z --others --exclude-standard | xargs -0 -r git add -N\n" +
+		"fi\n" +
 		"rm -f /export/changes.patch\n" +
 		"git diff --binary \"$HOST_HEAD\" > /export/changes.patch\n" +
+		"git reset -q\n" +
 		"git ls-files --others --exclude-standard\n"
 
 	return []string{
@@ -65,12 +93,24 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, 
 		"--security-opt=no-new-privileges",
 		"--user", runUser,
 		"-e", "HOST_HEAD=" + hostHEAD,
+		"-e", "NO_UNTRACKED=" + envFlag(noUntracked),
+		"-e", "DRY_RUN=" + envFlag(dryRun),
 		"-v", vmWorkspacePath + ":/home/" + runUser + "/bubble",
 		"-v", vmOutputPath + ":/export",
 		"-w", "/home/" + runUser + "/bubble",
 		imageTag,
 		"sh", "-c", script,
 	}
+}
+
+func applyPatchToHost(projectDir, patchPath string) error {
+	if out, err := runHostGitApply(projectDir, "--check", patchPath); err != nil {
+		return fmt.Errorf("bubble: error: cannot apply cleanly — host working tree left untouched: %s", strings.TrimSpace(string(out)))
+	}
+	if out, err := runHostGitApply(projectDir, patchPath); err != nil {
+		return subprocess.WrapExitError("Failed to apply patch to host working tree", out, err)
+	}
+	return nil
 }
 
 func resolveGuestHome(name string) (string, error) {
@@ -83,7 +123,12 @@ func resolveGuestHome(name string) (string, error) {
 
 var ensureExistingVM = EnsureExisting
 
-func ExportChanges(vmName string, cfg config.Config, projectDir string) error {
+func ExportChanges(vmName string, cfg config.Config, projectDir string, opts ExportOptions) error {
+	infoW := opts.InfoWriter
+	if infoW == nil {
+		infoW = os.Stdout
+	}
+
 	if err := checkHostGitAvailable(); err != nil {
 		return err
 	}
@@ -107,7 +152,7 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string) error {
 	}
 	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	out, err := runShellExec(vmName, buildExportContainerArgs(vmWorkspacePath, cfg.OutputDir(), hostHEAD, cfg.ContainerdUser, imageTagFor(vmName, cfg))...)
+	out, err := runShellExec(vmName, buildExportContainerArgs(vmWorkspacePath, cfg.OutputDir(), hostHEAD, cfg.ContainerdUser, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
 	if err != nil {
 		if strings.Contains(string(out), headMismatchMarker) {
 			return fmt.Errorf(
@@ -129,15 +174,23 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string) error {
 			len(untracked), strings.Join(untracked, ", "))
 	}
 
-	info, statErr := os.Stat(cfg.PatchFilePath())
+	fileInfo, statErr := os.Stat(cfg.PatchFilePath())
 	if statErr != nil {
 		return fmt.Errorf("bubble: error: exported patch file could not be verified: %w", statErr)
 	}
 
-	if info.Size() == 0 {
-		fmt.Fprintf(os.Stdout, "bubble: info: no changes found to export — an empty patch was written to %s\n", cfg.PatchFilePath())
+	if opts.Apply {
+		if err := applyPatchToHost(projectDir, cfg.PatchFilePath()); err != nil {
+			return err
+		}
+		fmt.Fprintf(infoW, "bubble: info: changes applied to the host working tree (unstaged, not committed)\n")
+		return nil
+	}
+
+	if fileInfo.Size() == 0 {
+		fmt.Fprintf(infoW, "bubble: info: no changes found to export — an empty patch was written to %s\n", cfg.PatchFilePath())
 	} else {
-		fmt.Fprintf(os.Stdout, "bubble: info: changes exported to %s\n", cfg.PatchFilePath())
+		fmt.Fprintf(infoW, "bubble: info: changes exported to %s\n", cfg.PatchFilePath())
 	}
 
 	return nil

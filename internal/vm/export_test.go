@@ -16,7 +16,7 @@ import (
 )
 
 func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent")
+	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent", false, false)
 
 	for _, a := range args {
 		require.NotEqual(t, "-it", a)
@@ -24,7 +24,7 @@ func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) 
 }
 
 func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent")
+	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent", false, false)
 
 	forbidden := []string{
 		"/root/.claude:/root/.claude",
@@ -40,7 +40,7 @@ func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
 
 func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer", "bubble-agent")
+	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer", "bubble-agent", false, false)
 
 	require.Contains(t, args, "bubble-agent")
 
@@ -79,33 +79,53 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	require.GreaterOrEqual(t, len(args), 3)
 	require.Equal(t, []string{"sh", "-c"}, args[len(args)-3:len(args)-1])
 
+	assertEnvInjected := func(name string) {
+		found := false
+		for i := 0; i < len(args)-1; i++ {
+			if args[i] == "-e" && strings.HasPrefix(args[i+1], name+"=") {
+				found = true
+			}
+		}
+		require.True(t, found, "expected -e immediately followed by %s=<value>", name)
+	}
+	assertEnvInjected("NO_UNTRACKED")
+	assertEnvInjected("DRY_RUN")
+
 	script := args[len(args)-1]
 	require.Contains(t, script, "git diff --binary \"$HOST_HEAD\"")
 	require.Contains(t, script, "git merge-base --is-ancestor \"$HOST_HEAD\" HEAD")
 	require.Contains(t, script, headMismatchMarker)
 	require.Contains(t, script, "git ls-files --others --exclude-standard")
 	require.Contains(t, script, "rm -f /export/changes.patch")
+	require.Contains(t, script, "[ -z \"$NO_UNTRACKED\" ]")
+	require.Contains(t, script, "git ls-files -z --others --exclude-standard | xargs -0 -r git add -N")
 
 	guardEndIdx := strings.Index(script, "fi\n")
+	addNIdx := strings.Index(script, "git add -N")
 	rmIdx := strings.Index(script, "rm -f /export/changes.patch")
 	writeIdx := strings.Index(script, "git diff --binary \"$HOST_HEAD\" > /export/changes.patch")
+	require.Greater(t, addNIdx, guardEndIdx, "git add -N must sit after the HEAD-mismatch guard's fi, never before it")
+	require.Less(t, addNIdx, writeIdx, "git add -N must sit before the git diff --binary write it feeds")
 	require.Greater(t, rmIdx, guardEndIdx, "rm -f must come after the HEAD-mismatch guard's exit path, never before it")
 	require.Less(t, rmIdx, writeIdx, "rm -f must come before the git diff write it exists to unblock")
 }
 
-func TestBuildExportContainerArgs_ScriptNeverContainsLiteralHostHEAD(t *testing.T) {
+func TestBuildExportContainerArgs_ScriptNeverContainsLiteralInjectedValues(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer", "bubble-agent")
+	args := buildExportContainerArgs("/guest/workspace", "/guest/output", hostHEAD, "wanderer", "bubble-agent", true, true)
 
 	script := args[len(args)-1]
 	require.NotContains(t, script, hostHEAD)
+	require.NotContains(t, script, "NO_UNTRACKED=1")
+	require.NotContains(t, script, "DRY_RUN=1")
+	require.Contains(t, script, "$NO_UNTRACKED")
 }
 
 func TestBuildExportContainerArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
-	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", hostHEAD, "wanderer", "bubble-agent")
-	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", "/home/otheruser/output", hostHEAD, "otheruser", "bubble-agent")
+	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/output", hostHEAD, "wanderer", "bubble-agent", false, false)
+	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", "/home/otheruser/output", hostHEAD, "otheruser", "bubble-agent", false, false)
 
 	for _, args := range []struct {
 		name string
@@ -256,12 +276,14 @@ func restoreExportChangesVars(t *testing.T) {
 	t.Helper()
 	origLookup := lookupHostGit
 	origRevParse := runHostGitRevParse
+	origApply := runHostGitApply
 	origEnsureExisting := ensureExistingVM
 	origShellExec := runShellExec
 	origRunBuildImage := runBuildImage
 	t.Cleanup(func() {
 		lookupHostGit = origLookup
 		runHostGitRevParse = origRevParse
+		runHostGitApply = origApply
 		ensureExistingVM = origEnsureExisting
 		runShellExec = origShellExec
 		runBuildImage = origRunBuildImage
@@ -318,7 +340,7 @@ func TestExportChanges_HostGitUnavailableReturnsImmediately(t *testing.T) {
 	revParseCalls := 0
 	runHostGitRevParse = func(projectDir string) ([]byte, error) { revParseCalls++; return nil, nil }
 
-	err := ExportChanges("sandbox", cfg, "/some/project")
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "git not found on PATH")
 	require.Equal(t, 0, ensureExistingCalls)
@@ -340,7 +362,7 @@ func TestExportChanges_EnsureExistingFailureReturnsImmediately(t *testing.T) {
 	revParseCalls := 0
 	runHostGitRevParse = func(projectDir string) ([]byte, error) { revParseCalls++; return nil, nil }
 
-	err := ExportChanges("sandbox", cfg, "/some/project")
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
 	require.ErrorIs(t, err, wantErr)
 	require.Equal(t, 0, shellExecCalls)
 	require.Equal(t, 0, revParseCalls)
@@ -363,7 +385,7 @@ func TestExportChanges_HeadMismatchNeverWritesPatchFile(t *testing.T) {
 	var calls [][]string
 	runShellExec = newRoutingShellExec(mismatchOut, errors.New("exit status 17"), &calls)
 
-	err := ExportChanges("sandbox", cfg, "/some/project")
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bubble: error:")
 	require.Contains(t, err.Error(), "diverged")
@@ -387,7 +409,7 @@ func TestExportChanges_GenericRunShellExecFailureWrapped(t *testing.T) {
 	var calls [][]string
 	runShellExec = newRoutingShellExec([]byte("some unrelated failure"), errors.New("exit status 1"), &calls)
 
-	err := ExportChanges("sandbox", cfg, "/some/project")
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to export changes")
 }
@@ -410,7 +432,7 @@ func TestExportChanges_SuccessWithUntrackedFilesPrintsWarning(t *testing.T) {
 
 	var callErr error
 	_, stderr := captureOutput(t, func() {
-		callErr = ExportChanges("sandbox", cfg, "/some/project")
+		callErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
 	})
 
 	require.NoError(t, callErr)
@@ -435,7 +457,7 @@ func TestExportChanges_EmptyDiffPrintsNoChangesMessage(t *testing.T) {
 
 	var callErr error
 	stdout, _ := captureOutput(t, func() {
-		callErr = ExportChanges("sandbox", cfg, "/some/project")
+		callErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
 	})
 
 	require.NoError(t, callErr)
@@ -457,7 +479,7 @@ func TestExportChanges_NeverInvokesRsync(t *testing.T) {
 	var calls [][]string
 	runShellExec = newRoutingShellExec([]byte(""), nil, &calls)
 
-	err := ExportChanges("sandbox", cfg, "/some/project")
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
 	require.NoError(t, err)
 
 	for _, c := range calls {
@@ -530,4 +552,156 @@ func TestExportGuardLogic_HostAdvancedPastSandboxFails(t *testing.T) {
 	guardCmd := exec.Command("git", "merge-base", "--is-ancestor", hostHEAD, "HEAD")
 	guardCmd.Dir = dir
 	require.Error(t, guardCmd.Run(), "guard must fire when the host has advanced past the sandbox's synced base")
+}
+
+func skipIfNoGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available on PATH")
+	}
+}
+
+func initGitRepo(t *testing.T, dir string) {
+	t.Helper()
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "config", "commit.gpgsign", "false")
+}
+
+func captureUntrackedThenDiff(t *testing.T, dir, hostHEAD string, includeUntracked bool) string {
+	t.Helper()
+	if includeUntracked {
+		listing := runGit(t, dir, "ls-files", "--others", "--exclude-standard")
+		for _, f := range strings.Split(listing, "\n") {
+			if f = strings.TrimSpace(f); f != "" {
+				runGit(t, dir, "add", "-N", f)
+			}
+		}
+	}
+	diff := runGit(t, dir, "diff", "--binary", hostHEAD)
+	runGit(t, dir, "reset", "-q")
+	return diff
+}
+
+func TestExportUntracked_BinaryAndTextRideThePatch(t *testing.T) {
+	skipIfNoGit(t)
+
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	hostHEAD := runGit(t, dir, "rev-parse", "HEAD")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "newbin.bin"), []byte{0x00, 0x01, 0x02, 0x03, 'B', 'I', 'N', 0xff}, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "newtext.txt"), []byte("brand new text\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*.log\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "debug.log"), []byte("secret ignored content\n"), 0o644))
+
+	diff := captureUntrackedThenDiff(t, dir, hostHEAD, true)
+
+	require.Contains(t, diff, "newbin.bin", "untracked binary must ride the patch as a new-file addition")
+	require.Contains(t, diff, "GIT binary patch", "untracked binary must be emitted as a git binary patch")
+	require.Contains(t, diff, "newtext.txt", "untracked text must ride the patch as a new-file addition")
+	require.Contains(t, diff, "brand new text", "untracked text content must be in the patch")
+	require.Contains(t, diff, "new file mode", "captured untracked files must appear as new-file additions")
+	require.NotContains(t, diff, "debug.log", "a .gitignore'd file must never appear (D-03, --exclude-standard)")
+	require.NotContains(t, diff, "secret ignored content", "ignored file content must never leak into the patch")
+}
+
+func TestApplyWorkingTreeOnly_IndexStaysClean(t *testing.T) {
+	skipIfNoGit(t)
+
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	hostHEAD := runGit(t, dir, "rev-parse", "HEAD")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("modified in sandbox\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "newfile.txt"), []byte("created in sandbox\n"), 0o644))
+	patch := captureUntrackedThenDiff(t, dir, hostHEAD, true)
+
+	patchPath := filepath.Join(t.TempDir(), "changes.patch")
+	require.NoError(t, os.WriteFile(patchPath, []byte(patch+"\n"), 0o644))
+
+	runGit(t, dir, "checkout", "--", "a.txt")
+	require.NoError(t, os.Remove(filepath.Join(dir, "newfile.txt")))
+	require.Empty(t, runGit(t, dir, "status", "--porcelain"), "tree must be clean before the apply")
+
+	require.NoError(t, applyPatchToHost(dir, patchPath))
+
+	require.Empty(t, runGit(t, dir, "diff", "--cached", "--name-only"), "the index must stay clean — nothing staged, no commit")
+	require.Contains(t, runGit(t, dir, "diff", "--name-only"), "a.txt", "the tracked modification must land unstaged in the working tree")
+	require.Contains(t, runGit(t, dir, "ls-files", "--others", "--exclude-standard"), "newfile.txt", "the new file must land untracked in the working tree")
+}
+
+func TestApplyAtomicRefuse_NothingPartialLands(t *testing.T) {
+	skipIfNoGit(t)
+
+	sandbox := t.TempDir()
+	initGitRepo(t, sandbox)
+	require.NoError(t, os.WriteFile(filepath.Join(sandbox, "a.txt"), []byte("common\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sandbox, "b.txt"), []byte("common\n"), 0o644))
+	runGit(t, sandbox, "add", "a.txt", "b.txt")
+	runGit(t, sandbox, "commit", "-q", "-m", "base")
+	sbHEAD := runGit(t, sandbox, "rev-parse", "HEAD")
+	require.NoError(t, os.WriteFile(filepath.Join(sandbox, "a.txt"), []byte("sandbox a\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(sandbox, "b.txt"), []byte("sandbox b\n"), 0o644))
+	patch := runGit(t, sandbox, "diff", sbHEAD)
+
+	patchPath := filepath.Join(t.TempDir(), "changes.patch")
+	require.NoError(t, os.WriteFile(patchPath, []byte(patch+"\n"), 0o644))
+
+	host := t.TempDir()
+	initGitRepo(t, host)
+	require.NoError(t, os.WriteFile(filepath.Join(host, "a.txt"), []byte("common\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(host, "b.txt"), []byte("host has diverged here\n"), 0o644))
+	runGit(t, host, "add", "a.txt", "b.txt")
+	runGit(t, host, "commit", "-q", "-m", "host base")
+	require.Empty(t, runGit(t, host, "status", "--porcelain"), "host tree must be clean before the refused apply")
+
+	beforeA, err := os.ReadFile(filepath.Join(host, "a.txt"))
+	require.NoError(t, err)
+	beforeB, err := os.ReadFile(filepath.Join(host, "b.txt"))
+	require.NoError(t, err)
+
+	applyErr := applyPatchToHost(host, patchPath)
+	require.Error(t, applyErr, "a patch that cannot fully apply must be refused")
+	require.Contains(t, applyErr.Error(), "host working tree left untouched")
+
+	afterA, err := os.ReadFile(filepath.Join(host, "a.txt"))
+	require.NoError(t, err)
+	afterB, err := os.ReadFile(filepath.Join(host, "b.txt"))
+	require.NoError(t, err)
+	require.Equal(t, beforeA, afterA, "the cleanly-applicable file must NOT partially land when the patch is refused")
+	require.Equal(t, beforeB, afterB, "the conflicting file must be left untouched")
+	require.Empty(t, runGit(t, host, "status", "--porcelain"), "the host tree must be byte-for-byte clean after a refused apply")
+}
+
+func TestGuardWithIntentToAdd_AncestryUnaffected(t *testing.T) {
+	skipIfNoGit(t)
+
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	hostHEAD := runGit(t, dir, "rev-parse", "HEAD")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("ahead\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "sandbox ahead")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "newfile.txt"), []byte("x\n"), 0o644))
+	runGit(t, dir, "add", "-N", "newfile.txt")
+
+	ancestorCmd := exec.Command("git", "merge-base", "--is-ancestor", hostHEAD, "HEAD")
+	ancestorCmd.Dir = dir
+	require.NoError(t, ancestorCmd.Run(), "guard must still pass (ancestor) with git add -N entries present in the index")
+
+	containerHEAD := runGit(t, dir, "rev-parse", "HEAD")
+	nonAncestorCmd := exec.Command("git", "merge-base", "--is-ancestor", containerHEAD, hostHEAD)
+	nonAncestorCmd.Dir = dir
+	require.Error(t, nonAncestorCmd.Run(), "guard must still fire (non-ancestor) with git add -N entries present in the index")
 }

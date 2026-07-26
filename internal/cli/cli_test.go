@@ -309,7 +309,7 @@ func TestExportCmd_InvokesExportChangesWithResolvedNameAndCfg(t *testing.T) {
 
 	var exportedName string
 	var exportedProjectDir string
-	exportChanges = func(name string, cfg config.Config, projectDir string) error {
+	exportChanges = func(name string, cfg config.Config, projectDir string, opts vm.ExportOptions) error {
 		exportedName = name
 		exportedProjectDir = projectDir
 		return nil
@@ -337,7 +337,7 @@ func TestExportCmd_PropagatesExportChangesError(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	exportChanges = func(name string, cfg config.Config, projectDir string) error {
+	exportChanges = func(name string, cfg config.Config, projectDir string, opts vm.ExportOptions) error {
 		return errors.New("export failed")
 	}
 
@@ -480,7 +480,7 @@ func TestExportAutoDetectsSharedBinding(t *testing.T) {
 	newConfig = config.New
 
 	var exportedName, exportedCfgName string
-	exportChanges = func(name string, cfg config.Config, projectDir string) error {
+	exportChanges = func(name string, cfg config.Config, projectDir string, opts vm.ExportOptions) error {
 		exportedName = name
 		exportedCfgName = cfg.Name
 		return nil
@@ -505,7 +505,7 @@ func TestExportNoBindingPerProject(t *testing.T) {
 	newConfig = config.New
 
 	var exportedName string
-	exportChanges = func(name string, cfg config.Config, projectDir string) error {
+	exportChanges = func(name string, cfg config.Config, projectDir string, opts vm.ExportOptions) error {
 		exportedName = name
 		return nil
 	}
