@@ -427,30 +427,61 @@ func TestExportChanges_GenericRunShellExecFailureWrapped(t *testing.T) {
 	require.Contains(t, err.Error(), "Failed to export changes")
 }
 
-func TestExportChanges_SuccessWithUntrackedFilesPrintsWarning(t *testing.T) {
-	restoreExportChangesVars(t)
-	cfg := exportTestConfig(t)
+func TestExportChanges_UntrackedWarningGatedOnNoUntracked(t *testing.T) {
+	t.Run("DefaultCapturePathPrintsNoWarning", func(t *testing.T) {
+		restoreExportChangesVars(t)
+		cfg := exportTestConfig(t)
 
-	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
-	runHostGitRevParse = func(projectDir string) ([]byte, error) {
-		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
-	}
-	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+		lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+		runHostGitRevParse = func(projectDir string) ([]byte, error) {
+			return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+		}
+		ensureExistingVM = func(name string, cfg config.Config) error { return nil }
 
-	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("diff --git a/foo b/foo\n"), 0o644))
+		require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("diff --git a/foo b/foo\n"), 0o644))
 
-	untrackedOut := []byte("path/one.txt\npath/two.txt\n")
-	var calls [][]string
-	runShellExec = newRoutingShellExec(untrackedOut, nil, &calls)
+		untrackedOut := []byte("path/one.txt\npath/two.txt\n")
+		var calls [][]string
+		runShellExec = newRoutingShellExec(untrackedOut, nil, &calls)
 
-	var callErr error
-	_, stderr := captureOutput(t, func() {
-		callErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
+		var callErr error
+		_, stderr := captureOutput(t, func() {
+			callErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
+		})
+
+		require.NoError(t, callErr)
+		require.NotContains(t, stderr, "were not included",
+			"the default path folds untracked files into the patch, so no warning must fire (D-07)")
+		require.NotContains(t, stderr, "path/one.txt")
 	})
 
-	require.NoError(t, callErr)
-	require.Contains(t, stderr, "path/one.txt")
-	require.Contains(t, stderr, "path/two.txt")
+	t.Run("NoUntrackedPathPrintsWarning", func(t *testing.T) {
+		restoreExportChangesVars(t)
+		cfg := exportTestConfig(t)
+
+		lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+		runHostGitRevParse = func(projectDir string) ([]byte, error) {
+			return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+		}
+		ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+		require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("diff --git a/foo b/foo\n"), 0o644))
+
+		untrackedOut := []byte("path/one.txt\npath/two.txt\n")
+		var calls [][]string
+		runShellExec = newRoutingShellExec(untrackedOut, nil, &calls)
+
+		var callErr error
+		_, stderr := captureOutput(t, func() {
+			callErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{NoUntracked: true})
+		})
+
+		require.NoError(t, callErr)
+		require.Contains(t, stderr, "were not included",
+			"--no-untracked genuinely excludes untracked files, so the warning must fire (D-07)")
+		require.Contains(t, stderr, "path/one.txt")
+		require.Contains(t, stderr, "path/two.txt")
+	})
 }
 
 func TestExportChanges_EmptyDiffPrintsNoChangesMessage(t *testing.T) {
@@ -507,7 +538,8 @@ func TestExportChanges_DryRunWritesNothing(t *testing.T) {
 	require.NoError(t, callErr)
 
 	require.Contains(t, stdout, "1 file changed, 1 insertion(+), 1 deletion(-)", "dry-run must print the diffstat")
-	require.Contains(t, stderr, "newfile.txt", "dry-run must surface the untracked-file list")
+	require.NotContains(t, stderr, "were not included",
+		"default dry-run captures untracked files, so no misleading untracked warning must fire (D-07)")
 
 	_, statErr := os.Stat(cfg.PatchFilePath())
 	require.True(t, os.IsNotExist(statErr), "dry-run must not create a patch file")

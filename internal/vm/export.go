@@ -193,7 +193,7 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 			untracked = append(untracked, line)
 		}
 	}
-	if len(untracked) > 0 {
+	if opts.NoUntracked && len(untracked) > 0 {
 		fmt.Fprintf(os.Stderr, "bubble: warning: %d untracked file(s) were not included in the exported patch (never staged with git add): %s\n",
 			len(untracked), strings.Join(untracked, ", "))
 	}

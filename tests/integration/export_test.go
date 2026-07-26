@@ -106,6 +106,18 @@ func TestIntegration_ExportOverhaul(t *testing.T) {
 		out2, err2 := runBubble(t, bin, proj, "export")
 		require.NoError(t, err2,
 			"a second consecutive export must still succeed — the git add -N / git reset cycle must not corrupt the sandbox: %s", out2)
+
+		_, stderrDefault, derr := runBubbleSplit(t, bin, proj, "export")
+		require.NoError(t, derr,
+			"default export (stderr-split) must succeed: %s", stderrDefault)
+		require.NotContains(t, stderrDefault, "untracked file(s) were not included",
+			"the default capture path folds untracked files into the patch, so it must NOT print the untracked warning (D-07): %s", stderrDefault)
+
+		_, stderrNoUntracked, nerr := runBubbleSplit(t, bin, proj, "export", "--no-untracked")
+		require.NoError(t, nerr,
+			"`bubble export --no-untracked` must succeed: %s", stderrNoUntracked)
+		require.Contains(t, stderrNoUntracked, "untracked file(s) were not included",
+			"--no-untracked genuinely excludes untracked files, so the warning MUST fire (D-07): %s", stderrNoUntracked)
 	})
 
 	t.Run("DryRun_PreviewsAndWritesNothing", func(t *testing.T) {
