@@ -215,14 +215,34 @@ func RunComposePreflight(cwd, composeFilePath string) error {
 	return runComposePreflight(cwd, composeFilePath)
 }
 
-func countStarted(out []byte) int {
-	count := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.Contains(line, "Creating") || strings.Contains(line, "Started") || strings.Contains(line, "Running") {
-			count++
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
 		}
 	}
-	return count
+	return false
+}
+
+func countStarted(out []byte) int {
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(string(out), "\n") {
+		lower := strings.ToLower(line)
+		if !strings.Contains(lower, "container") || strings.Contains(lower, "network") || strings.Contains(lower, "volume") {
+			continue
+		}
+		if !containsAny(line, "Creating", "Created", "Starting", "Started", "Running") {
+			continue
+		}
+		fields := strings.Fields(line)
+		for i, f := range fields {
+			if strings.EqualFold(f, "container") && i+1 < len(fields) {
+				seen[fields[i+1]] = struct{}{}
+				break
+			}
+		}
+	}
+	return len(seen)
 }
 
 func composeVMPaths(vmName string, cfg config.Config, vmRelComposeFile string) (proj, vmWorkspace, vmFile string, err error) {

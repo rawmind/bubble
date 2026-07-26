@@ -209,6 +209,39 @@ func TestComposeUp_CleanNetworkEmitsNoStaleBridgeDiagnostic(t *testing.T) {
 	require.NoError(t, err, "a clean EnsureNetwork success must not surface the stale-bridge diagnostic (no false positive)")
 }
 
+func TestCountStarted_DistinctServicesExcludingNetwork(t *testing.T) {
+	t.Run("multi-line create+start transcript counts distinct containers once", func(t *testing.T) {
+		out := []byte(strings.Join([]string{
+			"Creating network foo_default",
+			"Creating container foo-api-1",
+			"Creating container foo-db-1",
+			"Starting container foo-api-1",
+			"Starting container foo-db-1",
+			"",
+		}, "\n"))
+		require.Equal(t, 2, countStarted(out),
+			"two services each on a Creating and a Starting line must count as 2, and the Creating network line must not inflate it (WR-04)")
+	})
+
+	t.Run("columnar Container NAME Started form counts once per service", func(t *testing.T) {
+		out := []byte(strings.Join([]string{
+			"Container foo-api-1  Creating",
+			"Container foo-api-1  Created",
+			"Container foo-api-1  Starting",
+			"Container foo-api-1  Started",
+			"",
+		}, "\n"))
+		require.Equal(t, 1, countStarted(out),
+			"a single service emitting four lifecycle lines must count as exactly 1 (WR-04)")
+	})
+
+	t.Run("network and volume only transcript counts zero", func(t *testing.T) {
+		out := []byte("Creating network foo_default\nCreating volume foo_data\n")
+		require.Equal(t, 0, countStarted(out),
+			"network and volume lines are not services and must never be counted (WR-04)")
+	})
+}
+
 func TestIsStaleBridgeError_Classifier(t *testing.T) {
 	require.True(t, isStaleBridgeError("network foo already has an ip address different from br-123"))
 	require.True(t, isStaleBridgeError(strings.ToLower("Already Has An IP Address Different From br-123")))
