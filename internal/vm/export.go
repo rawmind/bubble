@@ -82,10 +82,19 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, 
 		"if [ -z \"$NO_UNTRACKED\" ]; then\n" +
 		"  git ls-files -z --others --exclude-standard | xargs -0 -r git add -N\n" +
 		"fi\n" +
-		"rm -f /export/changes.patch\n" +
-		"git diff --binary \"$HOST_HEAD\" > /export/changes.patch\n" +
-		"git reset -q\n" +
-		"git ls-files --others --exclude-standard\n"
+		"if [ -n \"$DRY_RUN\" ]; then\n" +
+		"  git diff --stat \"$HOST_HEAD\"\n" +
+		"  git reset -q\n" +
+		"  echo \"" + untrackedMarker + "\"\n" +
+		"  git ls-files --others --exclude-standard\n" +
+		"else\n" +
+		"  rm -f /export/changes.patch\n" +
+		"  git diff --binary \"$HOST_HEAD\" > /export/changes.patch\n" +
+		"  git diff --shortstat \"$HOST_HEAD\"\n" +
+		"  git reset -q\n" +
+		"  echo \"" + untrackedMarker + "\"\n" +
+		"  git ls-files --others --exclude-standard\n" +
+		"fi\n"
 
 	return []string{
 		"sudo", "nerdctl", "run", "--rm",
@@ -173,8 +182,10 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 		return subprocess.WrapExitError("Failed to export changes", out, err)
 	}
 
+	statSegment, untrackedSegment := parseExportStdout(string(out))
+
 	var untracked []string
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(untrackedSegment), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			untracked = append(untracked, line)
 		}
@@ -182,6 +193,15 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	if len(untracked) > 0 {
 		fmt.Fprintf(os.Stderr, "bubble: warning: %d untracked file(s) were not included in the exported patch (never staged with git add): %s\n",
 			len(untracked), strings.Join(untracked, ", "))
+	}
+
+	summary := strings.TrimSpace(statSegment)
+
+	if opts.DryRun {
+		if summary != "" {
+			fmt.Fprintln(infoW, summary)
+		}
+		return nil
 	}
 
 	fileInfo, statErr := os.Stat(cfg.PatchFilePath())
@@ -194,6 +214,7 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 			return err
 		}
 		fmt.Fprintf(infoW, "bubble: info: changes applied to the host working tree (unstaged, not committed)\n")
+		printExportSummary(infoW, summary)
 		return nil
 	}
 
@@ -202,6 +223,21 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	} else {
 		fmt.Fprintf(infoW, "bubble: info: changes exported to %s\n", cfg.PatchFilePath())
 	}
+	printExportSummary(infoW, summary)
 
 	return nil
+}
+
+func parseExportStdout(raw string) (statSegment, untrackedSegment string) {
+	if idx := strings.Index(raw, untrackedMarker); idx >= 0 {
+		return raw[:idx], raw[idx+len(untrackedMarker):]
+	}
+	return "", raw
+}
+
+func printExportSummary(w io.Writer, shortstat string) {
+	if shortstat == "" {
+		return
+	}
+	fmt.Fprintf(w, "bubble: info: %s\n", shortstat)
 }

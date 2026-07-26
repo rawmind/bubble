@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -92,6 +93,18 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	assertEnvInjected("DRY_RUN")
 
 	script := args[len(args)-1]
+	require.Contains(t, script, "[ -n \"$DRY_RUN\" ]")
+	require.Contains(t, script, "git diff --stat \"$HOST_HEAD\"")
+	require.Contains(t, script, "git diff --shortstat \"$HOST_HEAD\"")
+
+	dryRunIdx := strings.Index(script, "[ -n \"$DRY_RUN\" ]")
+	elseIdx := strings.Index(script, "\nelse\n")
+	statIdx := strings.Index(script, "git diff --stat \"$HOST_HEAD\"")
+	binaryWriteIdx := strings.Index(script, "git diff --binary \"$HOST_HEAD\" > /export/changes.patch")
+	require.Greater(t, statIdx, dryRunIdx, "git diff --stat must sit inside the DRY_RUN branch")
+	require.Less(t, statIdx, elseIdx, "the DRY_RUN --stat must come before the else (real-export) branch")
+	require.Greater(t, binaryWriteIdx, elseIdx, "the git diff --binary write must live in the else (real-export) branch, never the dry-run branch")
+
 	require.Contains(t, script, "git diff --binary \"$HOST_HEAD\"")
 	require.Contains(t, script, "git merge-base --is-ancestor \"$HOST_HEAD\" HEAD")
 	require.Contains(t, script, headMismatchMarker)
@@ -462,6 +475,65 @@ func TestExportChanges_EmptyDiffPrintsNoChangesMessage(t *testing.T) {
 
 	require.NoError(t, callErr)
 	require.Contains(t, stdout, "no changes")
+}
+
+func TestExportChanges_DryRunWritesNothing(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	_, preStatErr := os.Stat(cfg.PatchFilePath())
+	require.True(t, os.IsNotExist(preStatErr), "no patch file should exist before the dry-run")
+
+	applyCalls := 0
+	runHostGitApply = func(projectDir string, args ...string) ([]byte, error) {
+		applyCalls++
+		return nil, nil
+	}
+
+	statOut := []byte(" a.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n" + untrackedMarker + "\nnewfile.txt\n")
+	var calls [][]string
+	runShellExec = newRoutingShellExec(statOut, nil, &calls)
+
+	var callErr error
+	stdout, stderr := captureOutput(t, func() {
+		callErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{DryRun: true})
+	})
+	require.NoError(t, callErr)
+
+	require.Contains(t, stdout, "1 file changed, 1 insertion(+), 1 deletion(-)", "dry-run must print the diffstat")
+	require.Contains(t, stderr, "newfile.txt", "dry-run must surface the untracked-file list")
+
+	_, statErr := os.Stat(cfg.PatchFilePath())
+	require.True(t, os.IsNotExist(statErr), "dry-run must not create a patch file")
+	require.Equal(t, 0, applyCalls, "dry-run must never call the host apply seam")
+}
+
+func TestExportChanges_SummaryPrintedOnRealExport(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("diff --git a/foo b/foo\n+bar\n"), 0o644))
+
+	out := []byte(" 2 files changed, 5 insertions(+), 1 deletion(-)\n" + untrackedMarker + "\n")
+	var calls [][]string
+	runShellExec = newRoutingShellExec(out, nil, &calls)
+
+	var buf bytes.Buffer
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{InfoWriter: &buf})
+	require.NoError(t, err)
+	require.Contains(t, buf.String(), "2 files changed, 5 insertions(+), 1 deletion(-)", "every real export must print a one-line summary")
 }
 
 func TestExportChanges_NeverInvokesRsync(t *testing.T) {
