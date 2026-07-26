@@ -508,6 +508,32 @@ func TestResolveComposeFile_MinimalPickAndExplicit(t *testing.T) {
 	})
 }
 
+func TestResolveComposeFile_RejectsOutsideProjectDir(t *testing.T) {
+	t.Run("absolute -f outside cwd is rejected", func(t *testing.T) {
+		cwd := t.TempDir()
+		outside := t.TempDir()
+		explicit := filepath.Join(outside, "compose.yaml")
+		require.NoError(t, os.WriteFile(explicit, []byte("services: {}\n"), 0o644))
+
+		_, err := resolveComposeFile(cwd, explicit)
+		require.Error(t, err, "an existing compose file outside the project dir must be rejected host-side (WR-02)")
+		require.Contains(t, err.Error(), "must live inside the project directory")
+	})
+
+	t.Run("relative -f escaping cwd is rejected", func(t *testing.T) {
+		parent := t.TempDir()
+		cwd := filepath.Join(parent, "proj")
+		other := filepath.Join(parent, "other")
+		require.NoError(t, os.MkdirAll(cwd, 0o755))
+		require.NoError(t, os.MkdirAll(other, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(other, "compose.yaml"), []byte("services: {}\n"), 0o644))
+
+		_, err := resolveComposeFile(cwd, "../other/compose.yaml")
+		require.Error(t, err, "a -f path that resolves outside cwd must be rejected before deriving a broken VM path (WR-02)")
+		require.Contains(t, err.Error(), "must live inside the project directory")
+	})
+}
+
 func TestResolveComposeFile_PrecedenceAndAmbiguity(t *testing.T) {
 	t.Run("compose.yaml wins over docker-compose.yml", func(t *testing.T) {
 		cwd := t.TempDir()

@@ -27,6 +27,9 @@ func resolveComposeFile(cwd, explicit string) (string, error) {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(cwd, p)
 		}
+		if !withinDir(cwd, p) {
+			return "", fmt.Errorf("bubble: error: compose file %q must live inside the project directory — only files under %s are synced into the sandbox", explicit, cwd)
+		}
 		info, err := os.Stat(p)
 		if err != nil || info.IsDir() {
 			return "", fmt.Errorf("bubble: error: compose file %q not found", explicit)
