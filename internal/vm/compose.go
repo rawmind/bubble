@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -65,6 +66,7 @@ type composeService struct {
 	Build   yaml.Node   `yaml:"build"`
 	Volumes []yaml.Node `yaml:"volumes"`
 	EnvFile yaml.Node   `yaml:"env_file"`
+	Ports   []yaml.Node `yaml:"ports"`
 }
 
 func withinDir(base, target string) bool {
@@ -215,6 +217,163 @@ func RunComposePreflight(cwd, composeFilePath string) error {
 	return runComposePreflight(cwd, composeFilePath)
 }
 
+func validHostPort(n int) bool {
+	return n >= 1 && n <= 65535
+}
+
+func parseHostPortLiteral(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, "$-") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || !validHostPort(n) {
+		return 0, false
+	}
+	return n, true
+}
+
+func parseHostPortField(field string) (int, bool) {
+	field = strings.TrimSpace(field)
+	if i := strings.Index(field, "/"); i >= 0 {
+		field = field[:i]
+	}
+	segs := strings.Split(field, ":")
+	switch len(segs) {
+	case 2:
+		return parseHostPortLiteral(segs[0])
+	case 3:
+		return parseHostPortLiteral(segs[1])
+	default:
+		return 0, false
+	}
+}
+
+func hostPortFromNode(node yaml.Node) (int, bool) {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return parseHostPortField(node.Value)
+	case yaml.MappingNode:
+		var m struct {
+			Published yaml.Node `yaml:"published"`
+		}
+		if err := node.Decode(&m); err != nil {
+			return 0, false
+		}
+		return parseHostPortLiteral(m.Published.Value)
+	}
+	return 0, false
+}
+
+func desiredHostPorts(composeFilePath string) ([]int, error) {
+	data, err := os.ReadFile(composeFilePath)
+	if err != nil {
+		return nil, err
+	}
+
+	var doc composeDoc
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+
+	seen := make(map[int]struct{})
+	var ports []int
+	for _, svc := range doc.Services {
+		for _, node := range svc.Ports {
+			if n, ok := hostPortFromNode(node); ok {
+				if _, dup := seen[n]; !dup {
+					seen[n] = struct{}{}
+					ports = append(ports, n)
+				}
+			}
+		}
+	}
+	sort.Ints(ports)
+	return ports, nil
+}
+
+func composeProjectFromLabels(labels string) string {
+	const key = "com.docker.compose.project="
+	for _, kv := range strings.Split(labels, ",") {
+		kv = strings.TrimSpace(kv)
+		if strings.HasPrefix(kv, key) {
+			return strings.TrimPrefix(kv, key)
+		}
+	}
+	return ""
+}
+
+func publishedHostPorts(ports string) []int {
+	var out []int
+	for _, frag := range strings.Split(ports, ",") {
+		frag = strings.TrimSpace(frag)
+		arrow := strings.Index(frag, "->")
+		if arrow < 0 {
+			continue
+		}
+		bind := frag[:arrow]
+		colon := strings.LastIndex(bind, ":")
+		if colon < 0 {
+			continue
+		}
+		if n, err := strconv.Atoi(strings.TrimSpace(bind[colon+1:])); err == nil && validHostPort(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func parseRunningHostPorts(psJSON string) (map[int]string, error) {
+	result := make(map[int]string)
+	for _, line := range strings.Split(psJSON, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var row struct {
+			Ports  string `json:"Ports"`
+			Labels string `json:"Labels"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			continue
+		}
+		project := composeProjectFromLabels(row.Labels)
+		for _, port := range publishedHostPorts(row.Ports) {
+			if _, exists := result[port]; !exists {
+				result[port] = project
+			}
+		}
+	}
+	return result, nil
+}
+
+func preflightSharedPortCollision(vmName string, cfg config.Config, composeFilePath string) error {
+	desired, err := desiredHostPorts(composeFilePath)
+	if err != nil || len(desired) == 0 {
+		return nil
+	}
+
+	out, err := runShellExec(vmName, "sudo", "nerdctl", "ps", "--format", "{{json .}}")
+	if err != nil {
+		return nil
+	}
+
+	running, err := parseRunningHostPorts(string(out))
+	if err != nil {
+		return nil
+	}
+
+	ownProject := composeProjectNameFor(cfg.Name)
+	for _, port := range desired {
+		sibling, held := running[port]
+		if !held || sibling == ownProject {
+			continue
+		}
+		return fmt.Errorf("bubble: error: host port %d is already published by sibling stack %q in the shared VM — stop it (bubble compose down in that project) or change this stack's published port before retrying", port, sibling)
+	}
+	return nil
+}
+
 func containsAny(s string, subs ...string) bool {
 	for _, sub := range subs {
 		if strings.Contains(s, sub) {
@@ -280,6 +439,12 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 
 	if !noSync {
 		if err := SyncWorkspace(vmName, cfg, projectDir); err != nil {
+			return err
+		}
+	}
+
+	if sharedMode(vmName, cfg) {
+		if err := preflightSharedPortCollision(vmName, cfg, filepath.Join(projectDir, vmRelComposeFile)); err != nil {
 			return err
 		}
 	}
