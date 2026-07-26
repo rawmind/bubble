@@ -629,7 +629,7 @@ func TestApplyWorkingTreeOnly_IndexStaysClean(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(dir, "newfile.txt")))
 	require.Empty(t, runGit(t, dir, "status", "--porcelain"), "tree must be clean before the apply")
 
-	require.NoError(t, applyPatchToHost(dir, patchPath))
+	require.NoError(t, applyPatchToHost(dir, patchPath, false))
 
 	require.Empty(t, runGit(t, dir, "diff", "--cached", "--name-only"), "the index must stay clean — nothing staged, no commit")
 	require.Contains(t, runGit(t, dir, "diff", "--name-only"), "a.txt", "the tracked modification must land unstaged in the working tree")
@@ -666,7 +666,7 @@ func TestApplyAtomicRefuse_NothingPartialLands(t *testing.T) {
 	beforeB, err := os.ReadFile(filepath.Join(host, "b.txt"))
 	require.NoError(t, err)
 
-	applyErr := applyPatchToHost(host, patchPath)
+	applyErr := applyPatchToHost(host, patchPath, false)
 	require.Error(t, applyErr, "a patch that cannot fully apply must be refused")
 	require.Contains(t, applyErr.Error(), "host working tree left untouched")
 
@@ -704,4 +704,76 @@ func TestGuardWithIntentToAdd_AncestryUnaffected(t *testing.T) {
 	nonAncestorCmd := exec.Command("git", "merge-base", "--is-ancestor", containerHEAD, hostHEAD)
 	nonAncestorCmd.Dir = dir
 	require.Error(t, nonAncestorCmd.Run(), "guard must still fire (non-ancestor) with git add -N entries present in the index")
+}
+
+func TestNoUntracked_GatingExcludesUntrackedFromPatch(t *testing.T) {
+	skipIfNoGit(t)
+
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	hostHEAD := runGit(t, dir, "rev-parse", "HEAD")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "newtext.txt"), []byte("agent created\n"), 0o644))
+
+	withUntracked := captureUntrackedThenDiff(t, dir, hostHEAD, true)
+	require.Contains(t, withUntracked, "newtext.txt", "by default (git add -N) untracked files ride the patch")
+
+	trackedOnly := captureUntrackedThenDiff(t, dir, hostHEAD, false)
+	require.NotContains(t, trackedOnly, "newtext.txt", "--no-untracked (skip git add -N) must restore tracked-only patch content")
+}
+
+func TestApplyMerge_UsesThreeWayPathOnlyWhenSet(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("diff --git a/foo b/foo\n"), 0o644))
+
+	var calls [][]string
+	runShellExec = newRoutingShellExec([]byte(""), nil, &calls)
+
+	var applyCalls [][]string
+	runHostGitApply = func(projectDir string, args ...string) ([]byte, error) {
+		applyCalls = append(applyCalls, append([]string{}, args...))
+		return nil, nil
+	}
+
+	var mergeErr error
+	captureOutput(t, func() {
+		mergeErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Apply: true, Merge: true})
+	})
+	require.NoError(t, mergeErr)
+	require.Len(t, applyCalls, 1, "merge apply must be a single git apply --3way invocation")
+	require.Contains(t, applyCalls[0], "--3way", "merge path must use git apply --3way")
+	require.NotContains(t, applyCalls[0], "--check", "merge path must NOT use the atomic check-then-plain sequence")
+
+	applyCalls = nil
+	var plainErr error
+	captureOutput(t, func() {
+		plainErr = ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Apply: true})
+	})
+	require.NoError(t, plainErr)
+	require.Len(t, applyCalls, 2, "default apply must be the check-then-plain sequence (two invocations)")
+	require.Contains(t, applyCalls[0], "--check", "default apply must gate with --check first")
+	require.NotContains(t, applyCalls[1], "--3way", "default apply must never take the three-way path")
+}
+
+func TestExportChanges_MergeWithoutApplyErrors(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	shellExecCalls := 0
+	runShellExec = func(name string, args ...string) ([]byte, error) { shellExecCalls++; return nil, nil }
+
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Merge: true})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--merge is only valid together with --apply")
+	require.Equal(t, 0, shellExecCalls, "the merge-without-apply guard must fire before any container work")
 }

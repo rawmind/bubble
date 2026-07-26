@@ -103,7 +103,13 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, 
 	}
 }
 
-func applyPatchToHost(projectDir, patchPath string) error {
+func applyPatchToHost(projectDir, patchPath string, merge bool) error {
+	if merge {
+		if out, err := runHostGitApply(projectDir, "--3way", patchPath); err != nil {
+			return subprocess.WrapExitError("Failed to apply patch to host working tree", out, err)
+		}
+		return nil
+	}
 	if out, err := runHostGitApply(projectDir, "--check", patchPath); err != nil {
 		return fmt.Errorf("bubble: error: cannot apply cleanly — host working tree left untouched: %s", strings.TrimSpace(string(out)))
 	}
@@ -124,6 +130,10 @@ func resolveGuestHome(name string) (string, error) {
 var ensureExistingVM = EnsureExisting
 
 func ExportChanges(vmName string, cfg config.Config, projectDir string, opts ExportOptions) error {
+	if opts.Merge && !opts.Apply {
+		return fmt.Errorf("bubble: error: --merge is only valid together with --apply")
+	}
+
 	infoW := opts.InfoWriter
 	if infoW == nil {
 		infoW = os.Stdout
@@ -180,7 +190,7 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	}
 
 	if opts.Apply {
-		if err := applyPatchToHost(projectDir, cfg.PatchFilePath()); err != nil {
+		if err := applyPatchToHost(projectDir, cfg.PatchFilePath(), opts.Merge); err != nil {
 			return err
 		}
 		fmt.Fprintf(infoW, "bubble: info: changes applied to the host working tree (unstaged, not committed)\n")
