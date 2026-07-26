@@ -576,6 +576,40 @@ func TestComposePreflight_AggregatesEveryOffenderButNotNamedVolume(t *testing.T)
 	require.Contains(t, msg, "→ fix compose file and retry", "the checklist must close with the fix hint")
 }
 
+const anonymousVolumeCompose = `services:
+  db:
+    image: postgres
+    volumes:
+      - /var/lib/postgresql/data
+      - /data
+      - pgdata:/var/lib/postgresql/data
+      - ./local:/app
+volumes:
+  pgdata:
+`
+
+func TestComposePreflight_AnonymousAndNamedVolumesPass(t *testing.T) {
+	cwd := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(cwd, "local"), 0o755))
+	composePath := filepath.Join(cwd, "compose.yaml")
+	require.NoError(t, os.WriteFile(composePath, []byte(anonymousVolumeCompose), 0o644))
+
+	require.NoError(t, runComposePreflight(cwd, composePath),
+		"colonless anonymous volumes and named-volume references are not host binds and must not be rejected (CR-01)")
+}
+
+func TestComposePreflight_ColonBearingBindsStillRejected(t *testing.T) {
+	cwd := t.TempDir()
+	composePath := filepath.Join(cwd, "compose.yaml")
+	compose := "services:\n  db:\n    image: postgres\n    volumes:\n      - ../escape:/app\n      - /etc/passwd:/app\n"
+	require.NoError(t, os.WriteFile(composePath, []byte(compose), 0o644))
+
+	err := runComposePreflight(cwd, composePath)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "../escape", "an escaping relative bind must still be flagged")
+	require.Contains(t, err.Error(), "/etc/passwd", "an absolute host bind must still be flagged")
+}
+
 func TestComposePreflight_BuildMapFormFlagged(t *testing.T) {
 	cwd := t.TempDir()
 	composePath := filepath.Join(cwd, "compose.yaml")

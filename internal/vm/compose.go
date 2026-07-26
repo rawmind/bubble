@@ -87,17 +87,14 @@ func classifyBindSource(cwd, src string) (bool, string) {
 	return false, ""
 }
 
-func shortVolumeSource(entry string) string {
-	if i := strings.Index(entry, ":"); i >= 0 {
-		return entry[:i]
-	}
-	return entry
-}
-
 func classifyVolumeNode(node yaml.Node, cwd string) (bool, string) {
 	switch node.Kind {
 	case yaml.ScalarNode:
-		return classifyBindSource(cwd, shortVolumeSource(node.Value))
+		sep := strings.Index(node.Value, ":")
+		if sep < 0 {
+			return false, ""
+		}
+		return classifyBindSource(cwd, node.Value[:sep])
 	case yaml.MappingNode:
 		var m struct {
 			Type   string `yaml:"type"`
