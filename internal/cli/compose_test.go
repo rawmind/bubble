@@ -308,25 +308,30 @@ func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
 	require.Contains(t, err.Error(), "uses build:", "a build: offender must surface host-side before any VM work")
 }
 
-func TestCompose_SharedBindingRefusesEverySubcommand(t *testing.T) {
+func TestCompose_SharedBindingRoutesEverySubcommand(t *testing.T) {
 	subcommands := map[string][]string{
-		"up":      {"compose", "up"},
-		"down":    {"compose", "down"},
-		"logs":    {"compose", "logs"},
-		"ps":      {"compose", "ps"},
-		"restart": {"compose", "restart"},
+		"up":      {"compose", "up", "--file", "compose.yml"},
+		"down":    {"compose", "down", "--file", "compose.yml"},
+		"logs":    {"compose", "logs", "--file", "compose.yml"},
+		"ps":      {"compose", "ps", "--file", "compose.yml"},
+		"restart": {"compose", "restart", "--file", "compose.yml"},
 	}
 
 	for label, argv := range subcommands {
-		t.Run(label+" refuses a shared-bound project with zero VM work", func(t *testing.T) {
-			origPreflight, origNewConfig, origEnsure := checkPreflight, newConfig, ensureVM
+		t.Run(label+" routes a shared-bound project to the shared VM", func(t *testing.T) {
+			origPreflight, origNewConfig, origEnsure, origResolve := checkPreflight, newConfig, ensureVM, composeResolveFile
 			origUp, origDown, origLogs, origPs, origRestart := composeUp, composeDown, composeLogs, composePs, composeRestart
 			t.Cleanup(func() {
-				checkPreflight, newConfig, ensureVM = origPreflight, origNewConfig, origEnsure
+				checkPreflight, newConfig, ensureVM, composeResolveFile = origPreflight, origNewConfig, origEnsure, origResolve
 				composeUp, composeDown, composeLogs, composePs, composeRestart = origUp, origDown, origLogs, origPs, origRestart
+				composeFileFlag = ""
 			})
 
 			t.Setenv("HOME", t.TempDir())
+			tmp := t.TempDir()
+			t.Chdir(tmp)
+
+			require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yml"), []byte("services:\n  api:\n    image: nginx\n"), 0o644))
 
 			cwd, err := os.Getwd()
 			require.NoError(t, err)
@@ -338,34 +343,37 @@ func TestCompose_SharedBindingRefusesEverySubcommand(t *testing.T) {
 
 			checkPreflight = func() error { return nil }
 			newConfig = config.New
+
+			var ensureVMName, seamVMName string
 			ensureVM = func(name string, cfg config.Config, projectDir string) error {
-				t.Fatal("ensureVM must not run for a shared-bound compose subcommand (G-12-2)")
+				ensureVMName = name
 				return nil
 			}
 			composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool) error {
-				t.Fatal("composeUp must not run for a shared-bound project")
+				seamVMName = vmName
 				return nil
 			}
 			composeDown = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, dropVolumes bool) error {
-				t.Fatal("composeDown must not run for a shared-bound project")
+				seamVMName = vmName
 				return nil
 			}
 			composeLogs = func(vmName string, cfg config.Config, vmRelComposeFile, service string, follow bool, tail int) error {
-				t.Fatal("composeLogs must not run for a shared-bound project")
+				seamVMName = vmName
 				return nil
 			}
 			composePs = func(vmName string, cfg config.Config, vmRelComposeFile string) error {
-				t.Fatal("composePs must not run for a shared-bound project")
+				seamVMName = vmName
 				return nil
 			}
 			composeRestart = func(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
-				t.Fatal("composeRestart must not run for a shared-bound project")
+				seamVMName = vmName
 				return nil
 			}
 
 			_, err = execRoot(t, argv)
-			require.Error(t, err, "a shared-bound project must refuse compose %s", label)
-			require.Contains(t, err.Error(), vm.SharedVMName, "the refusal must name the shared VM")
+			require.NoError(t, err, "a shared-bound project must run compose %s with no refusal", label)
+			require.Equal(t, vm.SharedVMName, seamVMName, "compose %s must dispatch to the shared VM", label)
+			require.Equal(t, vm.SharedVMName, ensureVMName, "compose %s must ensure the shared VM", label)
 		})
 	}
 }
@@ -393,15 +401,24 @@ func TestCompose_PerProjectBindingReachesSeam(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+
+	var ensureVMName string
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		ensureVMName = name
+		return nil
+	}
 
 	var reached bool
+	var seamVMName string
 	composePs = func(vmName string, cfg config.Config, vmRelComposeFile string) error {
 		reached = true
+		seamVMName = vmName
 		return nil
 	}
 
 	_, err = execRoot(t, []string{"compose", "ps", "--file", "compose.yml"})
 	require.NoError(t, err)
-	require.True(t, reached, "a per-project-bound project must reach the composePs seam — only shared bindings are refused")
+	require.True(t, reached, "a per-project-bound project must reach the composePs seam")
+	require.Equal(t, name, seamVMName, "a per-project-bound project must dispatch to its per-project VM name, not the shared VM")
+	require.Equal(t, name, ensureVMName, "a per-project-bound project must ensure its per-project VM")
 }
