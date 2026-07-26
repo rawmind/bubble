@@ -620,6 +620,17 @@ func TestComposePreflight_BuildMapFormFlagged(t *testing.T) {
 	require.Contains(t, err.Error(), "uses build:", "the {context:} map form of build: must also be flagged")
 }
 
+func TestComposePreflight_EnvFileMapFormEscapeFlagged(t *testing.T) {
+	cwd := t.TempDir()
+	composePath := filepath.Join(cwd, "compose.yaml")
+	compose := "services:\n  api:\n    image: nginx\n    env_file:\n      - path: ../secrets/.env\n        required: false\n"
+	require.NoError(t, os.WriteFile(composePath, []byte(compose), 0o644))
+
+	err := runComposePreflight(cwd, composePath)
+	require.Error(t, err, "the list-of-maps env_file form must not bypass the path-escape preflight (WR-01)")
+	require.Contains(t, err.Error(), "../secrets/.env", "the escaping env_file path from the map form must be flagged")
+}
+
 func TestComposePreflight_CleanFilePasses(t *testing.T) {
 	cwd := t.TempDir()
 	composePath := filepath.Join(cwd, "compose.yaml")

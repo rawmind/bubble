@@ -116,9 +116,23 @@ func envFileEntries(node yaml.Node) []string {
 	case yaml.ScalarNode:
 		return []string{node.Value}
 	case yaml.SequenceNode:
-		var list []string
-		_ = node.Decode(&list)
-		return list
+		var entries []string
+		for _, item := range node.Content {
+			switch item.Kind {
+			case yaml.ScalarNode:
+				entries = append(entries, item.Value)
+			case yaml.MappingNode:
+				var m struct {
+					Path string `yaml:"path"`
+				}
+				if err := item.Decode(&m); err == nil && m.Path != "" {
+					entries = append(entries, m.Path)
+				} else {
+					entries = append(entries, "unrecognized env_file entry")
+				}
+			}
+		}
+		return entries
 	}
 	return nil
 }
