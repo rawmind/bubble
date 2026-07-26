@@ -12,6 +12,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/vm"
 )
 
 const composeManifest = `services:
@@ -77,6 +78,77 @@ func TestIntegration_ComposeLifecycle(t *testing.T) {
 		require.Contains(t, reup, "bubble destroy",
 			"a down→up cycle that hits a stale bridge must surface the `bubble destroy` diagnostic, never an opaque nerdctl error: %s", reup)
 	}
+}
+
+func TestIntegration_SharedComposeCoexist(t *testing.T) {
+	requireRealVM(t)
+
+	bin := buildBinary(t)
+
+	projA := scratchProject(t)
+	require.NoError(t, os.WriteFile(filepath.Join(projA, "compose.yaml"), []byte(composeManifest), 0o644))
+	nameA, err := naming.NameWithPostfix(projA)
+	require.NoError(t, err)
+	cfgA, err := config.New(nameA)
+	require.NoError(t, err)
+
+	projB := scratchProject(t)
+	require.NoError(t, os.WriteFile(filepath.Join(projB, "compose.yaml"), []byte(composeManifest), 0o644))
+	nameB, err := naming.NameWithPostfix(projB)
+	require.NoError(t, err)
+	cfgB, err := config.New(nameB)
+	require.NoError(t, err)
+
+	netA := vm.ProjectNetworkName(nameA)
+	netB := vm.ProjectNetworkName(nameB)
+	require.NotEqual(t, netA, netB,
+		"two distinct projects must derive distinct <proj>_default networks so their stacks never collide in the one shared VM")
+
+	t.Cleanup(func() {
+		out, err := runBubble(t, bin, projA, "compose", "down")
+		t.Logf("teardown: project A compose down (%v): %s", err, strings.TrimSpace(out))
+		out, err = runBubble(t, bin, projB, "compose", "down")
+		t.Logf("teardown: project B compose down (%v): %s", err, strings.TrimSpace(out))
+		destroySharedBestEffort(t, bin, projA)
+		_ = os.RemoveAll(cfgA.SandboxDir)
+		_ = os.RemoveAll(cfgB.SandboxDir)
+	})
+
+	bindA := enterSharedShell(t, bin, projA, "true")
+	t.Logf("project A shared bind transcript: %s", strings.TrimSpace(bindA))
+	bindB := enterSharedShell(t, bin, projB, "true")
+	t.Logf("project B shared bind transcript: %s", strings.TrimSpace(bindB))
+
+	upA, err := runBubbleTimeout(t, bin, projA, shellTimeout, "compose", "up")
+	require.NoError(t, err, "project A `compose up` must succeed in the shared VM: %s", upA)
+	upB, err := runBubbleTimeout(t, bin, projB, shellTimeout, "compose", "up")
+	require.NoError(t, err, "project B `compose up` must coexist in the shared VM: %s", upB)
+
+	psA, err := runBubble(t, bin, projA, "compose", "ps")
+	require.NoError(t, err, "project A compose ps must succeed host-side: %s", psA)
+	require.Contains(t, psA, "Up", "project A stack must report Up in the shared VM: %s", psA)
+
+	psB, err := runBubble(t, bin, projB, "compose", "ps")
+	require.NoError(t, err, "project B compose ps must succeed host-side: %s", psB)
+	require.Contains(t, psB, "Up", "project B stack must coexist Up in the shared VM: %s", psB)
+
+	nerdctlPs := enterSharedShell(t, bin, projA, "sudo nerdctl ps --format '{{json .}}' || true")
+	t.Logf("shared-VM `nerdctl ps --format '{{json .}}'` field shape (pins D-04 A1/A2 for plan 14-02):\n%s", nerdctlPs)
+
+	networks := enterSharedShell(t, bin, projA, "sudo nerdctl network ls || true")
+	t.Logf("shared-VM `nerdctl network ls` (expect distinct %s and %s):\n%s", netA, netB, networks)
+
+	downA, err := runBubble(t, bin, projA, "compose", "down")
+	require.NoError(t, err, "project A compose down must tear only project A's stack down: %s", downA)
+
+	psBAfter, err := runBubble(t, bin, projB, "compose", "ps")
+	require.NoError(t, err, "project B compose ps must still succeed after project A down: %s", psBAfter)
+	require.Contains(t, psBAfter, "Up",
+		"D-06: a compose down on project A must leave project B's coexisting stack running: %s", psBAfter)
+
+	psAAfter, _ := runBubble(t, bin, projA, "compose", "ps")
+	require.NotContains(t, psAAfter, "Up",
+		"after project A down, project A must have no running service: %s", psAAfter)
 }
 
 func TestIntegration_ComposeMissingFileFailsHostSide(t *testing.T) {
