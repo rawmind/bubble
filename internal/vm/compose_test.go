@@ -2,6 +2,7 @@ package vm
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -584,6 +585,141 @@ func TestComposeRestart_SurfacesExecErrorHostSide(t *testing.T) {
 
 	err := ComposeRestart(cfg.Name, cfg, "compose.yaml", "")
 	require.Error(t, err, "a restart against no running stack must surface nerdctl's message host-side (Pitfall 4)")
+}
+
+func writeComposeFile(t *testing.T, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "compose.yaml")
+	require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+	return p
+}
+
+func TestDesiredHostPorts_ShortLongIPAndSkippedForms(t *testing.T) {
+	cases := []struct {
+		name    string
+		compose string
+		want    []int
+	}{
+		{
+			name:    "short host:container form yields the host port",
+			compose: "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n",
+			want:    []int{8080},
+		},
+		{
+			name:    "long mapping form reads the published key",
+			compose: "services:\n  db:\n    image: postgres\n    ports:\n      - target: 5432\n        published: 5432\n",
+			want:    []int{5432},
+		},
+		{
+			name:    "ip:host:container form takes the middle host field",
+			compose: "services:\n  web:\n    image: nginx\n    ports:\n      - \"127.0.0.1:8081:80\"\n",
+			want:    []int{8081},
+		},
+		{
+			name:    "protocol suffix is stripped before parsing the host port",
+			compose: "services:\n  web:\n    image: nginx\n    ports:\n      - \"9090:90/tcp\"\n",
+			want:    []int{9090},
+		},
+		{
+			name:    "range host form is skipped without error",
+			compose: "services:\n  web:\n    image: nginx\n    ports:\n      - \"8000-8010:80\"\n",
+			want:    nil,
+		},
+		{
+			name:    "env-interpolated host form is skipped without error",
+			compose: "services:\n  web:\n    image: nginx\n    ports:\n      - \"${DB_PORT}:5432\"\n",
+			want:    nil,
+		},
+		{
+			name:    "container-only form publishes no fixed host port and is skipped",
+			compose: "services:\n  web:\n    image: nginx\n    ports:\n      - \"80\"\n",
+			want:    nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := desiredHostPorts(writeComposeFile(t, tc.compose))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestDesiredHostPorts_MultipleServicesAreSortedAndDeduped(t *testing.T) {
+	compose := "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n"
+	got, err := desiredHostPorts(writeComposeFile(t, compose))
+	require.NoError(t, err)
+	require.Equal(t, []int{5432, 8080}, got,
+		"desired host ports must be emitted in a deterministic (sorted-service) order for a stable first-collision report")
+}
+
+func TestParseRunningHostPorts_MapsPortToComposeProjectLabel(t *testing.T) {
+	fixture := strings.Join([]string{
+		`{"Ports":"0.0.0.0:5432->5432/tcp, :::5432->5432/tcp","Labels":"com.docker.compose.project=proja,com.docker.compose.service=db"}`,
+		`{"Ports":"0.0.0.0:8080->80/tcp","Labels":"com.docker.compose.service=web,com.docker.compose.project=projb"}`,
+		`{"Ports":"127.0.0.1:9000->9000/tcp","Labels":"com.docker.compose.project=projc"}`,
+		`{"Ports":"","Labels":"com.docker.compose.project=projd"}`,
+		``,
+	}, "\n")
+
+	got, err := parseRunningHostPorts(fixture)
+	require.NoError(t, err)
+	require.Equal(t, "proja", got[5432])
+	require.Equal(t, "projb", got[8080])
+	require.Equal(t, "projc", got[9000])
+	require.NotContains(t, got, 0, "an unpublished container (empty Ports) must not register a host port")
+	require.Len(t, got, 3)
+}
+
+func TestPreflightSharedPortCollision_NamesPortAndSibling(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	composePath := writeComposeFile(t, "services:\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n")
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		require.Contains(t, strings.Join(args, " "), "nerdctl ps --format",
+			"the preflight must enumerate running containers via nerdctl ps --format")
+		return []byte(`{"Ports":"0.0.0.0:5432->5432/tcp","Labels":"com.docker.compose.project=neighbor"}`), nil
+	}
+
+	err := preflightSharedPortCollision(SharedVMName, cfg, composePath)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "bubble: error:")
+	require.Contains(t, err.Error(), "5432", "the collision error must name the conflicting host port")
+	require.Contains(t, err.Error(), "neighbor", "the collision error must name the sibling project holding the port")
+}
+
+func TestPreflightSharedPortCollision_NoOverlapReturnsNil(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	composePath := writeComposeFile(t, "services:\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n")
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte(`{"Ports":"0.0.0.0:6543->6543/tcp","Labels":"com.docker.compose.project=neighbor"}`), nil
+	}
+
+	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, composePath),
+		"a desired port no sibling publishes must not be refused")
+}
+
+func TestPreflightSharedPortCollision_ExcludesOwnProject(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	composePath := writeComposeFile(t, "services:\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n")
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte(fmt.Sprintf(`{"Ports":"0.0.0.0:5432->5432/tcp","Labels":"com.docker.compose.project=%s"}`, composeProjectNameFor(cfg.Name))), nil
+	}
+
+	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, composePath),
+		"a port held by this project's own -p (e.g. a prior up of the same stack) must never count as a sibling collision")
 }
 
 func TestResolveComposeFile_MinimalPickAndExplicit(t *testing.T) {
