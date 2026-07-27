@@ -1,0 +1,165 @@
+# Troubleshooting
+
+> **Optional support material.** A healthy install-and-run path never needs this
+> document — the [README](../README.md) gets you from install to a working sandbox
+> without it. This file is a problem -> fix reference for when bubble stops you with an
+> error, keyed to the tool's **real, greppable error strings** so you can match what
+> you see on screen against an entry here.
+
+## The `bubble: error:` prefix convention
+
+Every user-facing error bubble prints starts with the literal prefix `bubble: error:`
+(for example the preflight, export-guard, and stale-bridge messages below all begin
+with it). If a message on your terminal starts with `bubble: error:`, it came from
+bubble intentionally — copy the distinctive part of the line and `grep` for it in this
+document or in the source to find the exact cause.
+
+## Preflight failures
+
+Before running, bubble checks that Lima is installed and new enough
+(`internal/preflight/preflight.go`, `internal/preflight/version.go`). There are two
+preflight failures you might hit.
+
+### `limactl` not found
+
+If `limactl` is not on your `PATH`, bubble refuses to run with this exact message:
+
+```
+bubble: error: limactl not found — install Lima with `brew install lima`
+```
+
+**Fix:** install Lima.
+
+```
+brew install lima
+```
+
+(`brew install lima` is a real, published dependency — install Lima itself with
+Homebrew. Note that bubble the tool is **not** on Homebrew yet; you build bubble from
+source per the README.)
+
+### Lima too old
+
+bubble requires **Lima >= 0.21.0** (`minLimaVersion = {0, 21, 0}` in
+`internal/preflight/version.go`). If your installed `limactl` is older, bubble refuses
+to run with this exact message (the `X` is your actual detected version):
+
+```
+bubble: error: limactl X found, but bubble requires >= 0.21.0 — upgrade with `brew upgrade lima`
+```
+
+**Fix:** upgrade Lima.
+
+```
+brew upgrade lima
+```
+
+## Gatekeeper: "cannot be opened" / unsigned binary
+
+The v1 bubble binary is **unsigned**, so macOS Gatekeeper may quarantine it and refuse
+to run it — you will see a system dialog saying the binary "cannot be opened because it
+is from an unidentified developer" (or that it cannot be opened at all), rather than a
+`bubble: error:` line, because Gatekeeper blocks the process before bubble runs.
+
+**Fix:** clear the quarantine attribute on the binary you built:
+
+```
+xattr -d com.apple.quarantine ./bin/bubble
+```
+
+> **Caution:** this removes the macOS quarantine flag, telling Gatekeeper to trust the
+> binary. Only run it on a binary you built yourself from this source tree. (A signed,
+> Homebrew-distributed binary is planned but not shipped yet — until then, this is the
+> expected first-run step.)
+
+## `bubble export` refuses: sandbox HEAD has diverged from host HEAD
+
+`bubble export` compares the sandbox's git `HEAD` against your host's
+`git rev-parse HEAD`. If the host has moved on since the sandbox was last synced (you
+committed, rebased, or checked out a different commit on the host after entering the
+sandbox), export refuses rather than produce a patch against the wrong base. The exact
+message (`internal/vm/export.go`) is:
+
+```
+bubble: error: sandbox HEAD has diverged from host HEAD (<host-head>) — the host has
+moved on since this sandbox was last synced. Check out the matching commit on the host
+before retrying, or re-run `bubble shell` to resync the workspace onto the host's
+current HEAD (WARNING: resyncing discards any commits/changes made only inside the
+sandbox — export what you can first if unsure): ...
+```
+
+**What it means:** your host's current commit no longer matches the commit the sandbox
+was built against, so the diff bubble would compute is not meaningful.
+
+**Fix — two options, as the message states:**
+
+1. **Check out the matching commit on the host**, then retry `bubble export`; or
+2. **Re-run `bubble shell`** to resync the workspace onto the host's current `HEAD`.
+
+> **Warning (from the message itself):** resyncing with `bubble shell` **discards any
+> commits or changes made only inside the sandbox.** If you might have unexported work
+> in the sandbox, export what you can *first* (option 1 above, or export against the
+> old base) before you resync.
+
+Related guard: `export` also requires an existing sandbox — if none exists yet, it tells
+you to run `bubble shell` first.
+
+## Stale-bridge error on shared-VM compose
+
+After a previous `bubble compose down`, a leftover CNI bridge can block recreating the
+project network the next time you run `bubble compose up`. bubble detects this and gives
+you **context-aware** remediation — the fix differs between shared and per-project mode
+(`internal/vm/compose.go`). See [compose-networking.md](compose-networking.md) for the
+full explanation; the recovery steps are:
+
+**Shared-bound project** — do not destroy the shared VM; remove just this project's
+network or bring its stack down. The exact message is:
+
+```
+bubble: error: the project network could not be recreated after a previous down left a
+stale bridge — run 'bubble compose down' for this project (or 'sudo nerdctl network rm
+<proj>_default' inside the shared VM bubble-shared) and retry; leave the shared VM
+itself running
+```
+
+**Fix:** run `bubble compose down` for this project, **or** remove just its network
+inside the shared VM:
+
+```
+sudo nerdctl network rm <proj>_default
+```
+
+> **What this removes:** `nerdctl network rm <proj>_default` deletes **only this
+> project's** CNI network inside the shared VM. It does not touch sibling stacks or the
+> shared VM itself — that is exactly why the shared-mode message tells you to leave the
+> shared VM running. Then retry `bubble compose up`.
+
+**Per-project project** — here it is safe to clear the whole sandbox. The exact message
+is:
+
+```
+bubble: error: the project network could not be recreated after a previous down left a
+stale bridge — run 'bubble destroy' to clear it, then retry
+```
+
+**Fix:** run `bubble destroy`, then retry `bubble compose up`.
+
+```
+bubble destroy
+```
+
+> **What this removes:** `bubble destroy` removes this project's per-project sandbox and
+> all its changes. Only reach for it when you are done with the sandbox's current state;
+> export anything you want to keep first.
+
+## When in doubt
+
+- Every bubble error starts with `bubble: error:` — match the line here or `grep` the
+  source for it.
+- `bubble status` and `bubble ls` are read-only and safe to run at any time to inspect
+  what state your VMs and stacks are in (see the [README's command reference](../README.md#command-reference)).
+
+---
+
+*For the runtime model behind these errors, see [architecture.md](architecture.md); for
+the compose/network internals, see [compose-networking.md](compose-networking.md).*
