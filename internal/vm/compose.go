@@ -60,6 +60,7 @@ func ResolveComposeFile(cwd, explicit string) (string, error) {
 type composeDoc struct {
 	Services map[string]composeService `yaml:"services"`
 	Volumes  map[string]yaml.Node      `yaml:"volumes"`
+	Networks map[string]yaml.Node      `yaml:"networks"`
 }
 
 type composeService struct {
@@ -404,6 +405,68 @@ func countStarted(out []byte) int {
 	return len(seen)
 }
 
+func declaredNetworkKeys(composeFileData []byte) ([]string, error) {
+	var doc composeDoc
+	if err := yaml.Unmarshal(composeFileData, &doc); err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(doc.Networks))
+	for k := range doc.Networks {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys, nil
+}
+
+func composeNetworkOverrideYAML(networkKeys []string, netName string) ([]byte, error) {
+	nets := make(map[string]map[string]any, len(networkKeys))
+	for _, k := range networkKeys {
+		nets[k] = map[string]any{"name": netName, "external": true}
+	}
+	return yaml.Marshal(map[string]any{"networks": nets})
+}
+
+func stageComposeNetworkOverride(vmName, proj string, override []byte) (string, error) {
+	tmp, err := os.CreateTemp("", "bubble-compose-override-*.yaml")
+	if err != nil {
+		return "", fmt.Errorf("bubble: error: could not stage compose network override: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+
+	if _, err := tmp.Write(override); err != nil {
+		tmp.Close()
+		return "", fmt.Errorf("bubble: error: could not stage compose network override: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("bubble: error: could not stage compose network override: %w", err)
+	}
+
+	dst := "/tmp/bubble-compose-override-" + proj + ".yaml"
+	if out, err := runCopy(tmp.Name(), vmName+":"+dst); err != nil {
+		return "", subprocess.WrapExitError("Failed to copy compose network override into VM", out, err)
+	}
+	return dst, nil
+}
+
+func composeUpNetworkOverride(vmName, proj, netName, hostComposeFile string) (string, error) {
+	data, err := os.ReadFile(hostComposeFile)
+	if err != nil {
+		return "", nil
+	}
+	keys, err := declaredNetworkKeys(data)
+	if err != nil {
+		return "", nil
+	}
+	if len(keys) == 0 {
+		return "", nil
+	}
+	override, err := composeNetworkOverrideYAML(keys, netName)
+	if err != nil {
+		return "", fmt.Errorf("bubble: error: could not build compose network override: %w", err)
+	}
+	return stageComposeNetworkOverride(vmName, proj, override)
+}
+
 func composeVMPaths(vmName string, cfg config.Config, vmRelComposeFile string) (proj, vmWorkspace, vmFile string, err error) {
 	guestHome, err := resolveGuestHome(vmName)
 	if err != nil {
@@ -465,8 +528,19 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 		return err
 	}
 
-	out, cerr := runShellExec(vmName, "sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "up", "-d")
+	composeArgs := []string{"sudo", "nerdctl", "compose", "-p", proj, "-f", vmFile}
+
+	overridePath, err := composeUpNetworkOverride(vmName, proj, netName, filepath.Join(projectDir, vmRelComposeFile))
+	if err != nil {
+		return err
+	}
+	if overridePath != "" {
+		composeArgs = append(composeArgs, "-f", overridePath)
+	}
+
+	composeArgs = append(composeArgs, "--project-directory", vmWorkspace, "up", "-d")
+
+	out, cerr := runShellExec(vmName, composeArgs...)
 	if lf, lerr := openTruncLog(cfg.ComposeLogPath()); lerr == nil {
 		_, _ = lf.Write(out)
 		_ = lf.Close()

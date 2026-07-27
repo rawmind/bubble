@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"bubble/internal/subprocess"
 )
@@ -311,6 +312,115 @@ func TestIsStaleBridgeError_Classifier(t *testing.T) {
 	require.True(t, isStaleBridgeError(strings.ToLower("Already Has An IP Address Different From br-123")))
 	require.False(t, isStaleBridgeError("no such network"))
 	require.False(t, isStaleBridgeError(""))
+}
+
+func TestDeclaredNetworkKeys_ParsesTopLevelNetworksSorted(t *testing.T) {
+	t.Run("declared networks return sorted keys", func(t *testing.T) {
+		keys, err := declaredNetworkKeys([]byte("services:\n  a: {image: x}\nnetworks:\n  app:\n  data:\n"))
+		require.NoError(t, err)
+		require.Equal(t, []string{"app", "data"}, keys)
+	})
+	t.Run("no networks section returns empty", func(t *testing.T) {
+		keys, err := declaredNetworkKeys([]byte("services:\n  a: {image: x}\n"))
+		require.NoError(t, err)
+		require.Empty(t, keys, "a compose file without a top-level networks: must yield no override keys")
+	})
+}
+
+func TestComposeNetworkOverrideYAML_MapsEachKeyToExternalBubbleNet(t *testing.T) {
+	out, err := composeNetworkOverrideYAML([]string{"app"}, "bubble-proj_default")
+	require.NoError(t, err)
+
+	var doc struct {
+		Networks map[string]struct {
+			Name     string `yaml:"name"`
+			External bool   `yaml:"external"`
+		} `yaml:"networks"`
+	}
+	require.NoError(t, yaml.Unmarshal(out, &doc))
+
+	app, ok := doc.Networks["app"]
+	require.True(t, ok, "the declared network key must be present in the override")
+	require.Equal(t, "bubble-proj_default", app.Name,
+		"each declared network must be remapped to bubble's managed <project>_default network name")
+	require.True(t, app.External,
+		"the remapped network must be external so compose adopts bubble's pre-created, loopback-patched network instead of creating its own unpatched bridge")
+}
+
+func TestComposeUp_DeclaredNetworkInjectsExternalOverride(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "compose.yaml"),
+		[]byte("services:\n  api:\n    image: alpine\n    networks: [app]\nnetworks:\n  app:\n"), 0o644))
+
+	var order []string
+	var composeArgs []string
+	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte("Creating container api\n"), nil)
+
+	var copiedOverride []byte
+	runCopy = func(src, dst string) ([]byte, error) {
+		data, err := os.ReadFile(src)
+		require.NoError(t, err)
+		copiedOverride = data
+		return nil, nil
+	}
+
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false))
+
+	proj := composeProjectNameFor(cfg.Name)
+	overridePath := "/tmp/bubble-compose-override-" + proj + ".yaml"
+	expected := []string{
+		"sudo", "nerdctl", "compose",
+		"-p", proj,
+		"-f", "/home/testuser/workspace/compose.yaml",
+		"-f", overridePath,
+		"--project-directory", "/home/testuser/workspace",
+		"up", "-d",
+	}
+	require.Equal(t, expected, composeArgs,
+		"a compose file declaring a top-level network must add a second -f override (after the base file) that pins services to bubble's <project>_default network")
+
+	var doc struct {
+		Networks map[string]struct {
+			Name     string `yaml:"name"`
+			External bool   `yaml:"external"`
+		} `yaml:"networks"`
+	}
+	require.NoError(t, yaml.Unmarshal(copiedOverride, &doc))
+	require.Equal(t, networkNameFor(cfg.Name), doc.Networks["app"].Name)
+	require.True(t, doc.Networks["app"].External)
+}
+
+func TestComposeUp_NoDeclaredNetworkOmitsOverride(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "compose.yaml"),
+		[]byte("services:\n  api:\n    image: alpine\n"), 0o644))
+
+	var order []string
+	var composeArgs []string
+	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte("Creating container api\n"), nil)
+	copyCalled := false
+	runCopy = func(src, dst string) ([]byte, error) { copyCalled = true; return nil, nil }
+
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false))
+
+	expected := []string{
+		"sudo", "nerdctl", "compose",
+		"-p", composeProjectNameFor(cfg.Name),
+		"-f", "/home/testuser/workspace/compose.yaml",
+		"--project-directory", "/home/testuser/workspace",
+		"up", "-d",
+	}
+	require.Equal(t, expected, composeArgs,
+		"a compose file with no declared networks must not inject an override -f (the implicit <project>_default already co-locates the session)")
+	require.False(t, copyCalled, "no override file should be staged when the compose file declares no networks")
 }
 
 func composeDownFakeExec(t *testing.T, captured *[]string, out []byte, cerr error) func(string, ...string) ([]byte, error) {
