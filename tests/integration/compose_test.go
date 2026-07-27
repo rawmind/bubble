@@ -27,6 +27,15 @@ const composePortManifest = `services:
       - "8080:80"
 `
 
+const composeDeclaredNetworkManifest = `services:
+  web:
+    image: nginx:alpine
+    networks:
+      - app
+networks:
+  app:
+`
+
 func TestIntegration_ComposeLifecycle(t *testing.T) {
 	requireRealVM(t)
 
@@ -190,4 +199,46 @@ func TestIntegration_ComposeMissingFileFailsHostSide(t *testing.T) {
 		"bubble compose up with no compose file must fail: %s", out)
 	require.NotContains(t, strings.ToLower(out), "limactl",
 		"a missing compose file must fail host-side before any VM work — no limactl invocation: %s", out)
+}
+
+func TestIntegration_ComposeDeclaredNetworkJoinsSessionNetwork(t *testing.T) {
+	requireRealVM(t)
+
+	bin := buildBinary(t)
+	proj := scratchProject(t)
+	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(composeDeclaredNetworkManifest), 0o644))
+
+	name, err := naming.NameWithPostfix(proj)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+
+	sessionNet := vm.ProjectNetworkName(name)
+	declaredNet := strings.TrimSuffix(sessionNet, "_default") + "_app"
+
+	t.Cleanup(func() {
+		out, err := runBubble(t, bin, proj, "compose", "down")
+		t.Logf("teardown: bubble compose down (%v): %s", err, strings.TrimSpace(out))
+		out, err = runBubble(t, bin, proj, "destroy")
+		t.Logf("teardown: bubble destroy (%v): %s", err, strings.TrimSpace(out))
+		_ = os.RemoveAll(cfg.SandboxDir)
+	})
+
+	up, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
+	require.NoError(t, err,
+		"`bubble compose up` for a compose file that declares a custom top-level network (`app`) must succeed: %s", up)
+
+	networks := enterShell(t, bin, proj, "sudo nerdctl network ls || true")
+	require.Contains(t, networks, sessionNet,
+		"the compose network override must attach services to the bubble-managed, loopback-patched %s network: %s", sessionNet, networks)
+	require.NotContains(t, networks, declaredNet,
+		"the declared `app` network must be remapped to %s — nerdctl must NOT create a separate %s network (the shared-compose-net-mismatch bug): %s", sessionNet, declaredNet, networks)
+
+	okSnippet, okWant := okSignal("DECLAREDNETOK")
+	failSnippet, failWant := okSignal("DECLAREDNETFAIL")
+	probe := `bash -c 'exec 3<>/dev/tcp/web/80' && ` + okSnippet + ` || ` + failSnippet
+	shellOut := enterShell(t, bin, proj, probe)
+	require.Contains(t, shellOut, okWant,
+		"with the network override a bubble shell (joined to %s) must reach the compose `web` service by name over TCP — the sandbox↔compose connectivity the fix restores: %s", sessionNet, shellOut)
+	require.NotContains(t, shellOut, failWant, shellOut)
 }
