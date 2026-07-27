@@ -39,4 +39,5 @@ func init() {
 	rootCmd.AddCommand(destroyCmd)
 	rootCmd.AddCommand(statusCmd)
 	rootCmd.AddCommand(composeCmd)
+	rootCmd.AddCommand(lsCmd)
 }

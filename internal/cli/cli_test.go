@@ -737,7 +737,7 @@ func TestStatus_NetworkLine(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, out, vm.ProjectNetworkName(name))
 		require.Contains(t, out, "(attached)")
-		require.Equal(t, 1, strings.Count(out, "Network:"), "exactly one network line, no service/stack enumeration")
+		require.Equal(t, 1, strings.Count(out, "Compose network:"), "exactly one network line, no service/stack enumeration")
 	})
 
 	t.Run("none when derived network absent", func(t *testing.T) {
@@ -760,7 +760,7 @@ func TestStatus_NetworkLine(t *testing.T) {
 
 		out, err := execRoot(t, []string{"status"})
 		require.NoError(t, err)
-		require.Regexp(t, `Network:\s+none`, out)
+		require.Regexp(t, `Compose network:\s+none`, out)
 	})
 
 	t.Run("unknown when inspect errors", func(t *testing.T) {
@@ -783,7 +783,7 @@ func TestStatus_NetworkLine(t *testing.T) {
 
 		out, err := execRoot(t, []string{"status"})
 		require.NoError(t, err)
-		require.Regexp(t, `Network:\s+unknown`, out)
+		require.Regexp(t, `Compose network:\s+unknown`, out)
 	})
 }
 

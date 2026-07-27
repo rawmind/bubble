@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -88,6 +89,8 @@ a read-only tail of the VM console and this project's container logs.`,
 		ownSession := "unknown"
 		sharedSessions := "unknown"
 		networkState := "unknown"
+		composeSummary := "unknown"
+		var composeServices []vm.ContainerRow
 
 		if inst.State == "running" {
 			if ok, provErr := isProvisioned(vmName); provErr == nil {
@@ -111,6 +114,22 @@ a read-only tail of the VM console and this project's container logs.`,
 			} else {
 				networkState = "none"
 			}
+
+			composeProject := strings.TrimSuffix(netName, "_default")
+			if rows, cerr := listVMContainers(vmName); cerr != nil {
+				composeSummary = "unknown"
+			} else {
+				for _, r := range rows {
+					if r.Project == composeProject && r.Service != "" {
+						composeServices = append(composeServices, r)
+					}
+				}
+				if len(composeServices) == 0 {
+					composeSummary = "none"
+				} else {
+					composeSummary = fmt.Sprintf("%d running", len(composeServices))
+				}
+			}
 		}
 
 		out := cmd.OutOrStdout()
@@ -122,7 +141,11 @@ a read-only tail of the VM console and this project's container logs.`,
 		fmt.Fprintf(w, "Image built:\t%s\n", imageBuilt)
 		fmt.Fprintf(w, "Marker current:\t%s\n", markerCurrent)
 		fmt.Fprintf(w, "Own session live:\t%s\n", ownSession)
-		fmt.Fprintf(w, "Network:\t%s\n", networkState)
+		fmt.Fprintf(w, "Compose:\t%s\n", composeSummary)
+		for _, r := range composeServices {
+			fmt.Fprintf(w, "  %s\t%s\n", sanitizeField(r.Service), sanitizeField(r.Status))
+		}
+		fmt.Fprintf(w, "Compose network:\t%s\n", networkState)
 		if mode == config.BindingModeShared {
 			fmt.Fprintf(w, "Shared live sessions:\t%s\n", sharedSessions)
 		}
