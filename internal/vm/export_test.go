@@ -948,3 +948,65 @@ func TestExportChanges_MergeWithoutApplyErrors(t *testing.T) {
 	require.Contains(t, err.Error(), "--merge is only valid together with --apply")
 	require.Equal(t, 0, shellExecCalls, "the merge-without-apply guard must fire before any container work")
 }
+
+func TestEnsureExportOutputDir_RepairsNonWorldWritableMode(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	cfg, err := config.New("bubble-exporttest-1111111111111111")
+	require.NoError(t, err)
+
+	require.NoError(t, os.MkdirAll(cfg.OutputDir(), 0o755))
+	require.NoError(t, os.Chmod(cfg.OutputDir(), 0o755))
+
+	require.NoError(t, ensureExportOutputDir(cfg))
+
+	info, statErr := os.Stat(cfg.OutputDir())
+	require.NoError(t, statErr)
+	require.Equal(t, os.FileMode(0o777), info.Mode().Perm(),
+		"a non-world-writable export output dir must be repaired to 0777 so the non-root container user can write /export")
+}
+
+func TestEnsureExportOutputDir_CreatesMissingPerNameSubdir(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	cfg, err := config.New("bubble-exporttest-2222222222222222")
+	require.NoError(t, err)
+
+	_, statErr := os.Stat(cfg.OutputDir())
+	require.True(t, os.IsNotExist(statErr), "precondition: per-name output subdir must not exist yet (shared-mode case)")
+
+	require.NoError(t, ensureExportOutputDir(cfg))
+
+	info, statErr := os.Stat(cfg.OutputDir())
+	require.NoError(t, statErr)
+	require.True(t, info.IsDir())
+	require.Equal(t, os.FileMode(0o777), info.Mode().Perm(),
+		"the per-name output subdir must be created 0777 so shared-mode export does not hit a root:root 0755 nerdctl auto-created dir")
+}
+
+func TestExportChanges_ForcesOutputDirWorldWritable(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+	require.NoError(t, os.Chmod(cfg.OutputDir(), 0o700))
+
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("diff --git a/foo b/foo\n+bar\n"), 0o644))
+
+	out := []byte(" 1 file changed, 1 insertion(+)\n" + untrackedMarker + "\n")
+	var calls [][]string
+	runShellExec = newRoutingShellExec(out, nil, &calls)
+
+	var buf bytes.Buffer
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{InfoWriter: &buf})
+	require.NoError(t, err)
+
+	info, statErr := os.Stat(cfg.OutputDir())
+	require.NoError(t, statErr)
+	require.Equal(t, os.FileMode(0o777), info.Mode().Perm(),
+		"ExportChanges must make the output dir world-writable before the container writes /export")
+}

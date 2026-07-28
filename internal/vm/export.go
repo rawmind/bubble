@@ -138,9 +138,24 @@ func resolveGuestHome(name string) (string, error) {
 
 var ensureExistingVM = EnsureExisting
 
+func ensureExportOutputDir(cfg config.Config) error {
+	dir := cfg.OutputDir()
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return fmt.Errorf("bubble: error: could not create export output directory: %w", err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		return fmt.Errorf("bubble: error: could not set export output directory permissions: %w", err)
+	}
+	return nil
+}
+
 func ExportChanges(vmName string, cfg config.Config, projectDir string, opts ExportOptions) error {
 	if opts.Merge && !opts.Apply {
 		return fmt.Errorf("bubble: error: --merge is only valid together with --apply")
+	}
+
+	if err := ensureExportOutputDir(cfg); err != nil {
+		return err
 	}
 
 	infoW := opts.InfoWriter
