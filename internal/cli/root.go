@@ -4,11 +4,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"bubble/internal/logging"
+	"bubble/internal/version"
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "bubble",
-	Short: "Isolated AI agent sandboxes via Lima VM + gVisor",
+	Use:     "bubble",
+	Version: version.Info(),
+	Short:   "Isolated AI agent sandboxes via Lima VM + gVisor",
 	Long: `bubble spins up isolated AI agent sandboxes using Lima VM + gVisor containers.
 
 	[Host] => [Lima VM] => [gVisor container] => [your code here]
@@ -34,6 +36,7 @@ func Execute() error {
 }
 
 func init() {
+	rootCmd.SetVersionTemplate("bubble {{.Version}}\n")
 	rootCmd.AddCommand(shellCmd)
 	rootCmd.AddCommand(exportCmd)
 	rootCmd.AddCommand(destroyCmd)

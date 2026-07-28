@@ -3,6 +3,11 @@ CMD_PKG ?= ./cmd/bubble
 BIN_DIR ?= ./bin
 GO ?= go
 
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -X bubble/internal/version.version=$(VERSION) -X bubble/internal/version.commit=$(COMMIT) -X bubble/internal/version.date=$(DATE)
+
 .PHONY: help build run test test-race test-integration fmt vet tidy clean
 
 help:
@@ -19,7 +24,7 @@ help:
 
 build:
 	@mkdir -p $(BIN_DIR)
-	$(GO) build -o $(BIN_DIR)/$(BINARY) $(CMD_PKG)
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(BINARY) $(CMD_PKG)
 
 run:
 	$(GO) run $(CMD_PKG)
