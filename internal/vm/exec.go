@@ -80,6 +80,20 @@ var runRsyncPush = func(args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+var runStop = func(name string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "limactl", "stop", "--force", name)
+	slog.Debug("exec", "argv", cmd.Args)
+	return cmd.CombinedOutput()
+}
+
+func stopBestEffort(name string) {
+	if out, err := runStop(name); err != nil {
+		slog.Debug("limactl stop best-effort failed; proceeding to delete", "name", name, "err", err, "output", string(out))
+	}
+}
+
 var runDestroy = func(name string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()

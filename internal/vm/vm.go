@@ -233,6 +233,7 @@ func ensureCredentialPaths(name string, cfg config.Config) error {
 }
 
 func DestroyVM(name string) error {
+	stopBestEffort(name)
 	if out, err := runDestroy(name); err != nil {
 		return subprocess.WrapExitError("Failed to destroy VM", out, err)
 	}

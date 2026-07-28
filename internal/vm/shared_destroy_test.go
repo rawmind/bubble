@@ -1,10 +1,28 @@
 package vm
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func stubStopDestroy(t *testing.T) *[]string {
+	t.Helper()
+	origStop := runStop
+	origDestroy := runDestroy
+	t.Cleanup(func() { runStop, runDestroy = origStop, origDestroy })
+	var calls []string
+	runStop = func(name string) ([]byte, error) {
+		calls = append(calls, "stop:"+name)
+		return nil, nil
+	}
+	runDestroy = func(name string) ([]byte, error) {
+		calls = append(calls, "delete:"+name)
+		return nil, nil
+	}
+	return &calls
+}
 
 func TestListLiveSessionsParsesLabels(t *testing.T) {
 	restoreEnsureVars(t)
@@ -26,50 +44,44 @@ func TestListLiveSessionsParsesLabels(t *testing.T) {
 
 func TestDestroySharedRefusesLiveSession(t *testing.T) {
 	restoreEnsureVars(t)
-	origDestroy := runDestroy
-	t.Cleanup(func() { runDestroy = origDestroy })
+	calls := stubStopDestroy(t)
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte("proj-a\n"), nil
-	}
-	destroyCalls := 0
-	runDestroy = func(name string) ([]byte, error) {
-		destroyCalls++
-		return nil, nil
 	}
 
 	err := DestroyShared(true)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "proj-a")
-	require.Equal(t, 0, destroyCalls, "must not destroy the shared VM while a session is live (R9)")
+	require.Empty(t, *calls, "must not stop or destroy the shared VM while a session is live (R9)")
 }
 
-func TestDestroySharedClearConfirmedDeletesOnce(t *testing.T) {
+func TestDestroySharedClearConfirmedStopsThenDeletesOnce(t *testing.T) {
 	restoreEnsureVars(t)
-	origDestroy := runDestroy
-	t.Cleanup(func() { runDestroy = origDestroy })
+	calls := stubStopDestroy(t)
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte("\n"), nil
 	}
-	var destroyed []string
-	runDestroy = func(name string) ([]byte, error) {
-		destroyed = append(destroyed, name)
-		return nil, nil
-	}
 
 	err := DestroyShared(true)
 	require.NoError(t, err)
-	require.Equal(t, []string{SharedVMName}, destroyed)
+	require.Equal(t, []string{"stop:" + SharedVMName, "delete:" + SharedVMName}, *calls,
+		"shared destroy must stop the VM (terminating the hostagent) before deleting it")
 }
 
 func TestDestroySharedNeverTargetsPerProject(t *testing.T) {
 	restoreEnsureVars(t)
+	origStop := runStop
 	origDestroy := runDestroy
-	t.Cleanup(func() { runDestroy = origDestroy })
+	t.Cleanup(func() { runStop, runDestroy = origStop, origDestroy })
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte(""), nil
+	}
+	runStop = func(name string) ([]byte, error) {
+		require.Equal(t, SharedVMName, name, "shared stop must only ever target the shared VM")
+		return nil, nil
 	}
 	runDestroy = func(name string) ([]byte, error) {
 		require.Equal(t, SharedVMName, name, "shared destroy must only ever target the shared VM")
@@ -77,4 +89,54 @@ func TestDestroySharedNeverTargetsPerProject(t *testing.T) {
 	}
 
 	require.NoError(t, DestroyShared(true))
+}
+
+func TestDestroySharedToleratesStopError(t *testing.T) {
+	restoreEnsureVars(t)
+	origStop := runStop
+	origDestroy := runDestroy
+	t.Cleanup(func() { runStop, runDestroy = origStop, origDestroy })
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte(""), nil
+	}
+	runStop = func(name string) ([]byte, error) {
+		return []byte("instance not found"), errors.New("limactl stop failed")
+	}
+	deleted := 0
+	runDestroy = func(name string) ([]byte, error) {
+		deleted++
+		return nil, nil
+	}
+
+	require.NoError(t, DestroyShared(true), "a best-effort stop failure must never fail the destroy")
+	require.Equal(t, 1, deleted, "delete must still run even when stop fails")
+}
+
+func TestDestroyVMStopsThenDeletes(t *testing.T) {
+	restoreEnsureVars(t)
+	calls := stubStopDestroy(t)
+
+	require.NoError(t, DestroyVM("bubble-git-proj-abc"))
+	require.Equal(t, []string{"stop:bubble-git-proj-abc", "delete:bubble-git-proj-abc"}, *calls,
+		"per-project destroy must stop the VM before deleting it")
+}
+
+func TestDestroyVMToleratesStopError(t *testing.T) {
+	restoreEnsureVars(t)
+	origStop := runStop
+	origDestroy := runDestroy
+	t.Cleanup(func() { runStop, runDestroy = origStop, origDestroy })
+
+	runStop = func(name string) ([]byte, error) {
+		return nil, errors.New("already stopped")
+	}
+	deleted := 0
+	runDestroy = func(name string) ([]byte, error) {
+		deleted++
+		return nil, nil
+	}
+
+	require.NoError(t, DestroyVM("bubble-git-proj-abc"), "a best-effort stop failure must never fail the destroy")
+	require.Equal(t, 1, deleted, "delete must still run even when stop fails")
 }
