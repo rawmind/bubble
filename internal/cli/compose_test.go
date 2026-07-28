@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -266,7 +267,7 @@ func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 
 	var capturedRel string
 	var capturedNoSync bool
-	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool) error {
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
 		capturedRel = vmRelComposeFile
 		capturedNoSync = noSync
 		return nil
@@ -276,6 +277,99 @@ func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "compose.yml", capturedRel, "the explicit -f file must be threaded through as the VM-relative compose file")
 	require.False(t, capturedNoSync)
+}
+
+func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
+		composeFileFlag = ""
+		composeUpNoSync = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yml"), []byte("services:\n  web:\n    image: nginx\n  api:\n    image: nginx\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	composeValidateServices = func(composeFilePath string, requested []string) error { return nil }
+
+	var capturedServices []string
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+		capturedServices = services
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "up", "--file", "compose.yml", "web", "api"})
+	require.NoError(t, err, "compose up with trailing service positionals must not be arity-rejected (D-01)")
+	require.Equal(t, []string{"web", "api"}, capturedServices, "the trailing service names must thread through to the composeUp seam")
+}
+
+func TestComposeUp_NoServicesThreadsEmpty(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
+		composeFileFlag = ""
+		composeUpNoSync = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yaml"), []byte("services:\n  api:\n    image: nginx\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	composeValidateServices = func(composeFilePath string, requested []string) error { return nil }
+
+	var capturedServices []string
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+		capturedServices = services
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "up"})
+	require.NoError(t, err)
+	require.Empty(t, capturedServices, "no-arg compose up must thread an empty service set so the full stack starts (backward-compat)")
+}
+
+func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
+		composeFileFlag = ""
+		composeUpNoSync = false
+	})
+
+	t.Setenv("HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "compose.yaml"), []byte("services:\n  api:\n    image: nginx\n"), 0o644))
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	composeValidateServices = func(composeFilePath string, requested []string) error {
+		return fmt.Errorf("bubble: error: no such service nope (available: api)")
+	}
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("ensureVM must not be called when a service name fails validation (D-02)")
+		return nil
+	}
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+		t.Fatal("composeUp must not be called when a service name fails validation (D-02)")
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"compose", "up", "nope"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no such service nope", "an unknown service name must fail fast before any VM work (D-02)")
 }
 
 func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
@@ -298,7 +392,7 @@ func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
 		t.Fatal("ensureVM must not be called when the compose preflight fails (D-04)")
 		return nil
 	}
-	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool) error {
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
 		t.Fatal("composeUp must not be called when the compose preflight fails (D-04)")
 		return nil
 	}
@@ -349,7 +443,7 @@ func TestCompose_SharedBindingRoutesEverySubcommand(t *testing.T) {
 				ensureVMName = name
 				return nil
 			}
-			composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool) error {
+			composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
 				seamVMName = vmName
 				return nil
 			}

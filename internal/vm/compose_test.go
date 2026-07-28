@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -61,6 +62,19 @@ func composeFakeExec(t *testing.T, order *[]string, capturedComposeArgs *[]strin
 	}
 }
 
+func stubComposeRsyncPush(t *testing.T, vmName string, order *[]string) {
+	t.Helper()
+	stageFakeLimaSSHConfig(t, vmName)
+	orig := runRsyncPush
+	t.Cleanup(func() { runRsyncPush = orig })
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		if order != nil {
+			*order = append(*order, "sync")
+		}
+		return []byte(""), nil
+	}
+}
+
 func TestComposeUp_CallOrderImageSyncNetworkCompose(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -73,7 +87,9 @@ func TestComposeUp_CallOrderImageSyncNetworkCompose(t *testing.T) {
 	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte("Creating container foo\n"), nil)
 	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false)
+	stubComposeRsyncPush(t, cfg.Name, &order)
+
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil)
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"image", "sync", "net", "compose"}, order,
@@ -92,7 +108,9 @@ func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
 	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte(""), nil)
 	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false))
+	stubComposeRsyncPush(t, cfg.Name, &order)
+
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil))
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
@@ -103,6 +121,33 @@ func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
 	}
 	require.Equal(t, expected, composeArgs,
 		"-p must be composeProjectNameFor(cfg.Name), never a bare directory basename (D-11)")
+}
+
+func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	projectDir := t.TempDir()
+
+	var order []string
+	var composeArgs []string
+	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte(""), nil)
+	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+	stubComposeRsyncPush(t, cfg.Name, &order)
+
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, []string{"web", "api"}))
+
+	expected := []string{
+		"sudo", "nerdctl", "compose",
+		"-p", composeProjectNameFor(cfg.Name),
+		"-f", "/home/testuser/workspace/compose.yaml",
+		"--project-directory", "/home/testuser/workspace",
+		"up", "-d", "web", "api",
+	}
+	require.Equal(t, expected, composeArgs,
+		"named services must be appended as trailing operands after `up -d`, in the given order (D-01)")
 }
 
 func TestComposeUp_NoSyncSkipsWorkspaceRsync(t *testing.T) {
@@ -117,7 +162,7 @@ func TestComposeUp_NoSyncSkipsWorkspaceRsync(t *testing.T) {
 	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte(""), nil)
 	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", true))
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", true, nil))
 	require.NotContains(t, order, "sync", "--no-sync must skip the workspace rsync")
 }
 
@@ -134,7 +179,9 @@ func TestComposeUp_WritesComposeLogOnSuccess(t *testing.T) {
 	runShellExec = composeFakeExec(t, &order, &composeArgs, transcript, nil)
 	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false))
+	stubComposeRsyncPush(t, cfg.Name, &order)
+
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil))
 
 	logged, err := os.ReadFile(cfg.ComposeLogPath())
 	require.NoError(t, err)
@@ -153,7 +200,9 @@ func TestComposeUp_FailureNamesComposeLogPath(t *testing.T) {
 	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte("boom"), fakeExitError(1))
 	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false)
+	stubComposeRsyncPush(t, cfg.Name, &order)
+
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), cfg.ComposeLogPath(), "an up failure must name the compose.log path")
 }
@@ -189,7 +238,9 @@ func TestComposeUp_StaleBridgeDiagnosticNamesDestroy(t *testing.T) {
 	}
 	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false)
+	stubComposeRsyncPush(t, cfg.Name, nil)
+
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bubble destroy",
 		"a stale-bridge re-up must point the user at bubble destroy (Pitfall 3), never an opaque nerdctl error")
@@ -230,7 +281,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 		runShellExec = staleBridgeFakeExec(t)
 		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-		err := ComposeUp(SharedVMName, cfg, t.TempDir(), "compose.yaml", true)
+		err := ComposeUp(SharedVMName, cfg, t.TempDir(), "compose.yaml", true, nil)
 		require.Error(t, err)
 		msg := err.Error()
 		require.Contains(t, msg, "bubble compose down",
@@ -251,7 +302,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 		runShellExec = staleBridgeFakeExec(t)
 		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-		err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", true)
+		err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", true, nil)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "bubble destroy",
 			"the per-project stale-bridge remediation must be unchanged (D-05)")
@@ -270,7 +321,9 @@ func TestComposeUp_CleanNetworkEmitsNoStaleBridgeDiagnostic(t *testing.T) {
 	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte("Creating container foo\n"), nil)
 	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false)
+	stubComposeRsyncPush(t, cfg.Name, &order)
+
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil)
 	require.NoError(t, err, "a clean EnsureNetwork success must not surface the stale-bridge diagnostic (no false positive)")
 }
 
@@ -368,7 +421,9 @@ func TestComposeUp_DeclaredNetworkInjectsExternalOverride(t *testing.T) {
 		return nil, nil
 	}
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false))
+	stubComposeRsyncPush(t, cfg.Name, &order)
+
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil))
 
 	proj := composeProjectNameFor(cfg.Name)
 	overridePath := "/tmp/bubble-compose-override-" + proj + ".yaml"
@@ -409,7 +464,9 @@ func TestComposeUp_NoDeclaredNetworkOmitsOverride(t *testing.T) {
 	copyCalled := false
 	runCopy = func(src, dst string) ([]byte, error) { copyCalled = true; return nil, nil }
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false))
+	stubComposeRsyncPush(t, cfg.Name, &order)
+
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil))
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
@@ -812,7 +869,7 @@ func TestDesiredHostPorts_ShortLongIPAndSkippedForms(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := desiredHostPorts(writeComposeFile(t, tc.compose))
+			got, err := desiredHostPorts(writeComposeFile(t, tc.compose), nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
@@ -821,10 +878,156 @@ func TestDesiredHostPorts_ShortLongIPAndSkippedForms(t *testing.T) {
 
 func TestDesiredHostPorts_MultipleServicesAreSortedAndDeduped(t *testing.T) {
 	compose := "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n"
-	got, err := desiredHostPorts(writeComposeFile(t, compose))
+	got, err := desiredHostPorts(writeComposeFile(t, compose), nil)
 	require.NoError(t, err)
 	require.Equal(t, []int{5432, 8080}, got,
 		"desired host ports must be emitted in a deterministic (sorted-service) order for a stable first-collision report")
+}
+
+func TestValidateComposeServices_Contract(t *testing.T) {
+	file := writeComposeFile(t, "services:\n  web:\n    image: nginx\n  api:\n    image: nginx\n")
+
+	require.NoError(t, ValidateComposeServices(file, nil),
+		"an empty request must be a no-op (backward-compat full-stack path)")
+	require.NoError(t, ValidateComposeServices(file, []string{"web"}),
+		"a declared service name must validate")
+
+	err := ValidateComposeServices(file, []string{"nope"})
+	require.EqualError(t, err, "bubble: error: no such service nope (available: api, web)",
+		"an unknown service must fail with the D-02 contract naming the sorted available set")
+}
+
+func TestValidateComposeServices_RejectsFirstUnknownInOrder(t *testing.T) {
+	file := writeComposeFile(t, "services:\n  web:\n    image: nginx\n  api:\n    image: nginx\n")
+	err := ValidateComposeServices(file, []string{"web", "ghost", "api"})
+	require.EqualError(t, err, "bubble: error: no such service ghost (available: api, web)",
+		"the first unknown name in the requested order must be reported")
+}
+
+func parseComposeDoc(t *testing.T, body string) composeDoc {
+	t.Helper()
+	var doc composeDoc
+	require.NoError(t, yaml.Unmarshal([]byte(body), &doc))
+	return doc
+}
+
+func TestStartClosure_FormsAndCycles(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		req  []string
+		want []string
+	}{
+		{
+			name: "short list form pulls the direct deps",
+			body: "services:\n  web:\n    image: x\n    depends_on: [db, redis]\n  db:\n    image: x\n  redis:\n    image: x\n",
+			req:  []string{"web"},
+			want: []string{"db", "redis", "web"},
+		},
+		{
+			name: "long map form pulls the dep keys",
+			body: "services:\n  web:\n    image: x\n    depends_on:\n      db:\n        condition: service_healthy\n  db:\n    image: x\n",
+			req:  []string{"web"},
+			want: []string{"db", "web"},
+		},
+		{
+			name: "transitive closure follows the chain",
+			body: "services:\n  web:\n    image: x\n    depends_on: [api]\n  api:\n    image: x\n    depends_on: [db]\n  db:\n    image: x\n",
+			req:  []string{"web"},
+			want: []string{"api", "db", "web"},
+		},
+		{
+			name: "cycle terminates",
+			body: "services:\n  a:\n    image: x\n    depends_on: [b]\n  b:\n    image: x\n    depends_on: [a]\n",
+			req:  []string{"a"},
+			want: []string{"a", "b"},
+		},
+		{
+			name: "self dependency terminates",
+			body: "services:\n  a:\n    image: x\n    depends_on: [a]\n",
+			req:  []string{"a"},
+			want: []string{"a"},
+		},
+		{
+			name: "undefined dep is skipped, not fatal",
+			body: "services:\n  web:\n    image: x\n    depends_on: [ghost]\n",
+			req:  []string{"web"},
+			want: []string{"web"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			set := startClosure(parseComposeDoc(t, tc.body), tc.req)
+			got := make([]string, 0, len(set))
+			for name := range set {
+				got = append(got, name)
+			}
+			sort.Strings(got)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestDependsOnNames_TwoForms(t *testing.T) {
+	seq := parseComposeDoc(t, "services:\n  web:\n    image: x\n    depends_on: [db, redis]\n").Services["web"]
+	require.Equal(t, []string{"db", "redis"}, dependsOnNames(seq.DependsOn))
+
+	mapForm := parseComposeDoc(t, "services:\n  web:\n    image: x\n    depends_on:\n      db:\n        condition: service_healthy\n").Services["web"]
+	require.Equal(t, []string{"db"}, dependsOnNames(mapForm.DependsOn))
+
+	none := parseComposeDoc(t, "services:\n  web:\n    image: x\n").Services["web"]
+	require.Nil(t, dependsOnNames(none.DependsOn))
+}
+
+func TestDesiredHostPorts_NarrowsToClosureWhenServicesGiven(t *testing.T) {
+	compose := "services:\n" +
+		"  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n    depends_on: [api]\n" +
+		"  api:\n    image: nginx\n    ports:\n      - \"9090:90\"\n" +
+		"  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n"
+	file := writeComposeFile(t, compose)
+
+	got, err := desiredHostPorts(file, []string{"web"})
+	require.NoError(t, err)
+	require.Equal(t, []int{8080, 9090}, got,
+		"only web's depends_on closure ports must be preflighted when service names are given (D-04)")
+
+	all, err := desiredHostPorts(file, nil)
+	require.NoError(t, err)
+	require.Equal(t, []int{5432, 8080, 9090}, all,
+		"a nil service set must scan the whole file, byte-identical to today (backward-compat)")
+}
+
+func TestPreflightSharedPortCollision_IgnoresNonStartedServicePort(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	composePath := writeComposeFile(t, "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n")
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte(`{"Ports":"0.0.0.0:5432->5432/tcp","Labels":"com.docker.compose.project=neighbor"}`), nil
+	}
+
+	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, composePath, []string{"web"}),
+		"a sibling holding the port of a NON-started service must not be a false conflict when only web is launched (D-04)")
+}
+
+func TestPreflightSharedPortCollision_FullFileScanStillRefuses(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	composePath := writeComposeFile(t, "services:\n  web:\n    image: nginx\n    ports:\n      - \"8080:80\"\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n")
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		return []byte(`{"Ports":"0.0.0.0:5432->5432/tcp","Labels":"com.docker.compose.project=neighbor"}`), nil
+	}
+
+	err := preflightSharedPortCollision(SharedVMName, cfg, composePath, nil)
+	require.Error(t, err,
+		"with no service names the whole-file scan must still refuse on any sibling-held published port (COMPOSE-10 guard unchanged)")
+	require.Contains(t, err.Error(), "5432")
+	require.Contains(t, err.Error(), "neighbor")
 }
 
 func TestParseRunningHostPorts_MapsPortToComposeProjectLabel(t *testing.T) {
@@ -858,7 +1061,7 @@ func TestPreflightSharedPortCollision_NamesPortAndSibling(t *testing.T) {
 		return []byte(`{"Ports":"0.0.0.0:5432->5432/tcp","Labels":"com.docker.compose.project=neighbor"}`), nil
 	}
 
-	err := preflightSharedPortCollision(SharedVMName, cfg, composePath)
+	err := preflightSharedPortCollision(SharedVMName, cfg, composePath, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bubble: error:")
 	require.Contains(t, err.Error(), "5432", "the collision error must name the conflicting host port")
@@ -876,7 +1079,7 @@ func TestPreflightSharedPortCollision_NoOverlapReturnsNil(t *testing.T) {
 		return []byte(`{"Ports":"0.0.0.0:6543->6543/tcp","Labels":"com.docker.compose.project=neighbor"}`), nil
 	}
 
-	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, composePath),
+	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, composePath, nil),
 		"a desired port no sibling publishes must not be refused")
 }
 
@@ -891,7 +1094,7 @@ func TestPreflightSharedPortCollision_ExcludesOwnProject(t *testing.T) {
 		return []byte(fmt.Sprintf(`{"Ports":"0.0.0.0:5432->5432/tcp","Labels":"com.docker.compose.project=%s"}`, composeProjectNameFor(cfg.Name))), nil
 	}
 
-	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, composePath),
+	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, composePath, nil),
 		"a port held by this project's own -p (e.g. a prior up of the same stack) must never count as a sibling collision")
 }
 

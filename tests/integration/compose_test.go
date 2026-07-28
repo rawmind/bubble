@@ -36,6 +36,17 @@ networks:
   app:
 `
 
+const composeSelectiveManifest = `services:
+  web:
+    image: nginx:alpine
+    depends_on:
+      - api
+  api:
+    image: nginx:alpine
+  db:
+    image: nginx:alpine
+`
+
 func TestIntegration_ComposeLifecycle(t *testing.T) {
 	requireRealVM(t)
 
@@ -94,6 +105,40 @@ func TestIntegration_ComposeLifecycle(t *testing.T) {
 		require.Contains(t, reup, "bubble destroy",
 			"a down→up cycle that hits a stale bridge must surface the `bubble destroy` diagnostic, never an opaque nerdctl error: %s", reup)
 	}
+}
+
+func TestIntegration_ComposeSelectiveLaunch(t *testing.T) {
+	requireRealVM(t)
+
+	bin := buildBinary(t)
+	proj := scratchProject(t)
+	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(composeSelectiveManifest), 0o644))
+
+	name, err := naming.NameWithPostfix(proj)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		out, err := runBubble(t, bin, proj, "compose", "down")
+		t.Logf("teardown: bubble compose down (%v): %s", err, strings.TrimSpace(out))
+		out, err = runBubble(t, bin, proj, "destroy")
+		t.Logf("teardown: bubble destroy (%v): %s", err, strings.TrimSpace(out))
+		_ = os.RemoveAll(cfg.SandboxDir)
+	})
+
+	up, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up", "web")
+	require.NoError(t, err,
+		"`bubble compose up web` must start only the web service plus its depends_on closure: %s", up)
+
+	ps, err := runBubble(t, bin, proj, "compose", "ps")
+	require.NoError(t, err, "bubble compose ps must succeed host-side: %s", ps)
+	require.Contains(t, ps, "web",
+		"selective launch must start the named `web` service: %s", ps)
+	require.Contains(t, ps, "api",
+		"selective launch must start web's depends_on `api` (nerdctl default closure, D-03): %s", ps)
+	require.NotContains(t, ps, "db",
+		"selective launch must NOT start the unrelated standalone `db` service (proves nerdctl honors [SERVICE...], A1/A2): %s", ps)
 }
 
 func TestIntegration_SharedComposeCoexist(t *testing.T) {

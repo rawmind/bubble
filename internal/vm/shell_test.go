@@ -406,6 +406,8 @@ func TestEnterShell_ProbeFailureAbortsBeforeAttach(t *testing.T) {
 		return nil
 	}
 
+	stubWorkspaceSyncPush(t)
+
 	err := EnterShell("bubble-testshell-0000000000000000", cfg, t.TempDir(), "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "loopback", "the aborting error must be the loopback checklist")
@@ -449,6 +451,8 @@ func TestEnterShell_ProbeRunsOnNetworkedPath(t *testing.T) {
 		attachedNet = networkName
 		return nil
 	}
+
+	stubWorkspaceSyncPush(t)
 
 	err := EnterShell("bubble-testshell-0000000000000000", cfg, t.TempDir(), "")
 	require.NoError(t, err)
@@ -675,6 +679,8 @@ func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {
 		return nil
 	}
 
+	stubWorkspaceSyncPush(t)
+
 	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.NoError(t, err)
 	require.True(t, called)
@@ -705,6 +711,8 @@ func TestEnterShell_PropagatesContainerExitCodeSilently(t *testing.T) {
 	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return fakeExitError(7)
 	}
+
+	stubWorkspaceSyncPush(t)
 
 	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.Error(t, err)
@@ -741,6 +749,8 @@ func TestEnterShell_WrapsNonExitError(t *testing.T) {
 		return errors.New("exec boom")
 	}
 
+	stubWorkspaceSyncPush(t)
+
 	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to enter container shell")
@@ -773,6 +783,8 @@ func TestEnterShell_AlreadyPrefixedErrorPassesThroughUnmodified(t *testing.T) {
 	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return innerErr
 	}
+
+	stubWorkspaceSyncPush(t)
 
 	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.Error(t, err)
@@ -817,6 +829,8 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 		called = true
 		return nil
 	}
+
+	stubWorkspaceSyncPush(t)
 
 	err := EnterShell("bubble-testshell-0000000000000000", testCfg, "/tmp/bubble-test-project", "")
 	require.NoError(t, err)
@@ -894,11 +908,23 @@ func syncWorkspaceTestConfig(t *testing.T) config.Config {
 	return cfg
 }
 
+func stubWorkspaceSyncPush(t *testing.T) {
+	t.Helper()
+	stageFakeLimaSSHConfig(t, "bubble-testshell-0000000000000000")
+	orig := runRsyncPush
+	t.Cleanup(func() { runRsyncPush = orig })
+	runRsyncPush = func(args ...string) ([]byte, error) { return []byte(""), nil }
+}
+
 func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 	origExec := runShellExec
+	origPush := runRsyncPush
 	t.Cleanup(func() {
 		runShellExec = origExec
+		runRsyncPush = origPush
 	})
+
+	stageFakeLimaSSHConfig(t, "bubble-testshell-0000000000000000")
 
 	projectDir := t.TempDir()
 
@@ -912,8 +938,6 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 			return []byte("/home/testuser\n"), nil
 		case len(args) >= 1 && args[0] == "mkdir":
 			return []byte(""), nil
-		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
-			return []byte(""), nil
 		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
 			return []byte(""), nil
 		}
@@ -921,35 +945,59 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 		return nil, nil
 	}
 
+	var pushArgs []string
+	pushCalled := false
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		pushCalled = true
+		pushArgs = args
+		return []byte(""), nil
+	}
+
 	err := SyncWorkspace("bubble-testshell-0000000000000000", cfg, projectDir)
 	require.NoError(t, err)
 
-	require.Len(t, calls, 4)
+	require.Len(t, calls, 3)
 	require.Equal(t, []string{"sh", "-c", "echo $HOME"}, calls[0])
 	require.Equal(t, []string{"mkdir", "-p", "/home/testuser/workspace"}, calls[1])
-	require.Equal(t, []string{"sudo", "rsync", "-a", "--delete", "--delete-excluded",
-		projectDir + "/", "/home/testuser/workspace/"}, calls[2])
-	require.Equal(t, []string{"sudo", "chown", "-R", "1001:1001", "/home/testuser/workspace"}, calls[3])
+	require.Equal(t, []string{"sudo", "chown", "-R", "1001:1001", "/home/testuser/workspace"}, calls[2])
+
+	require.True(t, pushCalled, "per-project sync must push over host rsync so owner-only files are read as the host user, not guest-root over the mount")
+	require.Equal(t, projectDir+"/", pushArgs[len(pushArgs)-2])
+	require.Equal(t, "lima-bubble-testshell-0000000000000000:/home/testuser/workspace/", pushArgs[len(pushArgs)-1])
+	require.Contains(t, pushArgs, "--delete")
+	require.Contains(t, pushArgs, "--delete-excluded")
+	require.Contains(t, pushArgs, "--rsync-path=sudo rsync")
+	require.NotContains(t, pushArgs, "rsync", "argv[0] rsync must be stripped; host rsync is exec'd directly")
+	eIdx := indexOf(pushArgs, "-e")
+	require.NotEqual(t, -1, eIdx, "transport flag -e must be present")
+	require.True(t, strings.HasPrefix(pushArgs[eIdx+1], "ssh -F "), "transport must be ssh -F <staged path>")
 }
 
 func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 	origExec := runShellExec
-	t.Cleanup(func() { runShellExec = origExec })
+	origPush := runRsyncPush
+	t.Cleanup(func() {
+		runShellExec = origExec
+		runRsyncPush = origPush
+	})
+
+	stageFakeLimaSSHConfig(t, "bubble-testshell-0000000000000000")
 
 	projectDir := t.TempDir()
 
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer", SandboxDir: t.TempDir()}
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		switch {
 		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
 			return []byte("/home/testuser\n"), nil
 		case len(args) >= 1 && args[0] == "mkdir":
 			return []byte(""), nil
-		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
-			return []byte("rsync failed"), fakeExitError(23)
 		}
 		t.Fatalf("unexpected runShellExec args: %v", args)
 		return nil, nil
+	}
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		return []byte("rsync failed"), fakeExitError(23)
 	}
 
 	err := SyncWorkspace("bubble-testshell-0000000000000000", cfg, projectDir)
@@ -961,10 +1009,14 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 	origShell := runContainerShell
 	origExec := runShellExec
+	origPush := runRsyncPush
 	t.Cleanup(func() {
 		runContainerShell = origShell
 		runShellExec = origExec
+		runRsyncPush = origPush
 	})
+
+	stageFakeLimaSSHConfig(t, "bubble-testshell-0000000000000000")
 
 	cfg := syncWorkspaceTestConfig(t)
 
@@ -982,15 +1034,16 @@ func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 		case len(args) >= 1 && args[0] == "mkdir":
 			order = append(order, "sync")
 			return []byte("ok"), nil
-		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
-			order = append(order, "sync")
-			return []byte("ok"), nil
 		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
 			order = append(order, "sync")
 			return []byte("ok"), nil
 		}
 		t.Fatalf("unexpected runShellExec args: %v", args)
 		return nil, nil
+	}
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		order = append(order, "sync")
+		return []byte("ok"), nil
 	}
 
 	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {

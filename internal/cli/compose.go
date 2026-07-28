@@ -15,6 +15,7 @@ import (
 )
 
 var composeUp = vm.ComposeUp
+var composeValidateServices = vm.ValidateComposeServices
 var composeDown = vm.ComposeDown
 var composeLogs = vm.ComposeLogs
 var composePs = vm.ComposePs
@@ -34,9 +35,9 @@ var composeCmd = &cobra.Command{
 }
 
 var composeUpCmd = &cobra.Command{
-	Use:   "up",
+	Use:   "up [service...]",
 	Short: "Bring the project's compose stack up detached inside the sandbox",
-	Args:  cobra.NoArgs,
+	Args:  cobra.ArbitraryArgs,
 	RunE:  runComposeUp,
 }
 
@@ -129,6 +130,10 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err := composeValidateServices(resolved, args); err != nil {
+		return err
+	}
+
 	relFile, err := filepath.Rel(cwd, resolved)
 	if err != nil {
 		return fmt.Errorf("bubble: error: could not resolve compose file path relative to project: %w", err)
@@ -143,7 +148,7 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return composeUp(vmName, cfg, cwd, relFile, composeUpNoSync)
+	return composeUp(vmName, cfg, cwd, relFile, composeUpNoSync, args)
 }
 
 func runComposeDown(cmd *cobra.Command, args []string) error {

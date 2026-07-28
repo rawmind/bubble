@@ -64,10 +64,11 @@ type composeDoc struct {
 }
 
 type composeService struct {
-	Build   yaml.Node   `yaml:"build"`
-	Volumes []yaml.Node `yaml:"volumes"`
-	EnvFile yaml.Node   `yaml:"env_file"`
-	Ports   []yaml.Node `yaml:"ports"`
+	Build     yaml.Node   `yaml:"build"`
+	Volumes   []yaml.Node `yaml:"volumes"`
+	EnvFile   yaml.Node   `yaml:"env_file"`
+	Ports     []yaml.Node `yaml:"ports"`
+	DependsOn yaml.Node   `yaml:"depends_on"`
 }
 
 func withinDir(base, target string) bool {
@@ -218,6 +219,77 @@ func RunComposePreflight(cwd, composeFilePath string) error {
 	return runComposePreflight(cwd, composeFilePath)
 }
 
+func ValidateComposeServices(composeFilePath string, requested []string) error {
+	if len(requested) == 0 {
+		return nil
+	}
+
+	data, err := os.ReadFile(composeFilePath)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not read compose file %q: %w", composeFilePath, err)
+	}
+
+	var doc composeDoc
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("bubble: error: could not parse compose file %q: %w", composeFilePath, err)
+	}
+
+	names := make([]string, 0, len(doc.Services))
+	for name := range doc.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, req := range requested {
+		if _, ok := doc.Services[req]; !ok {
+			return fmt.Errorf("bubble: error: no such service %s (available: %s)", req, strings.Join(names, ", "))
+		}
+	}
+	return nil
+}
+
+func dependsOnNames(node yaml.Node) []string {
+	switch node.Kind {
+	case yaml.SequenceNode:
+		var names []string
+		for _, item := range node.Content {
+			if item.Kind == yaml.ScalarNode {
+				names = append(names, item.Value)
+			}
+		}
+		return names
+	case yaml.MappingNode:
+		var names []string
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			names = append(names, node.Content[i].Value)
+		}
+		return names
+	}
+	return nil
+}
+
+func startClosure(doc composeDoc, requested []string) map[string]bool {
+	set := make(map[string]bool)
+	var visit func(name string)
+	visit = func(name string) {
+		if set[name] {
+			return
+		}
+		svc, ok := doc.Services[name]
+		if !ok {
+			return
+		}
+		set[name] = true
+		for _, dep := range dependsOnNames(svc.DependsOn) {
+			visit(dep)
+		}
+	}
+	for _, name := range requested {
+		visit(name)
+	}
+	return set
+}
+
 func validHostPort(n int) bool {
 	return n >= 1 && n <= 65535
 }
@@ -266,7 +338,7 @@ func hostPortFromNode(node yaml.Node) (int, bool) {
 	return 0, false
 }
 
-func desiredHostPorts(composeFilePath string) ([]int, error) {
+func desiredHostPorts(composeFilePath string, services []string) ([]int, error) {
 	data, err := os.ReadFile(composeFilePath)
 	if err != nil {
 		return nil, err
@@ -277,9 +349,17 @@ func desiredHostPorts(composeFilePath string) ([]int, error) {
 		return nil, err
 	}
 
+	var closure map[string]bool
+	if len(services) > 0 {
+		closure = startClosure(doc, services)
+	}
+
 	seen := make(map[int]struct{})
 	var ports []int
-	for _, svc := range doc.Services {
+	for name, svc := range doc.Services {
+		if closure != nil && !closure[name] {
+			continue
+		}
 		for _, node := range svc.Ports {
 			if n, ok := hostPortFromNode(node); ok {
 				if _, dup := seen[n]; !dup {
@@ -348,8 +428,8 @@ func parseRunningHostPorts(psJSON string) (map[int]string, error) {
 	return result, nil
 }
 
-func preflightSharedPortCollision(vmName string, cfg config.Config, composeFilePath string) error {
-	desired, err := desiredHostPorts(composeFilePath)
+func preflightSharedPortCollision(vmName string, cfg config.Config, composeFilePath string, services []string) error {
+	desired, err := desiredHostPorts(composeFilePath, services)
 	if err != nil || len(desired) == 0 {
 		return nil
 	}
@@ -495,7 +575,7 @@ func classifyComposeExit(context string, err error) error {
 	return subprocess.WrapExitError(context, nil, err)
 }
 
-func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool) error {
+func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
@@ -507,7 +587,7 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	}
 
 	if sharedMode(vmName, cfg) {
-		if err := preflightSharedPortCollision(vmName, cfg, filepath.Join(projectDir, vmRelComposeFile)); err != nil {
+		if err := preflightSharedPortCollision(vmName, cfg, filepath.Join(projectDir, vmRelComposeFile), services); err != nil {
 			return err
 		}
 	}
@@ -539,6 +619,7 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	}
 
 	composeArgs = append(composeArgs, "--project-directory", vmWorkspace, "up", "-d")
+	composeArgs = append(composeArgs, services...)
 
 	out, cerr := runShellExec(vmName, composeArgs...)
 	if lf, lerr := openTruncLog(cfg.ComposeLogPath()); lerr == nil {

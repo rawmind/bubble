@@ -217,7 +217,7 @@ func TestSharedSyncRunsReceivingRsyncAsRoot(t *testing.T) {
 	require.Less(t, rpIdx, len(args)-2, "--rsync-path must precede the source and dest operands")
 }
 
-func TestDefaultSyncDoesNotUseRsyncPathOverride(t *testing.T) {
+func TestDefaultSyncUsesRsyncPathOverride(t *testing.T) {
 	origExec := runShellExec
 	origPush := runRsyncPush
 	t.Cleanup(func() {
@@ -226,30 +226,31 @@ func TestDefaultSyncDoesNotUseRsyncPathOverride(t *testing.T) {
 	})
 
 	cfg := sharedSyncTestConfig(t, "bubble-default-2222222222222222")
+	stageFakeLimaSSHConfig(t, cfg.Name)
 
-	var inVMRsyncArgs []string
 	runShellExec = func(name string, args ...string) ([]byte, error) {
-		switch {
-		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+		if len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME" {
 			return []byte("/home/lima\n"), nil
-		case len(args) >= 2 && args[0] == "sudo" && args[1] == "rsync":
-			inVMRsyncArgs = args
-			return []byte(""), nil
-		default:
-			return []byte(""), nil
 		}
+		return []byte(""), nil
 	}
+
+	var pushArgs []string
 	runRsyncPush = func(args ...string) ([]byte, error) {
-		t.Fatal("default mode must not call runRsyncPush")
-		return nil, nil
+		pushArgs = args
+		return []byte(""), nil
 	}
 
 	require.NoError(t, SyncWorkspace(cfg.Name, cfg, t.TempDir()))
-	require.NotContains(t, inVMRsyncArgs, "--rsync-path=sudo rsync",
-		"default mode already runs rsync as root in-VM and must stay behaviorally identical")
+	require.Contains(t, pushArgs, "--rsync-path=sudo rsync",
+		"per-project mode now pushes over host rsync and must run the receiving rsync as root via the transport override so owner-only files are read as the host user")
+
+	eIdx := indexOf(pushArgs, "-e")
+	require.NotEqual(t, -1, eIdx, "transport flag -e must be present")
+	require.True(t, strings.HasPrefix(pushArgs[eIdx+1], "ssh -F "), "transport must be ssh -F <staged path>")
 }
 
-func TestDefaultSyncDoesNotUseRsyncPush(t *testing.T) {
+func TestDefaultSyncUsesRsyncPush(t *testing.T) {
 	origExec := runShellExec
 	origPush := runRsyncPush
 	t.Cleanup(func() {
@@ -258,6 +259,7 @@ func TestDefaultSyncDoesNotUseRsyncPush(t *testing.T) {
 	})
 
 	cfg := sharedSyncTestConfig(t, "bubble-default-2222222222222222")
+	stageFakeLimaSSHConfig(t, cfg.Name)
 
 	var sawInVMRsync bool
 	runShellExec = func(name string, args ...string) ([]byte, error) {
@@ -271,12 +273,15 @@ func TestDefaultSyncDoesNotUseRsyncPush(t *testing.T) {
 			return []byte(""), nil
 		}
 	}
+
+	var pushCalled bool
 	runRsyncPush = func(args ...string) ([]byte, error) {
-		t.Fatal("default mode must not call runRsyncPush")
-		return nil, nil
+		pushCalled = true
+		return []byte(""), nil
 	}
 
 	err := SyncWorkspace(cfg.Name, cfg, t.TempDir())
 	require.NoError(t, err)
-	require.True(t, sawInVMRsync, "default mode must run the in-VM sudo rsync")
+	require.True(t, pushCalled, "per-project mode now pushes over host rsync")
+	require.False(t, sawInVMRsync, "per-project mode must no longer run the in-VM sudo rsync")
 }
