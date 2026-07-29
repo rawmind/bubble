@@ -896,6 +896,82 @@ func TestBuildRsyncArgs_DuplicatePatternPreservedUnchanged(t *testing.T) {
 	require.Equal(t, []string{"rsync", "-a", "--delete", "--delete-excluded", "--exclude", "node_modules/", "--exclude", "node_modules/", "/src/", "/dst/"}, args)
 }
 
+func TestGuardAgainstLiveSessionClobber_RefusesOnlyForSameProjectLabel(t *testing.T) {
+	orig := listLiveSessions
+	t.Cleanup(func() { listLiveSessions = orig })
+
+	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+
+	listLiveSessions = func(vmName string) ([]string, error) {
+		return []string{cfg.Name}, nil
+	}
+	err := guardAgainstLiveSessionClobber("bubble-testshell-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "already live in this directory")
+	require.Contains(t, err.Error(), "overwritten by re-syncing")
+
+	listLiveSessions = func(vmName string) ([]string, error) {
+		return []string{"bubble-otherproj-ffffffffffffffff", "bubble-thirdproj-1111111111111111"}, nil
+	}
+	require.NoError(t, guardAgainstLiveSessionClobber("bubble-testshell-0000000000000000", cfg),
+		"a live session belonging to a different project on the shared VM must not false-trigger the guard")
+
+	listLiveSessions = func(vmName string) ([]string, error) {
+		return nil, nil
+	}
+	require.NoError(t, guardAgainstLiveSessionClobber("bubble-testshell-0000000000000000", cfg),
+		"no live sessions means the resync is safe")
+}
+
+func TestGuardAgainstLiveSessionClobber_PropagatesListError(t *testing.T) {
+	orig := listLiveSessions
+	t.Cleanup(func() { listLiveSessions = orig })
+
+	listLiveSessions = func(vmName string) ([]string, error) {
+		return nil, subprocess.WrapExitError("Failed to list live shared sessions", []byte("boom"), fakeExitError(1))
+	}
+	cfg := config.Config{Name: "bubble-testshell-0000000000000000"}
+	err := guardAgainstLiveSessionClobber("bubble-testshell-0000000000000000", cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to list live shared sessions")
+}
+
+func TestEnterShell_RefusesSecondSameDirSessionBeforeDestructiveResync(t *testing.T) {
+	origShell := runContainerShell
+	origBuild := runBuildImage
+	origList := listLiveSessions
+	origPush := runRsyncPush
+	t.Cleanup(func() {
+		runContainerShell = origShell
+		runBuildImage = origBuild
+		listLiveSessions = origList
+		runRsyncPush = origPush
+	})
+
+	cfg := syncWorkspaceTestConfig(t)
+	runBuildImage = func(name string, cfg config.Config) error { return nil }
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+	runShellExec = func(name string, args ...string) ([]byte, error) { return []byte("ok"), nil }
+
+	listLiveSessions = func(vmName string) ([]string, error) {
+		return []string{cfg.Name}, nil
+	}
+
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		t.Fatal("SyncWorkspace must not run its destructive resync when a same-dir session is already live")
+		return nil, nil
+	}
+	runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
+		t.Fatal("runContainerShell must not be reached when the guard refuses")
+		return nil
+	}
+
+	err := EnterShell(cfg.Name, cfg, t.TempDir(), "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "already live in this directory")
+}
+
 func syncWorkspaceTestConfig(t *testing.T) config.Config {
 	t.Helper()
 	sandboxDir := t.TempDir()
@@ -1025,6 +1101,8 @@ func TestEnterShell_CallOrderIsImageSyncShell(t *testing.T) {
 		switch {
 		case len(args) >= 4 && args[2] == "network" && args[3] == "inspect":
 			return []byte("no such object"), fakeExitError(1)
+		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "ps":
+			return []byte(""), nil
 		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "image":
 			order = append(order, "image")
 			return []byte("ok"), nil

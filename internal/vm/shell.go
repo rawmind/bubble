@@ -22,6 +22,8 @@ import (
 
 var runBuildImage = buildImage
 
+var listLiveSessions = ListLiveSessions
+
 var execCommand = exec.Command
 var termMakeRaw = term.MakeRaw
 var termRestore = term.Restore
@@ -302,8 +304,25 @@ var probeNetworkReachable = func(vmName string, cfg config.Config, networkName s
 	return networkProbeChecklistError(networkName, failures)
 }
 
+func guardAgainstLiveSessionClobber(vmName string, cfg config.Config) error {
+	sessions, err := listLiveSessions(vmName)
+	if err != nil {
+		return err
+	}
+	for _, label := range sessions {
+		if label == cfg.Name {
+			return fmt.Errorf("bubble: error: a bubble session is already live in this directory — its in-sandbox changes would be overwritten by re-syncing; exit that session first, or run from a different directory")
+		}
+	}
+	return nil
+}
+
 func EnterShell(vmName string, cfg config.Config, projectDir string, networkName string) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
+		return err
+	}
+
+	if err := guardAgainstLiveSessionClobber(vmName, cfg); err != nil {
 		return err
 	}
 
