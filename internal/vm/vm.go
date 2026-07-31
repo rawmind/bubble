@@ -212,17 +212,19 @@ func ensureCredentialPaths(name string, cfg config.Config) error {
 		return err
 	}
 
+	//TODO: This is a temporary workaround. Get rid of that shit
 	home := "/home/" + cfg.ContainerdUser
 	claudeDir := home + "/.claude"
 	cursorDir := home + "/.cursor"
 	claudeJSON := home + "/.claude.json"
+	cursorConfigDir := home + "/.config/cursor"
 
 	uidGid := uid + ":" + gid
 	script := fmt.Sprintf(
-		"set -e\nmkdir -p -m 0700 %q %q\nif [ ! -f %q ]; then printf '{}' > %q; chmod 0600 %q; fi\nchown -R %q %q %q %q\n",
+		"set -e\nmkdir -p -m 0700 %q %q\nif [ ! -f %q ]; then printf '{}' > %q; chmod 0600 %q; fi\nchown -R %q %q %q %q %q\n",
 		claudeDir, cursorDir,
 		claudeJSON, claudeJSON, claudeJSON,
-		uidGid, claudeDir, cursorDir, claudeJSON,
+		uidGid, claudeDir, cursorDir, claudeJSON, cursorConfigDir,
 	)
 
 	if out, err := runShellExec(name, "sudo", "sh", "-c", script); err != nil {

@@ -12,6 +12,7 @@ RUN useradd -m -s /bin/bash "$RUN_USER" \
   && chown -R "$RUN_USER":"$RUN_USER" "$(npm config get prefix)/lib/node_modules" "$(npm config get prefix)/bin" "$(npm config get prefix)/share" 2>/dev/null
 USER $RUN_USER
 RUN echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+ENV PATH="/home/$RUN_USER/.local/bin:$PATH"
 RUN curl -fsS https://cursor.com/install -o /tmp/cursor-install.sh \
   && bash /tmp/cursor-install.sh \
   && rm -f /tmp/cursor-install.sh
