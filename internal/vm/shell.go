@@ -53,7 +53,10 @@ func hostTerminalEnv() []string {
 	return pairs
 }
 
-func buildContainerRunArgs(vmName, vmWorkspacePath, imageTag, sessionLabel, runUser string, terminalEnv []string, networkName string) []string {
+func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) []string {
+	imageTag := imageTagFor(vmName, cfg)
+	sessionLabel := cfg.Name
+	runUser := cfg.ContainerdUser
 	slog.Debug("entering sandbox shell", "vmName", vmName, "vmWorkspacePath", vmWorkspacePath, "imageTag", imageTag, "runUser", runUser)
 	home := "/home/" + runUser
 	args := []string{
@@ -69,10 +72,18 @@ func buildContainerRunArgs(vmName, vmWorkspacePath, imageTag, sessionLabel, runU
 	for _, kv := range terminalEnv {
 		args = append(args, "-e", kv)
 	}
+	mountSet, err := DefaultMountSet(cfg)
+	if err != nil {
+		slog.Warn("could not determine default mount set for sandbox shell", "err", err)
+	} else {
+		for _, m := range mountSet.Directories {
+			args = append(args, "-v", m.VMPath+":"+m.ContainerEntry.Path)
+		}
+		for _, m := range mountSet.Files {
+			args = append(args, "-v", m.VMPath+":"+m.ContainerEntry.Path)
+		}
+	}
 	args = append(args,
-		"-v", home+"/.claude:"+home+"/.claude",
-		"-v", home+"/.cursor:"+home+"/.cursor",
-		"-v", home+"/.claude.json:"+home+"/.claude.json",
 		"-v", vmWorkspacePath+":"+home+"/bubble",
 		"-w", home+"/bubble",
 		"--label", "bubble.session="+sessionLabel,
@@ -92,7 +103,7 @@ var runContainerShell = func(vmName string, cfg config.Config, networkName strin
 	guestHome := strings.TrimSpace(string(homeOut))
 	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	args := buildContainerRunArgs(vmName, vmWorkspacePath, imageTagFor(vmName, cfg), cfg.Name, cfg.ContainerdUser, hostTerminalEnv(), networkName)
+	args := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, hostTerminalEnv(), networkName)
 	cmd := execCommand("limactl", args...)
 	slog.Debug("exec", "argv", cmd.Args)
 

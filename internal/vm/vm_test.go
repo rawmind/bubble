@@ -470,7 +470,7 @@ func TestEnsure_NonexistentCreatesOutputDirWorldWritable(t *testing.T) {
 
 	info, statErr := os.Stat(cfg.OutputDir())
 	require.NoError(t, statErr)
-	require.Equal(t, os.FileMode(0o777), info.Mode().Perm(), "cfg.OutputDir() must be 0o777 even under a restrictive umask")
+	require.Equal(t, os.FileMode(0o744), info.Mode().Perm(), "cfg.OutputDir() must be 0o744 even under a restrictive umask")
 }
 
 func TestEnsureExisting_NonexistentReturnsNoAutoCreateErrorAndNeverCreates(t *testing.T) {
@@ -659,7 +659,7 @@ func TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget(t *testing.T) {
 
 	err := EnsureExisting(name, cfg)
 	require.NoError(t, err)
-	require.Contains(t, script, `chown -R "1001:1001"`)
+	require.Contains(t, script, "chown -R 1001:1001")
 }
 
 func TestEnsureCredentialPaths_ReadRunUserIDsFailurePropagates(t *testing.T) {

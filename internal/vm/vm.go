@@ -13,6 +13,7 @@ import (
 
 const createStartTimeout = "45m"
 const resumeStartTimeout = "30m"
+const outputDirPerm = 0o744
 
 func openTruncLog(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -96,10 +97,10 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 			outputDir = filepath.Join(cfg.BaseDir, "output")
 		}
 
-		if err := os.MkdirAll(outputDir, 0o777); err != nil {
+		if err := os.MkdirAll(outputDir, outputDirPerm); err != nil {
 			return fmt.Errorf("bubble: error: could not create export output directory: %w", err)
 		}
-		if err := os.Chmod(outputDir, 0o777); err != nil {
+		if err := os.Chmod(outputDir, outputDirPerm); err != nil {
 			return fmt.Errorf("bubble: error: could not set export output directory permissions: %w", err)
 		}
 
@@ -207,30 +208,13 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) er
 }
 
 func ensureCredentialPaths(name string, cfg config.Config) error {
-	uid, gid, err := readRunUserIDs(cfg)
+	mountSet, err := DefaultMountSet(cfg)
 	if err != nil {
 		return err
 	}
-
-	//TODO: This is a temporary workaround. Get rid of that shit
-	home := "/home/" + cfg.ContainerdUser
-	claudeDir := home + "/.claude"
-	cursorDir := home + "/.cursor"
-	claudeJSON := home + "/.claude.json"
-	cursorConfigDir := home + "/.config/cursor"
-
-	uidGid := uid + ":" + gid
-	script := fmt.Sprintf(
-		"set -e\nmkdir -p -m 0700 %q %q\nif [ ! -f %q ]; then printf '{}' > %q; chmod 0600 %q; fi\nchown -R %q %q %q %q %q\n",
-		claudeDir, cursorDir,
-		claudeJSON, claudeJSON, claudeJSON,
-		uidGid, claudeDir, cursorDir, claudeJSON, cursorConfigDir,
-	)
-
-	if out, err := runShellExec(name, "sudo", "sh", "-c", script); err != nil {
+	if out, err := runShellExec(name, "sudo", "sh", "-c", mountSet.ToScript()); err != nil {
 		return subprocess.WrapExitError("Failed to prepare sandbox credential paths", out, err)
 	}
-
 	return nil
 }
 

@@ -27,6 +27,13 @@ func indexOf(order []string, want string) int {
 	return -1
 }
 
+func buildContainerRunArgsTestConfig(t *testing.T, name, user string) config.Config {
+	t.Helper()
+	cfg := config.Config{Name: name, SandboxDir: t.TempDir(), ContainerdUser: user}
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+	return cfg
+}
+
 func TestRunContainerShell_MutesStderrAroundRawModeWindow(t *testing.T) {
 	origExec := runShellExec
 	origExecCommand := execCommand
@@ -118,7 +125,8 @@ func TestRunContainerShell_LogsArgvAtDebug(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
@@ -126,8 +134,9 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
-		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.cursor:/home/wanderer/.cursor",
+		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
+		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
 		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
 		"-w", "/home/wanderer/bubble",
@@ -138,7 +147,8 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_AppendsNetworkFlagWhenSet(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "bubble-foo_default")
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "bubble-foo_default")
 
 	idx := indexOf(args, "--network")
 	require.NotEqual(t, -1, idx, "argv must contain a --network flag when a network name is set")
@@ -150,7 +160,8 @@ func TestBuildContainerRunArgs_AppendsNetworkFlagWhenSet(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.NotContains(t, args, "--network")
 	require.Equal(t, []string{
@@ -159,8 +170,9 @@ func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
-		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.cursor:/home/wanderer/.cursor",
+		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
+		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
 		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
 		"-w", "/home/wanderer/bubble",
@@ -461,7 +473,8 @@ func TestEnterShell_ProbeRunsOnNetworkedPath(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	for _, a := range args {
 		require.NotEqual(t, "--name", a)
@@ -469,24 +482,28 @@ func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.Contains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble")
 	require.NotContains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble:ro")
 }
 
 func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
-	first := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", []string{"TERM=xterm-256color"}, "")
-	second := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", []string{"TERM=xterm-256color"}, "")
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	first := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, []string{"TERM=xterm-256color"}, "")
+	second := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, []string{"TERM=xterm-256color"}, "")
 
 	require.Equal(t, first, second)
 }
 
 func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.Contains(t, args, "/home/wanderer/.claude:/home/wanderer/.claude")
 	require.Contains(t, args, "/home/wanderer/.cursor:/home/wanderer/.cursor")
+	require.Contains(t, args, "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor")
 	require.Contains(t, args, "/home/wanderer/.claude.json:/home/wanderer/.claude.json")
 	for _, a := range args {
 		require.False(t, strings.HasSuffix(a, ":ro"), "no argv element should carry a :ro suffix, got %q", a)
@@ -494,13 +511,15 @@ func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_NoTerminalEnv_OmitsEFlags(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.NotContains(t, args, "-e")
 }
 
 func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer",
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg,
 		[]string{"TERM=xterm-256color", "TERM_PROGRAM=iTerm.app"}, "")
 
 	require.Equal(t, []string{
@@ -511,8 +530,9 @@ func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
 		"--user", "wanderer",
 		"-e", "TERM=xterm-256color",
 		"-e", "TERM_PROGRAM=iTerm.app",
-		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.cursor:/home/wanderer/.cursor",
+		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
+		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
 		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
 		"-w", "/home/wanderer/bubble",
@@ -554,8 +574,10 @@ func TestHostTerminalEnv_NoneSetReturnsEmpty(t *testing.T) {
 }
 
 func TestBuildContainerRunArgs_UserAndMountsUseRunUserParam(t *testing.T) {
-	wanderer := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "wanderer", nil, "")
-	other := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", "bubble-agent", "bubble-x", "other", nil, "")
+	wandererCfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	otherCfg := buildContainerRunArgsTestConfig(t, "bubble-x", "other")
+	wanderer := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", wandererCfg, nil, "")
+	other := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", otherCfg, nil, "")
 
 	require.Contains(t, wanderer, "wanderer")
 	require.NotContains(t, wanderer, "other")

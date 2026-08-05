@@ -42,6 +42,7 @@ var runStart = func(name string, timeout string) ([]byte, error) {
 }
 
 var runShellExec = func(name string, args ...string) ([]byte, error) {
+	slog.Debug("exec", "argv", append([]string{"limactl", "shell", name, "--"}, args...))
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
 	fullArgs := append([]string{"shell", name, "--"}, args...)
