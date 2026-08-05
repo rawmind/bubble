@@ -17,6 +17,7 @@ var hostHEADPattern = regexp.MustCompile("^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 const headMismatchMarker = "bubble-export: HOST_HEAD_MISMATCH"
 
 const untrackedMarker = "bubble-export: UNTRACKED"
+const defaultOutputDirPerm = 0o744
 
 type ExportOptions struct {
 	Apply       bool
@@ -140,10 +141,10 @@ var ensureExistingVM = EnsureExisting
 
 func ensureExportOutputDir(cfg config.Config) error {
 	dir := cfg.OutputDir()
-	if err := os.MkdirAll(dir, 0o777); err != nil {
+	if err := os.MkdirAll(dir, defaultOutputDirPerm); err != nil {
 		return fmt.Errorf("bubble: error: could not create export output directory: %w", err)
 	}
-	if err := os.Chmod(dir, 0o777); err != nil {
+	if err := os.Chmod(dir, defaultOutputDirPerm); err != nil {
 		return fmt.Errorf("bubble: error: could not set export output directory permissions: %w", err)
 	}
 	return nil
