@@ -1,0 +1,52 @@
+name: Integration tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: >-
+          Runner labels to execute on. Needs a macOS host that can create Lima
+          VMs; GitHub-hosted macOS runners cannot nest-virtualize.
+        type: string
+        default: self-hosted
+
+concurrency:
+  group: integration-tests
+  cancel-in-progress: false
+
+jobs:
+  integration:
+    name: Integration tests (real Lima VM)
+    runs-on: ${{ inputs.runner || 'self-hosted' }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install Lima
+        run: brew install lima || brew upgrade lima
+
+      - name: Report Lima version
+        run: limactl --version
+
+      - name: Delete Lima instances left by earlier runs
+        run: |
+          for instance in $(limactl list -q 2>/dev/null); do
+            limactl delete --force "$instance"
+          done
+
+      - name: Integration tests
+        run: make test-integration
+
+      - name: Delete Lima instances created by this run
+        if: always()
+        run: |
+          for instance in $(limactl list -q 2>/dev/null); do
+            limactl delete --force "$instance"
+          done
