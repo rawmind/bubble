@@ -962,8 +962,8 @@ func TestEnsureExportOutputDir_RepairsNonWorldWritableMode(t *testing.T) {
 
 	info, statErr := os.Stat(cfg.OutputDir())
 	require.NoError(t, statErr)
-	require.Equal(t, os.FileMode(0o744), info.Mode().Perm(),
-		"a non-world-writable export output dir must be repaired to 0744 so the non-root container user can write /export")
+	require.Equal(t, os.FileMode(0o777), info.Mode().Perm(),
+		"a non-world-writable export output dir must be repaired to 0777 so the non-root container user can write /export")
 }
 
 func TestEnsureExportOutputDir_CreatesMissingPerNameSubdir(t *testing.T) {
@@ -980,8 +980,8 @@ func TestEnsureExportOutputDir_CreatesMissingPerNameSubdir(t *testing.T) {
 	info, statErr := os.Stat(cfg.OutputDir())
 	require.NoError(t, statErr)
 	require.True(t, info.IsDir())
-	require.Equal(t, os.FileMode(0o744), info.Mode().Perm(),
-		"the per-name output subdir must be created 0744 so shared-mode export does not hit a root:root 0755 nerdctl auto-created dir")
+	require.Equal(t, os.FileMode(0o777), info.Mode().Perm(),
+		"the per-name output subdir must be created 0777 so shared-mode export does not hit a root:root 0755 nerdctl auto-created dir")
 }
 
 func TestExportChanges_ForcesOutputDirWorldWritable(t *testing.T) {
@@ -1007,6 +1007,6 @@ func TestExportChanges_ForcesOutputDirWorldWritable(t *testing.T) {
 
 	info, statErr := os.Stat(cfg.OutputDir())
 	require.NoError(t, statErr)
-	require.Equal(t, os.FileMode(0o744), info.Mode().Perm(),
+	require.Equal(t, os.FileMode(0o777), info.Mode().Perm(),
 		"ExportChanges must make the output dir world-writable before the container writes /export")
 }

@@ -17,7 +17,7 @@ var hostHEADPattern = regexp.MustCompile("^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 const headMismatchMarker = "bubble-export: HOST_HEAD_MISMATCH"
 
 const untrackedMarker = "bubble-export: UNTRACKED"
-const defaultOutputDirPerm = 0o744
+const defaultOutputDirPerm = 0o777
 
 type ExportOptions struct {
 	Apply       bool
