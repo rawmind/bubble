@@ -31,9 +31,9 @@ if [ ! -f "$CONFLIST" ]; then
   echo >&2 "bubble: error: expected CNI conflist $CONFLIST was not created by nerdctl bootstrap"
   exit 1
 fi
-if ! jq -e '[.plugins[].type] | index("loopback")' "$CONFLIST" >/dev/null; then
+if ! jq -e '(([.plugins[].type] | map(select(. == "loopback")) | length) == 1) and (.plugins[-1].type == "loopback")' "$CONFLIST" >/dev/null; then
   cp "$CONFLIST" "$CONFLIST.bak"
-  jq '.plugins = ([{"type":"loopback"}] + .plugins)' "$CONFLIST.bak" | tee "$CONFLIST" >/dev/null
+  jq '.plugins = ((.plugins | map(select(.type != "loopback"))) + [{"type":"loopback"}])' "$CONFLIST.bak" | tee "$CONFLIST" >/dev/null
 fi
 
 mkdir -p /var/lib/bubble

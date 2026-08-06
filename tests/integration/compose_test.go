@@ -3,7 +3,10 @@
 package integration
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +17,19 @@ import (
 	"bubble/internal/naming"
 	"bubble/internal/vm"
 )
+
+const composeRunningStatus = "running"
+
+func nerdctlBridgeName(networkName string) string {
+	sum := sha256.Sum256([]byte(networkName))
+	return "br-" + hex.EncodeToString(sum[:])[:12]
+}
+
+func vmExec(t *testing.T, vmName, script string) (string, error) {
+	t.Helper()
+	out, err := exec.Command("limactl", "shell", vmName, "--", "sh", "-c", script).CombinedOutput()
+	return string(out), err
+}
 
 const composeManifest = `services:
   web:
@@ -97,14 +113,24 @@ func TestIntegration_ComposeLifecycle(t *testing.T) {
 		"bubble compose down must tear the stack + network down: %s", down)
 
 	psAfter, _ := runBubble(t, bin, proj, "compose", "ps")
-	require.NotContains(t, psAfter, "Up",
+	require.NotContains(t, psAfter, composeRunningStatus,
 		"after bubble compose down, no service may still be running: %s", psAfter)
 
+	bridge := nerdctlBridgeName(vm.ProjectNetworkName(name))
+	linkOut, _ := vmExec(t, name, "ip link show "+bridge+" 2>&1")
+	require.Contains(t, linkOut, "does not exist",
+		"bubble compose down must leave NO %s link behind: nerdctl reads the bridge interface name from "+
+			"plugins[0], so the loopback CNI patch must stay APPENDED or `nerdctl network rm` silently skips "+
+			"bridge teardown and the next up dies on `already has an IP address different from`: %s",
+		bridge, linkOut)
+
 	reup, reupErr := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
-	if reupErr != nil {
-		require.Contains(t, reup, "bubble destroy",
-			"a down→up cycle that hits a stale bridge must surface the `bubble destroy` diagnostic, never an opaque nerdctl error: %s", reup)
-	}
+	require.NoError(t, reupErr,
+		"a down→up cycle must succeed: compose down removes the network, and with the loopback plugin "+
+			"appended (bridge stays at plugins[0]) nerdctl tears the br-<id> link down with it, so the "+
+			"next up re-creates the network cleanly: %s", reup)
+	require.NotContains(t, reup, "already has an IP address different from",
+		"the stale-bridge CNI failure must not reappear: %s", reup)
 }
 
 func TestIntegration_ComposeSelectiveLaunch(t *testing.T) {
@@ -198,11 +224,13 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 
 	psA, err := runBubble(t, bin, projA, "compose", "ps")
 	require.NoError(t, err, "project A compose ps must succeed host-side: %s", psA)
-	require.Contains(t, psA, "Up", "project A stack must report Up in the shared VM: %s", psA)
+	require.Contains(t, psA, composeRunningStatus,
+		"project A stack must report %s in the shared VM: %s", composeRunningStatus, psA)
 
 	psB, err := runBubble(t, bin, projB, "compose", "ps")
 	require.NoError(t, err, "project B compose ps must succeed host-side: %s", psB)
-	require.Contains(t, psB, "Up", "project B stack must coexist Up in the shared VM: %s", psB)
+	require.Contains(t, psB, composeRunningStatus,
+		"project B stack must coexist %s in the shared VM: %s", composeRunningStatus, psB)
 
 	bindC := enterSharedShell(t, bin, projC, "true")
 	t.Logf("project C shared bind transcript: %s", strings.TrimSpace(bindC))
@@ -225,11 +253,11 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 
 	psBAfter, err := runBubble(t, bin, projB, "compose", "ps")
 	require.NoError(t, err, "project B compose ps must still succeed after project A down: %s", psBAfter)
-	require.Contains(t, psBAfter, "Up",
+	require.Contains(t, psBAfter, composeRunningStatus,
 		"D-06: a compose down on project A must leave project B's coexisting stack running: %s", psBAfter)
 
 	psAAfter, _ := runBubble(t, bin, projA, "compose", "ps")
-	require.NotContains(t, psAAfter, "Up",
+	require.NotContains(t, psAAfter, composeRunningStatus,
 		"after project A down, project A must have no running service: %s", psAAfter)
 }
 

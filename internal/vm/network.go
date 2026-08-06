@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +15,9 @@ import (
 
 var composeInvalidRe = regexp.MustCompile(`[^a-z0-9_-]+`)
 var networkNameRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+const nerdctlDefaultNetworkName = "bridge"
+const nerdctlDefaultBridgeInterface = "nerdctl0"
 
 func composeProjectNameFor(sandboxName string) string {
 	stripped := composeInvalidRe.ReplaceAllString(strings.ToLower(sandboxName), "")
@@ -38,6 +43,20 @@ func conflistPathFor(networkName string) (string, error) {
 	return "/etc/cni/net.d/default/nerdctl-" + networkName + ".conflist", nil
 }
 
+func bridgeInterfaceFor(networkName string) string {
+	if networkName == nerdctlDefaultNetworkName {
+		return nerdctlDefaultBridgeInterface
+	}
+	sum := sha256.Sum256([]byte(networkName))
+	return "br-" + hex.EncodeToString(sum[:])[:12]
+}
+
+func isMissingLinkError(msg string) bool {
+	return strings.Contains(msg, "cannot find device") ||
+		strings.Contains(msg, "no such device") ||
+		strings.Contains(msg, "does not exist")
+}
+
 func patchLoopbackConflist(conflist []byte) ([]byte, bool, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(conflist, &top); err != nil {
@@ -54,7 +73,8 @@ func patchLoopbackConflist(conflist []byte) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("bubble: error: could not parse CNI conflist plugins: %w", err)
 	}
 
-	for _, plugin := range plugins {
+	loopbackIndex := -1
+	for i, plugin := range plugins {
 		var typed struct {
 			Type string `json:"type"`
 		}
@@ -62,11 +82,24 @@ func patchLoopbackConflist(conflist []byte) ([]byte, bool, error) {
 			return nil, false, fmt.Errorf("bubble: error: could not parse CNI plugin entry: %w", err)
 		}
 		if typed.Type == "loopback" {
-			return conflist, false, nil
+			loopbackIndex = i
+			break
 		}
 	}
 
-	patchedPlugins := append([]json.RawMessage{json.RawMessage(`{"type":"loopback"}`)}, plugins...)
+	if loopbackIndex > 0 || (loopbackIndex == 0 && len(plugins) == 1) {
+		return conflist, false, nil
+	}
+
+	var patchedPlugins []json.RawMessage
+	if loopbackIndex == 0 {
+		patchedPlugins = append(patchedPlugins, plugins[1:]...)
+		patchedPlugins = append(patchedPlugins, plugins[0])
+	} else {
+		patchedPlugins = append(patchedPlugins, plugins...)
+		patchedPlugins = append(patchedPlugins, json.RawMessage(`{"type":"loopback"}`))
+	}
+
 	newPlugins, err := json.Marshal(patchedPlugins)
 	if err != nil {
 		return nil, false, err
@@ -98,11 +131,30 @@ func EnsureNetwork(vmName string, cfg config.Config, networkName string) error {
 		return subprocess.WrapExitError("Failed to inspect network", out, err)
 	}
 
+	if err := removeOrphanedBridge(vmName, networkName); err != nil {
+		return err
+	}
+
 	if createOut, createErr := runShellExec(vmName, "sudo", "nerdctl", "network", "create", networkName); createErr != nil {
 		return subprocess.WrapExitError("Failed to create network", createOut, createErr)
 	}
 
 	return ensureLoopbackPatched(vmName, networkName)
+}
+
+func removeOrphanedBridge(vmName, networkName string) error {
+	if networkName == nerdctlDefaultNetworkName {
+		return nil
+	}
+
+	out, err := runShellExec(vmName, "sudo", "ip", "link", "delete", bridgeInterfaceFor(networkName))
+	if err == nil {
+		return nil
+	}
+	if isMissingLinkError(strings.ToLower(string(out))) {
+		return nil
+	}
+	return subprocess.WrapExitError("Failed to remove orphaned network bridge", out, err)
 }
 
 func NetworkExists(vmName, networkName string) (bool, error) {

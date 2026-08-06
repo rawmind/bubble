@@ -76,8 +76,14 @@ func TestProvisionScript_TargetsCorrectedCNIPath(t *testing.T) {
 	require.Equal(t, 0, strings.Count(provisionScript, "net.d/default/nerdctl"))
 }
 
-func TestProvisionScript_LoopbackPluginIsPrepended(t *testing.T) {
-	require.Contains(t, provisionScript, `[{"type":"loopback"}] + .plugins`)
+func TestProvisionScript_LoopbackPluginIsAppended(t *testing.T) {
+	require.Contains(t, provisionScript, `(.plugins | map(select(.type != "loopback"))) + [{"type":"loopback"}]`,
+		"the loopback plugin must be APPENDED, never prepended: nerdctl reads the host bridge interface name "+
+			"from plugins[0] only, so moving the bridge plugin off index 0 makes `nerdctl network rm` skip "+
+			"bridge teardown and leak the br-<id> link into the next compose up")
+	require.NotContains(t, provisionScript, `[{"type":"loopback"}] + .plugins`)
+	require.Contains(t, provisionScript, `.plugins[-1].type == "loopback"`,
+		"the idempotence guard must assert loopback is LAST, matching the append it guards")
 }
 
 func parseLimaMemoryBytes(t *testing.T, mem string) int64 {

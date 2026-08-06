@@ -13,6 +13,17 @@ func TestProbeScript_TimeoutAccommodatesSlowGvisorDownload(t *testing.T) {
 	require.Contains(t, probeScript, `timeout "$TIMEOUT"`, msg)
 }
 
+func TestProvisionScript_AppendsLoopbackSoBridgeKeepsPluginsZero(t *testing.T) {
+	const msg = "the default bridge conflist must end up as [<driver>..., loopback], never [loopback, ...]: " +
+		"nerdctl reads the bridge interface name from plugins[0] only (pkg/netutil/netutil_unix.go clean() " +
+		"and subnets()), so a leading loopback makes `nerdctl network rm` skip host bridge teardown and leak " +
+		"the br-<id> link, which then collides with the next network's freshly allocated subnet"
+
+	require.Contains(t, provisionScript, `.plugins[-1].type == "loopback"`, msg)
+	require.Contains(t, provisionScript, `(.plugins | map(select(.type != "loopback"))) + [{"type":"loopback"}]`, msg)
+	require.NotContains(t, provisionScript, `[{"type":"loopback"}] + .plugins`, msg)
+}
+
 func TestStartTimeouts_NotShorterThanReadinessProbe(t *testing.T) {
 	const probeTimeout = 1800 * time.Second
 
