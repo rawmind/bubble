@@ -149,8 +149,9 @@ bubble destroy
 ```
 
 > **What this removes:** `bubble destroy` removes this project's per-project sandbox and
-> all its changes. Only reach for it when you are done with the sandbox's current state;
-> export anything you want to keep first.
+> all its changes, plus its state under `~/.config/bubble` — `sandboxes/<name>/` and
+> `output/<name>/` (which holds `changes.patch`). Only reach for it when you are done
+> with the sandbox's current state; apply or copy any export you want to keep first.
 
 ## When in doubt
 

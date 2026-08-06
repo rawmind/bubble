@@ -39,5 +39,5 @@ func DestroyShared(confirmed bool) error {
 	if out, err := runDestroy(SharedVMName); err != nil {
 		return subprocess.WrapExitError("Failed to destroy shared VM", out, err)
 	}
-	return nil
+	return removeVMConfigEntities(SharedVMName)
 }

@@ -289,6 +289,11 @@ bubble destroy            # destroy this project's per-project sandbox
 bubble destroy --shared   # destroy the single global shared VM (bubble-shared)
 ```
 
+Destroy also removes everything bubble keeps for that VM under `~/.config/bubble`:
+its sandbox dir (`sandboxes/<name>/` — logs, binding, markers, staged ssh config) and
+its export dir (`output/<name>/`, **including `changes.patch`**). Apply or copy any
+export you want to keep before destroying.
+
 - If the project runs in the shared VM and has no per-project VM, there is nothing to
   destroy locally — bubble points you to `bubble destroy --shared`.
 - `destroy --shared` **refuses** while any session is live in the shared VM.

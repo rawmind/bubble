@@ -223,5 +223,18 @@ func DestroyVM(name string) error {
 	if out, err := runDestroy(name); err != nil {
 		return subprocess.WrapExitError("Failed to destroy VM", out, err)
 	}
+	return removeVMConfigEntities(name)
+}
+
+func removeVMConfigEntities(name string) error {
+	cfg, err := config.New(name)
+	if err != nil {
+		return err
+	}
+	for _, dir := range []string{cfg.SandboxDir, cfg.OutputDir()} {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("bubble: error: could not remove %q: %w", dir, err)
+		}
+	}
 	return nil
 }
