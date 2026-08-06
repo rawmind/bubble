@@ -17,7 +17,7 @@ concurrency:
 jobs:
   integration:
     name: Integration tests (real Lima VM)
-    runs-on: ${{ inputs.runner || 'self-hosted' }}
+    runs-on: [self-hosted]
     timeout-minutes: 60
     steps:
       - name: Check out repository
