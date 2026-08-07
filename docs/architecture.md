@@ -88,23 +88,79 @@ to understand about how the sandbox stays isolated, and it is worth stating prec
 because bubble's own built-in `--help` text describes it loosely (see the note at the
 end of this section).
 
-- The agent's credential files (`~/.claude` and `~/.claude.json`) exist **only inside
-  the Lima VM**.
-- They are **created empty by first-run provisioning** — bubble does not copy anything
-  from your host into them.
+- The agent's credential files exist **only inside the Lima VM**.
+- **Which** files those are is declared by the selected presets, not hardcoded. The
+  `claude-code` preset declares `.claude` (dir) and `.claude.json` (file); the
+  `cursor-agent` preset declares `.cursor` and `.config/cursor`. A sandbox with no
+  `--preset` declares none.
+- They are **created empty** when the sandbox launches (`ensureCredentialPaths` in
+  `internal/vm/vm.go` runs a generated `sudo sh -c` script in the VM) — bubble does not
+  copy anything from your host into them.
 - They are **never synced from, and never mounted from, your host.** Your host's own
   Claude credentials are never exposed to the sandboxed agent.
-- Every container **bind-mounts them read-write** from the VM (you can see the
-  `-v .../.claude:.../.claude` and `-v .../.claude.json:.../.claude.json` mounts in
-  `internal/vm/shell.go`). The `~/.cursor` directory is mounted the same way but is
-  currently unused — Cursor Agent was dropped from scope, so only Claude Code is
-  installed.
+- Every container **bind-mounts them read-write** from the VM. The `-v` arguments are
+  built in `internal/vm/shell.go` from the same mount set the provisioning script used,
+  so the directory that gets created and the directory that gets bound can never
+  disagree. If that mount set cannot be built, the launch **aborts** — a sandbox with
+  tools installed but no credential persistence is a failure, not a degraded success.
 - You authenticate **once** with `claude login` inside a `bubble shell` session, and
   that login **persists for the lifetime of the VM** across every future container spun
   from it.
 
 So the credential story is: your host credentials stay on your host; the sandbox has
 its own set, seeded empty, that you populate once by logging in inside the VM.
+
+### Mount sets: VM path vs. container path
+
+A mount set entry carries **two** paths. The **container path** is fixed —
+`/home/<run-user>/<preset-declared-path>` — because the agent looks for its config
+where it always has. The **VM path** is the bind source, and in the shared VM it is
+project-scoped: `/home/<run-user>/credentials/<project>/<preset-declared-path>`. Two
+projects in `bubble-shared` therefore see identical paths inside their containers
+while reading and writing entirely separate directories in the VM.
+
+In a per-project VM the two are equal, exactly as before namespacing existed, so
+existing per-project credential state stays valid and nothing is migrated.
+
+The provisioning script always creates the **VM** path, never the container path — the
+container path does not exist in the VM at all.
+
+## Image provisioning: presets
+
+The sandbox image is not a fixed recipe. It is rendered in Go
+(`internal/vm/image.go`) from the preset selection:
+
+- **Host-side resolution and validation first.** Presets are resolved and fully
+  validated — schema, identity charset, mode, path charset, home-containment — before
+  any `limactl` call happens. An invalid preset fails without touching the VM.
+- **One layer per preset.** Each preset contributes its own `RUN` instruction in
+  selection order, so changing the last preset does not invalidate the earlier layers'
+  build cache. `path:` entries across all presets are hoisted into a single `ENV PATH`
+  line, first-wins.
+- **`USER <run-user>` precedes the first preset `RUN`.** Preset installs never run as
+  root, so their artifacts are owned by the user that has to use them.
+- **The two-stage `-f` path.** When a custom Dockerfile *and* a preset selection are
+  both present, the user's file is built unmodified as `<tag>-base` and probed against
+  the run contract (the run user exists; their home is writable) *before* any preset
+  install executes. Stage 2 then builds `FROM <tag>-base`, re-asserting
+  `USER <run-user>`. `-f` **without** a selection stays a single raw build of exactly
+  the user's file.
+- **The `image-built` marker** is a four-line file. Line 1 is a combined hash, line 2
+  the RFC3339 build timestamp, line 3 the human-readable selection that `bubble status`
+  prints, and line 4 the resolved custom Dockerfile path (empty without `-f`). The
+  marker schema version is *not* a line — it is folded into line 1's hash, which is
+  what makes a version bump read as stale everywhere at once. One hash over both build
+  artifacts, the run user, the base-image ref and the selection, so a stale image
+  cannot go unnoticed and an unchanged one cannot trigger a spurious rebuild.
+  - Lines 3 and 4 are also what the *observer* path reads back: `bubble status` and
+    every `bubble compose` subcommand have no way to be told a selection or a `-f`
+    path, so they hydrate both from the marker before checking currency. Without line
+    4 an `-f` sandbox reported stale forever; without line 3, a compose command would
+    rebuild a preset sandbox to a bare image.
+
+A preset's `install:` and `verify:` are arbitrary shell, executed inside the VM at
+build time as the non-root run user. bubble does not inspect them — the trust level is
+the same as `bubble shell -f`.
 
 > **Docs vs. help text.** `bubble`'s built-in `--help` (`internal/cli/root.go`)
 > currently describes the credential flow loosely, as if host credentials were mounted
@@ -126,6 +182,15 @@ bubble has two VM models:
   useful when you want several projects to share a single VM's provisioning cost. Once
   a project is bound to the shared VM, bubble refuses to silently switch it back to a
   per-project VM — you re-run with `--shared` to keep using it.
+
+In the shared VM, every per-project resource is namespaced by exactly one naming rule
+each, defined once in `internal/vm/shared.go`: the image tag, the stage-1 base tag, the
+workspace directory, and — as of the preset work — the credential directory. Nothing is
+pooled across projects any more.
+
+Note that `bubble destroy` in a shared-bound project returns early without touching the
+shared VM; `bubble destroy --shared` is what removes it (and with it any legacy pooled
+credential state left over from before per-project namespacing).
 
 ### Uniform, binding-based VM resolution
 

@@ -1,0 +1,7 @@
+# A user file that declares the identity of a built-in. Selecting this
+# alongside `--preset claude-code` must be a loud preflight error naming both
+# arguments, never a silent shadow of the built-in (D-11, T-19-13).
+name: claude-code
+
+install: |
+  echo "this is not the real claude-code preset"

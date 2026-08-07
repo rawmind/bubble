@@ -12,6 +12,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/logging"
+	"bubble/internal/preset"
 	"bubble/internal/subprocess"
 
 	"github.com/stretchr/testify/require"
@@ -27,11 +28,93 @@ func indexOf(order []string, want string) int {
 	return -1
 }
 
+// buildContainerRunArgsTestConfig carries an explicit two-preset selection.
+// Credential mounts only exist when presets are selected (D-10), so the argv
+// equality tests below must name a selection to have any -v entries at all.
 func buildContainerRunArgsTestConfig(t *testing.T, name, user string) config.Config {
+	t.Helper()
+	cfg := bareRunArgsTestConfig(t, name, user)
+	cfg.Presets = []preset.Preset{
+		preset.New("cursor-ish", []preset.Mount{
+			{Path: ".cursor", Kind: "dir", Mode: "0700"},
+			{Path: ".config/cursor", Kind: "dir", Mode: "0700"},
+		}, nil, "echo cursor", "", "cursor-ish", []byte("name: cursor-ish\n")),
+		preset.New("claude-ish", []preset.Mount{
+			{Path: ".claude", Kind: "dir", Mode: "0700"},
+			{Path: ".claude.json", Kind: "file", Mode: "0600", Init: "{}"},
+		}, nil, "echo claude", "", "claude-ish", []byte("name: claude-ish\n")),
+	}
+	return cfg
+}
+
+// buildContainerRunArgs returns an error since D-30; the argv-shape tests below
+// assert on the argv, so they go through this helper rather than each restating
+// the error check.
+func mustRunArgs(t *testing.T, vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) []string {
+	t.Helper()
+	args, err := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName)
+	require.NoError(t, err)
+	return args
+}
+
+// D-30: a sandbox that cannot build its mount set must refuse to launch rather
+// than launch without credential persistence (T-19-20). The selection is
+// non-empty, so MountSetFor consults the run-user-ids cache — which is absent.
+func TestBuildContainerRunArgs_MountSetErrorAborts(t *testing.T) {
+	cfg := config.Config{Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer"}
+	cfg.Presets = []preset.Preset{
+		preset.New("claude-ish", []preset.Mount{
+			{Path: ".claude", Kind: "dir", Mode: "0700"},
+		}, nil, "echo claude", "", "claude-ish", []byte("name: claude-ish\n")),
+	}
+
+	args, err := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+
+	require.Error(t, err, "a mount set that cannot be built must abort the launch, not degrade it")
+	require.Nil(t, args, "no argv may be returned — an argv missing its -v entries is the half-provisioned sandbox this guards against")
+	require.Contains(t, err.Error(), "bubble: error:")
+}
+
+func bareRunArgsTestConfig(t *testing.T, name, user string) config.Config {
 	t.Helper()
 	cfg := config.Config{Name: name, SandboxDir: t.TempDir(), ContainerdUser: user}
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 	return cfg
+}
+
+// D-10, at the argv boundary: no --preset means no credential bind mounts.
+func TestBuildContainerRunArgs_BareDefault(t *testing.T) {
+	cfg := bareRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+
+	require.Equal(t, []string{
+		"shell", "bubble-x", "--",
+		"sudo", "nerdctl", "run", "--rm", "-it",
+		"--runtime", "runsc",
+		"--security-opt=no-new-privileges",
+		"--user", "wanderer",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
+		"-w", "/home/wanderer/bubble",
+		"--label", "bubble.session=bubble-x",
+		"bubble-agent",
+		"bash", "-l",
+	}, args, "a sandbox with no preset gets the workspace mount and nothing else")
+
+	for _, a := range args {
+		require.NotContains(t, a, ".claude", "no credential mount may appear without a preset")
+		require.NotContains(t, a, ".cursor")
+	}
+	require.Equal(t, 1, countOccurrences(args, "-v"), "exactly one -v: the workspace")
+}
+
+func countOccurrences(args []string, want string) int {
+	n := 0
+	for _, a := range args {
+		if a == want {
+			n++
+		}
+	}
+	return n
 }
 
 func TestRunContainerShell_MutesStderrAroundRawModeWindow(t *testing.T) {
@@ -126,7 +209,7 @@ func TestRunContainerShell_LogsArgvAtDebug(t *testing.T) {
 
 func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
@@ -148,7 +231,7 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 
 func TestBuildContainerRunArgs_AppendsNetworkFlagWhenSet(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "bubble-foo_default")
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "bubble-foo_default")
 
 	idx := indexOf(args, "--network")
 	require.NotEqual(t, -1, idx, "argv must contain a --network flag when a network name is set")
@@ -161,7 +244,7 @@ func TestBuildContainerRunArgs_AppendsNetworkFlagWhenSet(t *testing.T) {
 
 func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.NotContains(t, args, "--network")
 	require.Equal(t, []string{
@@ -474,7 +557,7 @@ func TestEnterShell_ProbeRunsOnNetworkedPath(t *testing.T) {
 
 func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	for _, a := range args {
 		require.NotEqual(t, "--name", a)
@@ -483,7 +566,7 @@ func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
 
 func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.Contains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble")
 	require.NotContains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble:ro")
@@ -491,15 +574,15 @@ func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
 
 func TestBuildContainerRunArgs_PureAndDeterministic(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	first := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, []string{"TERM=xterm-256color"}, "")
-	second := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, []string{"TERM=xterm-256color"}, "")
+	first := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, []string{"TERM=xterm-256color"}, "")
+	second := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, []string{"TERM=xterm-256color"}, "")
 
 	require.Equal(t, first, second)
 }
 
 func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.Contains(t, args, "/home/wanderer/.claude:/home/wanderer/.claude")
 	require.Contains(t, args, "/home/wanderer/.cursor:/home/wanderer/.cursor")
@@ -512,14 +595,14 @@ func TestBuildContainerRunArgs_CredentialMountsAreReadWrite(t *testing.T) {
 
 func TestBuildContainerRunArgs_NoTerminalEnv_OmitsEFlags(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
 	require.NotContains(t, args, "-e")
 }
 
 func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg,
+	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg,
 		[]string{"TERM=xterm-256color", "TERM_PROGRAM=iTerm.app"}, "")
 
 	require.Equal(t, []string{
@@ -576,8 +659,8 @@ func TestHostTerminalEnv_NoneSetReturnsEmpty(t *testing.T) {
 func TestBuildContainerRunArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 	wandererCfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
 	otherCfg := buildContainerRunArgsTestConfig(t, "bubble-x", "other")
-	wanderer := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", wandererCfg, nil, "")
-	other := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", otherCfg, nil, "")
+	wanderer := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", wandererCfg, nil, "")
+	other := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", otherCfg, nil, "")
 
 	require.Contains(t, wanderer, "wanderer")
 	require.NotContains(t, wanderer, "other")

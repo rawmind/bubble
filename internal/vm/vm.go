@@ -1,8 +1,10 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,6 +141,34 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 	return ensureRunningAndReady(name, cfg, true)
 }
 
+// EnsureForObserver is Ensure for a command that needs the VM up but was never
+// able to express a preset selection or a custom Dockerfile.
+//
+// `bubble compose up/down/logs/ps/restart` build their cfg from newConfig(name)
+// alone — none of them registers a `--preset` or `-f` flag, so cfg.Presets and
+// cfg.DockerfilePath are always empty there. Passing that cfg to Ensure makes
+// imageMarkerIsCurrent, which by design recomputes from cfg VERBATIM, read a
+// preset-built (or `-f`-built) marker as stale: compose then spends minutes
+// rebuilding the sandbox to a BARE image, erases marker lines 3 and 4, and the
+// next `bubble shell --preset ...` rebuilds it back. One rebuild per
+// alternation, indefinitely, with no flag the user could pass to stop it.
+//
+// So these commands get the same hydrating view that `bubble status` gets
+// (ImageMarkerIsCurrent in status.go): ask the marker what the image was
+// actually built from, and check currency against that. An observer that never
+// chose a selection must not be read as having chosen the empty one.
+//
+// This is deliberately a SEPARATE entry point rather than a hydrate inside
+// ensureRunningAndReady: a preset-less `bubble shell` genuinely does choose the
+// empty selection, and D-10 makes that a rebuild to bare on purpose. Hydrating
+// unconditionally would erase that intentional break.
+//
+// It still rebuilds when the image is genuinely stale — a marker-version bump or
+// an edited user preset file moves the hash under hydration too.
+func EnsureForObserver(name string, cfg config.Config, projectDir string) error {
+	return Ensure(name, hydrateFromMarker(cfg), projectDir)
+}
+
 func EnsureExisting(name string, cfg config.Config) error {
 	if sharedMode(name, cfg) {
 		releaseShared, err := acquireSharedLock()
@@ -188,7 +218,7 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) er
 	}
 
 	if rebuildStale {
-		current, err := imageMarkerIsCurrent(cfg)
+		current, err := imageMarkerIsCurrent(name, cfg)
 		if err != nil {
 			return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
 		}
@@ -207,15 +237,49 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) er
 	return nil
 }
 
+const sharedCredentialsNotice = "bubble: warning: in the shared VM this project now keeps its agent credentials in its own per-project location, so no other project can read them. " +
+	"The agent will ask you to log in once for this project even if another project in the shared VM is already logged in. " +
+	"This is a one-time setup step, not a login failure."
+
+func sharedCredentialsNoticeDue(name string, cfg config.Config) bool {
+	if !sharedMode(name, cfg) || len(cfg.Presets) == 0 {
+		return false
+	}
+	_, err := os.Stat(cfg.SharedCredentialsMarkerPath())
+	return errors.Is(err, os.ErrNotExist)
+}
+
 func ensureCredentialPaths(name string, cfg config.Config) error {
-	mountSet, err := DefaultMountSet(cfg)
+	mountSet, err := MountSetFor(name, cfg)
 	if err != nil {
 		return err
 	}
+
+	if len(mountSet.Files) == 0 && len(mountSet.Directories) == 0 {
+		return nil
+	}
+
+	noticeDue := sharedCredentialsNoticeDue(name, cfg)
+	if noticeDue {
+		fmt.Fprintln(os.Stderr, sharedCredentialsNotice)
+	}
+
 	if out, err := runShellExec(name, "sudo", "sh", "-c", mountSet.ToScript()); err != nil {
 		return subprocess.WrapExitError("Failed to prepare sandbox credential paths", out, err)
 	}
+	if noticeDue {
+		if err := writeSharedCredentialsMarker(cfg); err != nil {
+			slog.Warn("could not record shared-credential notice sentinel", "err", err)
+		}
+	}
 	return nil
+}
+
+func writeSharedCredentialsMarker(cfg config.Config) error {
+	if err := os.MkdirAll(cfg.SandboxDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(cfg.SharedCredentialsMarkerPath(), []byte("1\n"), 0o644)
 }
 
 func DestroyVM(name string) error {

@@ -16,6 +16,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/logging"
+	"bubble/internal/preset"
 )
 
 const testProjectDir = "/tmp/bubble-vmtest-project"
@@ -180,7 +181,7 @@ func TestEnsure_ImageMarkerPresentSkipsBuildImage(t *testing.T) {
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := Ensure(name, cfg, testProjectDir)
@@ -310,7 +311,7 @@ func TestEnsure_StoppedIdempotentResumeSkipsProvisioningAndBuild(t *testing.T) {
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := Ensure(name, cfg, testProjectDir)
@@ -567,7 +568,7 @@ func TestEnsureExisting_RunningWithImageMarkerPresentSkipsStartAndBuild(t *testi
 
 	cfg := ensureTestConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
@@ -598,6 +599,13 @@ func TestEnsureExisting_StaleMarkerDoesNotRebuild(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// Credential paths are ensured on every launch, not only when a rebuild
+// happened — the marker being current says nothing about whether the VM-side
+// paths still exist.
+//
+// The cfg carries a preset: a bare sandbox deliberately skips the round trip
+// (it has no credential paths at all), so a preset-less cfg here would assert
+// the shortcut rather than the property.
 func TestEnsureCredentialPaths_CalledUnconditionallyEvenWhenImageMarkerCurrent(t *testing.T) {
 	restoreEnsureVars(t)
 
@@ -618,21 +626,26 @@ func TestEnsureCredentialPaths_CalledUnconditionallyEvenWhenImageMarkerCurrent(t
 	}
 
 	cfg := ensureTestConfig(t)
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	cfg.Presets = []preset.Preset{claude}
+
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
-	err := EnsureExisting(name, cfg)
-	require.NoError(t, err)
+	require.NoError(t, EnsureExisting(name, cfg))
 
-	found := false
+	var script string
 	for _, call := range calls {
-		if len(call) >= 3 && call[0] == "sudo" && call[1] == "sh" && call[2] == "-c" {
-			found = true
+		if len(call) >= 4 && call[0] == "sudo" && call[1] == "sh" && call[2] == "-c" {
+			script = call[3]
 			break
 		}
 	}
-	require.True(t, found, "expected a \"sudo\", \"sh\", \"-c\"-shaped runShellExec call for ensureCredentialPaths, got calls %v", calls)
+	require.NotEmpty(t, script, "expected a \"sudo\", \"sh\", \"-c\"-shaped runShellExec call for ensureCredentialPaths, got calls %v", calls)
+	require.Contains(t, script, "/home/"+cfg.ContainerdUser+"/.claude",
+		"and it must actually provision the selection's credential paths")
 }
 
 func TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget(t *testing.T) {
@@ -653,13 +666,22 @@ func TestEnsureCredentialPaths_UsesCachedUIDGIDInChownTarget(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
+	cfg.Presets = []preset.Preset{credentialTestPreset()}
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
 	require.NoError(t, err)
-	require.Contains(t, script, "chown -R 1001:1001")
+	require.Contains(t, script, "chown -R '1001:1001'")
+	require.Contains(t, script, "chown -h '1001:1001'")
+}
+
+func credentialTestPreset() preset.Preset {
+	return preset.New("creds", []preset.Mount{
+		{Path: ".creds", Kind: "dir", Mode: "0700"},
+		{Path: ".creds.json", Kind: "file", Mode: "0600", Init: "{}"},
+	}, nil, "echo creds", "", "creds", []byte("name: creds\n"))
 }
 
 func TestEnsureCredentialPaths_ReadRunUserIDsFailurePropagates(t *testing.T) {
@@ -674,12 +696,131 @@ func TestEnsureCredentialPaths_ReadRunUserIDsFailurePropagates(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
+	cfg.Presets = []preset.Preset{credentialTestPreset()}
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
-	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
 
 	err := EnsureExisting(name, cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "could not read cached sandbox user UID/GID")
+}
+
+// The bare default must not depend on the UID/GID cache at all: with no preset
+// there are no credential paths to provision, so a missing cache is not an error.
+func TestEnsureCredentialPaths_BareDefaultNeedsNoUIDCache(t *testing.T) {
+	restoreEnsureVars(t)
+
+	name := "bubble-ensuretest-0000000000000000"
+	var provisionCalls int
+	runList = func(n string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		if len(args) >= 4 && args[0] == "sudo" && args[1] == "sh" && args[2] == "-c" {
+			provisionCalls++
+		}
+		return []byte("present\n"), nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		t.Fatal("runCopy (part of buildImage) must never be called when the image-built marker is present")
+		return nil, nil
+	}
+
+	cfg := ensureTestConfig(t)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
+
+	require.NoError(t, EnsureExisting(name, cfg))
+	require.Zero(t, provisionCalls,
+		"a bare sandbox has no credential paths, so it must not pay a VM round trip to run a no-op script")
+}
+
+func captureCredentialPaths(t *testing.T, vmName string, cfg config.Config) (string, string) {
+	t.Helper()
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+
+	var script string
+	runShellExec = func(n string, args ...string) ([]byte, error) {
+		if len(args) >= 4 && args[0] == "sudo" && args[1] == "sh" && args[2] == "-c" {
+			script = args[3]
+		}
+		return []byte("present\n"), nil
+	}
+
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stderr = w
+	defer func() { os.Stderr = origStderr }()
+
+	credErr := ensureCredentialPaths(vmName, cfg)
+
+	require.NoError(t, w.Close())
+	os.Stderr = origStderr
+	out, readErr := io.ReadAll(r)
+	require.NoError(t, readErr)
+	require.NoError(t, credErr)
+
+	return string(out), script
+}
+
+func sharedCredentialTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	cfg := ensureTestConfig(t)
+	cfg.Presets = []preset.Preset{credentialTestPreset()}
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+	return cfg
+}
+
+// D-21: the one-time re-login notice fires exactly once per project, gated by a
+// host-side sentinel. A notice that reappeared every launch would read as a
+// recurring credential failure, which is the confusion it exists to prevent.
+func TestEnsureCredentialPaths_SharedWarnsOnce(t *testing.T) {
+	t.Run("shared mode warns on the first launch and never again", func(t *testing.T) {
+		cfg := sharedCredentialTestConfig(t)
+
+		first, _ := captureCredentialPaths(t, SharedVMName, cfg)
+		require.Contains(t, first, "bubble: warning:")
+		require.Contains(t, first, "one-time setup step, not a login failure")
+		require.FileExists(t, cfg.SharedCredentialsMarkerPath(),
+			"the sentinel must be written after the credential script succeeds")
+
+		second, _ := captureCredentialPaths(t, SharedVMName, cfg)
+		require.Empty(t, second, "the notice must not reappear on a later launch")
+	})
+
+	t.Run("per-project mode never warns", func(t *testing.T) {
+		cfg := sharedCredentialTestConfig(t)
+
+		out, _ := captureCredentialPaths(t, cfg.Name, cfg)
+		require.Empty(t, out)
+		require.NoFileExists(t, cfg.SharedCredentialsMarkerPath())
+	})
+
+	t.Run("a bare shared sandbox never warns", func(t *testing.T) {
+		cfg := sharedCredentialTestConfig(t)
+		cfg.Presets = nil
+
+		out, _ := captureCredentialPaths(t, SharedVMName, cfg)
+		require.Empty(t, out, "with no preset there are no credential paths to move")
+		require.NoFileExists(t, cfg.SharedCredentialsMarkerPath())
+	})
+}
+
+// D-22: the legacy pooled paths are abandoned in place. The provisioning script
+// must not so much as name them — no copy, no chown, no stat (T-19-21).
+func TestEnsureCredentialPaths_NoLegacyMigration(t *testing.T) {
+	cfg := sharedCredentialTestConfig(t)
+
+	_, script := captureCredentialPaths(t, SharedVMName, cfg)
+
+	legacy := "/home/" + cfg.ContainerdUser + "/.creds"
+	require.NotContains(t, script, "'"+legacy+"'",
+		"the legacy pooled path must never appear in the provisioning script")
+	require.Contains(t, script, "/home/"+cfg.ContainerdUser+"/credentials/"+cfg.Name+"/.creds")
+	for _, verb := range []string{"cp ", "mv ", "rsync", "stat "} {
+		require.NotContains(t, script, verb, "no migration machinery may exist (D-22)")
+	}
 }
 
 func TestEnsureExisting_RunningWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
@@ -803,4 +944,70 @@ func fakeExitError(code int) *exec.ExitError {
 		panic("expected *exec.ExitError from a deliberately failing subprocess")
 	}
 	return exitErr
+}
+
+// Every `bubble compose` subcommand builds its cfg from newConfig(name)
+// alone — none of them has a `--preset` or `-f` flag — and then called
+// Ensure, whose currency check recomputes from cfg VERBATIM. A preset-built
+// marker therefore read as stale and compose spent minutes rebuilding the
+// sandbox to a BARE image, erasing marker line 3. There was no workaround: no
+// compose subcommand can be told the selection.
+//
+// Section A reproduces that. Section B is the fix. Section B fails if
+// EnsureForObserver ever stops hydrating.
+func TestEnsureForObserver_ComposeShapedCfgDoesNotRebuildAPresetImage(t *testing.T) {
+	restoreEnsureVars(t)
+
+	const name = "bubble-ensuretest-0000000000000000"
+	cfg := ensureTestConfig(t)
+
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	withPreset := cfg
+	withPreset.Presets = []preset.Preset{claude}
+
+	presetSrc, err := imageSourceFor(name, withPreset)
+	require.NoError(t, err)
+
+	// The marker a `bubble shell --preset claude-code` build leaves behind.
+	writePresetMarker := func() {
+		require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
+		require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(),
+			[]byte(renderMarker(presetSrc, withPreset)), 0o644))
+	}
+	selectionLine := func() string {
+		data, readErr := os.ReadFile(cfg.ImageBuiltMarkerPath())
+		require.NoError(t, readErr)
+		return markerLine(data, markerLineSelection)
+	}
+
+	// ensureCredentialPaths needs the UID/GID cache once a selection is live.
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.RunUserIDsCachePath()), 0o755))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+
+	var sawBuild bool
+	runList = func(string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runCopy = alwaysSucceedCopy
+	runShellExec = func(vmName string, args ...string) ([]byte, error) {
+		for _, a := range args {
+			if a == "build" {
+				sawBuild = true
+			}
+		}
+		return alwaysSucceedShell(vmName, args...)
+	}
+
+	writePresetMarker()
+	require.Equal(t, "claude-code", selectionLine())
+	require.NoError(t, Ensure(name, cfg, testProjectDir))
+	require.True(t, sawBuild, "a preset-less cfg on the launch path must rebuild")
+	require.Equal(t, "", selectionLine(), "...and that rebuild is to a bare image")
+
+	sawBuild = false
+	writePresetMarker()
+	require.NoError(t, EnsureForObserver(name, cfg, testProjectDir))
+	require.False(t, sawBuild,
+		"a compose-shaped cfg must not rebuild a preset image it was never able to ask for")
+	require.Equal(t, "claude-code", selectionLine(),
+		"the marker's selection must survive a compose command")
 }

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"bubble/internal/preset"
 )
 
 const VMWorkspaceDir = "workspace"
@@ -16,6 +18,9 @@ type Config struct {
 	SandboxDir     string
 	ContainerdUser string
 	DockerfilePath string
+	// Presets is the resolved --preset selection, in selection order. Nil is
+	// the bare default: no tool mounts, no installs (D-10).
+	Presets []preset.Preset
 }
 
 func BaseDir() (string, error) {
@@ -70,6 +75,14 @@ func (c Config) ComposeLogPath() string {
 
 func (c Config) BindingFilePath() string {
 	return filepath.Join(c.SandboxDir, "binding.json")
+}
+
+// Host-side sentinel gating the one-time notice that this project's agent
+// credentials in the shared VM moved to a per-project location (D-21). Kept on
+// the host so the notice needs no VM round-trip and no VM-side state, matching
+// how every other artifact path here is derived from SandboxDir.
+func (c Config) SharedCredentialsMarkerPath() string {
+	return filepath.Join(c.SandboxDir, "shared-credentials-namespaced")
 }
 
 func (c Config) OutputDir() string {

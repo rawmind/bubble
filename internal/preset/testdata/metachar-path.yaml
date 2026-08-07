@@ -1,0 +1,10 @@
+# A command substitution in a mount path. MountSet.ToScript()'s output runs as
+# `sudo sh -c` inside the VM, so this is the root-RCE case (T-19-01). Plan
+# 19-01's single-quote escaper is the other half of the mitigation; this
+# fixture pins the charset-allowlist half.
+name: metachar
+
+mounts:
+  - path: .claude/$(id > /tmp/pwned)
+    kind: dir
+    mode: "0700"

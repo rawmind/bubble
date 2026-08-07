@@ -1,0 +1,8 @@
+# `mounts:` is an empty list and `install:` is blank after trimming, so this
+# preset asks the sandbox for nothing at all. That is a preflight error, not a
+# no-op layer (PRESET-01/PRESET-02 `empty` edge).
+name: hollow
+
+mounts: []
+
+install: "   "

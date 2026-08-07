@@ -10,16 +10,7 @@ RUN useradd -m -s /bin/bash "$RUN_USER" \
   && echo "$RUN_USER ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/$RUN_USER" \
   && chmod 0440 "/etc/sudoers.d/$RUN_USER" \
   && chown -R "$RUN_USER":"$RUN_USER" "$(npm config get prefix)/lib/node_modules" "$(npm config get prefix)/bin" "$(npm config get prefix)/share" 2>/dev/null
-USER $RUN_USER
-RUN echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-ENV PATH="/home/$RUN_USER/.local/bin:$PATH"
-RUN curl -fsS https://cursor.com/install -o /tmp/cursor-install.sh \
-  && bash /tmp/cursor-install.sh \
-  && rm -f /tmp/cursor-install.sh
-RUN npm install -g @anthropic-ai/claude-code
-ENV BUBBLE_DIR="/home/$RUN_USER/bubble"
-RUN command -v claude && claude --version
-RUN command -v cursor-agent && cursor-agent --version
+{{.Layers}}ENV BUBBLE_DIR="/home/$RUN_USER/bubble"
 RUN git config --global --add safe.directory $BUBBLE_DIR
 RUN git config --global user.email "wanderer@bubble"
 RUN git config --global user.name "Bubble Wanderer"

@@ -1,0 +1,6 @@
+# No `name:`. A preset without an identity cannot be deduplicated, hashed into
+# the marker's selection line, or named in an error.
+mounts:
+  - path: .anon
+    kind: dir
+    mode: "0700"

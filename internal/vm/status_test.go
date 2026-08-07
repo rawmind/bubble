@@ -62,7 +62,7 @@ func TestImageMarkerIsCurrent_MissingMarkerIsNotCurrentNoError(t *testing.T) {
 	cfg, err := config.New("bubble-x-abc")
 	require.NoError(t, err)
 
-	current, err := ImageMarkerIsCurrent(cfg)
+	current, err := ImageMarkerIsCurrent("bubble-x-abc", cfg)
 	require.NoError(t, err)
 	require.False(t, current)
 }

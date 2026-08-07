@@ -12,6 +12,7 @@ import (
 	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/preflight"
+	"bubble/internal/preset"
 	"bubble/internal/vm"
 )
 
@@ -20,13 +21,18 @@ var newConfig = config.New
 var ensureVM = vm.Ensure
 var enterVMShell = vm.EnterShell
 var perProjectVMExists = vm.InstanceExists
+var resolvePresets = preset.Resolve
 
 var dockerfileFlag string
 var sharedFlag bool
 var networkFlag string
+var presetFlag []string
 
 func init() {
 	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
+	// Array-valued, never slice-valued: the slice variant comma-splits, which
+	// would silently mangle a value and make the marker's ", " join ambiguous.
+	shellCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset for this sandbox (repeatable; order is install order)")
 	shellCmd.Flags().BoolVar(&sharedFlag, "shared", false, "run this project inside the single global shared VM (bubble-shared) instead of a per-project VM")
 	shellCmd.Flags().StringVar(&networkFlag, "network", "", "attach the sandbox container to this CNI network (created if missing); overrides the auto-joined project network")
 }
@@ -102,8 +108,22 @@ the same sandbox.`,
 				return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, openErr)
 			}
 			probe.Close()
+			// This path is written verbatim as line 4 of the image-built marker,
+			// which markerLine reads back positionally. A macOS filename may
+			// contain a newline, and one here would shift every reader by a line
+			// — the same round-trip hazard the --preset preflight guards, through
+			// a different door.
+			if bad := preset.MarkerLineBreaker(resolved); bad != "" {
+				return fmt.Errorf("bubble: error: -f path %q contains %s; it would forge a line boundary in the image-built marker", resolved, bad)
+			}
 			cfg.DockerfilePath = resolved
 		}
+
+		presets, err := resolvePresets(cwd, presetFlag)
+		if err != nil {
+			return err
+		}
+		cfg.Presets = presets
 
 		if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
 			slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)

@@ -1,0 +1,9 @@
+# A newline in `name:` injects a Dockerfile instruction, defeating D-03's
+# "USER stays bubble's exclusively" (T-19-02). text/template performs no
+# Dockerfile-aware escaping, so the value must be rejected before rendering.
+name: "x\nUSER root"
+
+mounts:
+  - path: .inject
+    kind: dir
+    mode: "0700"

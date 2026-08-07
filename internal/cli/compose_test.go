@@ -35,9 +35,9 @@ func TestComposeDown_UnknownFlagRejected(t *testing.T) {
 }
 
 func TestComposeDown_VolumesFlagThreaded(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origDown, origResolve := checkPreflight, newConfig, ensureVM, composeDown, composeResolveFile
+	origPreflight, origNewConfig, origEnsure, origDown, origResolve := checkPreflight, newConfig, ensureVMObserving, composeDown, composeResolveFile
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeDown, composeResolveFile = origPreflight, origNewConfig, origEnsure, origDown, origResolve
+		checkPreflight, newConfig, ensureVMObserving, composeDown, composeResolveFile = origPreflight, origNewConfig, origEnsure, origDown, origResolve
 		composeFileFlag = ""
 		composeDownVolumes = false
 	})
@@ -50,7 +50,7 @@ func TestComposeDown_VolumesFlagThreaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var capturedRel string
 	var capturedDrop bool
@@ -77,9 +77,9 @@ func TestComposeLogs_ExcessPositionalRejected(t *testing.T) {
 }
 
 func TestComposeLogs_FollowTailServiceThreaded(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origLogs, origResolve := checkPreflight, newConfig, ensureVM, composeLogs, composeResolveFile
+	origPreflight, origNewConfig, origEnsure, origLogs, origResolve := checkPreflight, newConfig, ensureVMObserving, composeLogs, composeResolveFile
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeLogs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origLogs, origResolve
+		checkPreflight, newConfig, ensureVMObserving, composeLogs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origLogs, origResolve
 		composeFileFlag = ""
 		composeLogsFollow = false
 		composeLogsTail = 0
@@ -93,7 +93,7 @@ func TestComposeLogs_FollowTailServiceThreaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var capturedRel, capturedSvc string
 	var capturedFollow bool
@@ -115,9 +115,9 @@ func TestComposeLogs_FollowTailServiceThreaded(t *testing.T) {
 }
 
 func TestComposeLogs_DashFMeansFollowNotFile(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origLogs, origResolve := checkPreflight, newConfig, ensureVM, composeLogs, composeResolveFile
+	origPreflight, origNewConfig, origEnsure, origLogs, origResolve := checkPreflight, newConfig, ensureVMObserving, composeLogs, composeResolveFile
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeLogs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origLogs, origResolve
+		checkPreflight, newConfig, ensureVMObserving, composeLogs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origLogs, origResolve
 		composeFileFlag = ""
 		composeLogsFollow = false
 		composeLogsTail = 0
@@ -131,7 +131,7 @@ func TestComposeLogs_DashFMeansFollowNotFile(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var capturedFollow bool
 	composeLogs = func(vmName string, cfg config.Config, vmRelComposeFile, service string, follow bool, tail int) error {
@@ -160,9 +160,9 @@ func TestComposeRestart_ExcessPositionalRejected(t *testing.T) {
 }
 
 func TestComposeRestart_ServiceThreaded(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origRestart, origResolve := checkPreflight, newConfig, ensureVM, composeRestart, composeResolveFile
+	origPreflight, origNewConfig, origEnsure, origRestart, origResolve := checkPreflight, newConfig, ensureVMObserving, composeRestart, composeResolveFile
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeRestart, composeResolveFile = origPreflight, origNewConfig, origEnsure, origRestart, origResolve
+		checkPreflight, newConfig, ensureVMObserving, composeRestart, composeResolveFile = origPreflight, origNewConfig, origEnsure, origRestart, origResolve
 		composeFileFlag = ""
 	})
 
@@ -174,7 +174,7 @@ func TestComposeRestart_ServiceThreaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var capturedRel, capturedSvc string
 	composeRestart = func(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
@@ -190,9 +190,9 @@ func TestComposeRestart_ServiceThreaded(t *testing.T) {
 }
 
 func TestComposeRestart_NoServiceThreadsEmpty(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origRestart, origResolve := checkPreflight, newConfig, ensureVM, composeRestart, composeResolveFile
+	origPreflight, origNewConfig, origEnsure, origRestart, origResolve := checkPreflight, newConfig, ensureVMObserving, composeRestart, composeResolveFile
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeRestart, composeResolveFile = origPreflight, origNewConfig, origEnsure, origRestart, origResolve
+		checkPreflight, newConfig, ensureVMObserving, composeRestart, composeResolveFile = origPreflight, origNewConfig, origEnsure, origRestart, origResolve
 		composeFileFlag = ""
 	})
 
@@ -204,7 +204,7 @@ func TestComposeRestart_NoServiceThreadsEmpty(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var capturedSvc string
 	sentinel := "unset"
@@ -220,9 +220,9 @@ func TestComposeRestart_NoServiceThreadsEmpty(t *testing.T) {
 }
 
 func TestComposePs_Threaded(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origPs, origResolve := checkPreflight, newConfig, ensureVM, composePs, composeResolveFile
+	origPreflight, origNewConfig, origEnsure, origPs, origResolve := checkPreflight, newConfig, ensureVMObserving, composePs, composeResolveFile
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composePs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origPs, origResolve
+		checkPreflight, newConfig, ensureVMObserving, composePs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origPs, origResolve
 		composeFileFlag = ""
 	})
 
@@ -234,7 +234,7 @@ func TestComposePs_Threaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var capturedRel string
 	composePs = func(vmName string, cfg config.Config, vmRelComposeFile string) error {
@@ -248,9 +248,9 @@ func TestComposePs_Threaded(t *testing.T) {
 }
 
 func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origUp := checkPreflight, newConfig, ensureVM, composeUp
+	origPreflight, origNewConfig, origEnsure, origUp := checkPreflight, newConfig, ensureVMObserving, composeUp
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeUp = origPreflight, origNewConfig, origEnsure, origUp
+		checkPreflight, newConfig, ensureVMObserving, composeUp = origPreflight, origNewConfig, origEnsure, origUp
 		composeFileFlag = ""
 		composeUpNoSync = false
 	})
@@ -263,7 +263,7 @@ func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var capturedRel string
 	var capturedNoSync bool
@@ -280,9 +280,9 @@ func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 }
 
 func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices
+	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
+		checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
 		composeFileFlag = ""
 		composeUpNoSync = false
 	})
@@ -295,7 +295,7 @@ func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 	composeValidateServices = func(composeFilePath string, requested []string) error { return nil }
 
 	var capturedServices []string
@@ -310,9 +310,9 @@ func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
 }
 
 func TestComposeUp_NoServicesThreadsEmpty(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices
+	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
+		checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
 		composeFileFlag = ""
 		composeUpNoSync = false
 	})
@@ -325,7 +325,7 @@ func TestComposeUp_NoServicesThreadsEmpty(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 	composeValidateServices = func(composeFilePath string, requested []string) error { return nil }
 
 	var capturedServices []string
@@ -340,9 +340,9 @@ func TestComposeUp_NoServicesThreadsEmpty(t *testing.T) {
 }
 
 func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices
+	origPreflight, origNewConfig, origEnsure, origUp, origValidate := checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
+		checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
 		composeFileFlag = ""
 		composeUpNoSync = false
 	})
@@ -358,8 +358,8 @@ func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
 	composeValidateServices = func(composeFilePath string, requested []string) error {
 		return fmt.Errorf("bubble: error: no such service nope (available: api)")
 	}
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
-		t.Fatal("ensureVM must not be called when a service name fails validation (D-02)")
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("ensureVMObserving must not be called when a service name fails validation (D-02)")
 		return nil
 	}
 	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
@@ -373,9 +373,9 @@ func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
 }
 
 func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origUp := checkPreflight, newConfig, ensureVM, composeUp
+	origPreflight, origNewConfig, origEnsure, origUp := checkPreflight, newConfig, ensureVMObserving, composeUp
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composeUp = origPreflight, origNewConfig, origEnsure, origUp
+		checkPreflight, newConfig, ensureVMObserving, composeUp = origPreflight, origNewConfig, origEnsure, origUp
 		composeFileFlag = ""
 		composeUpNoSync = false
 	})
@@ -388,8 +388,8 @@ func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
-		t.Fatal("ensureVM must not be called when the compose preflight fails (D-04)")
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("ensureVMObserving must not be called when the compose preflight fails (D-04)")
 		return nil
 	}
 	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
@@ -413,10 +413,10 @@ func TestCompose_SharedBindingRoutesEverySubcommand(t *testing.T) {
 
 	for label, argv := range subcommands {
 		t.Run(label+" routes a shared-bound project to the shared VM", func(t *testing.T) {
-			origPreflight, origNewConfig, origEnsure, origResolve := checkPreflight, newConfig, ensureVM, composeResolveFile
+			origPreflight, origNewConfig, origEnsure, origResolve := checkPreflight, newConfig, ensureVMObserving, composeResolveFile
 			origUp, origDown, origLogs, origPs, origRestart := composeUp, composeDown, composeLogs, composePs, composeRestart
 			t.Cleanup(func() {
-				checkPreflight, newConfig, ensureVM, composeResolveFile = origPreflight, origNewConfig, origEnsure, origResolve
+				checkPreflight, newConfig, ensureVMObserving, composeResolveFile = origPreflight, origNewConfig, origEnsure, origResolve
 				composeUp, composeDown, composeLogs, composePs, composeRestart = origUp, origDown, origLogs, origPs, origRestart
 				composeFileFlag = ""
 			})
@@ -439,7 +439,7 @@ func TestCompose_SharedBindingRoutesEverySubcommand(t *testing.T) {
 			newConfig = config.New
 
 			var ensureVMName, seamVMName string
-			ensureVM = func(name string, cfg config.Config, projectDir string) error {
+			ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
 				ensureVMName = name
 				return nil
 			}
@@ -473,9 +473,9 @@ func TestCompose_SharedBindingRoutesEverySubcommand(t *testing.T) {
 }
 
 func TestCompose_PerProjectBindingReachesSeam(t *testing.T) {
-	origPreflight, origNewConfig, origEnsure, origPs, origResolve := checkPreflight, newConfig, ensureVM, composePs, composeResolveFile
+	origPreflight, origNewConfig, origEnsure, origPs, origResolve := checkPreflight, newConfig, ensureVMObserving, composePs, composeResolveFile
 	t.Cleanup(func() {
-		checkPreflight, newConfig, ensureVM, composePs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origPs, origResolve
+		checkPreflight, newConfig, ensureVMObserving, composePs, composeResolveFile = origPreflight, origNewConfig, origEnsure, origPs, origResolve
 		composeFileFlag = ""
 	})
 
@@ -497,7 +497,7 @@ func TestCompose_PerProjectBindingReachesSeam(t *testing.T) {
 	newConfig = config.New
 
 	var ensureVMName string
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
 		ensureVMName = name
 		return nil
 	}
