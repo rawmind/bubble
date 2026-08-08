@@ -254,7 +254,7 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 	psBAfter, err := runBubble(t, bin, projB, "compose", "ps")
 	require.NoError(t, err, "project B compose ps must still succeed after project A down: %s", psBAfter)
 	require.Contains(t, psBAfter, composeRunningStatus,
-		"D-06: a compose down on project A must leave project B's coexisting stack running: %s", psBAfter)
+		"a compose down on project A must leave project B's coexisting stack running: %s", psBAfter)
 
 	psAAfter, _ := runBubble(t, bin, projA, "compose", "ps")
 	require.NotContains(t, psAAfter, composeRunningStatus,

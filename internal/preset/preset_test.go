@@ -46,7 +46,7 @@ func TestBuiltinClaudeCode_Decodes(t *testing.T) {
 	require.Equal(t, 0o600, mode1)
 
 	for _, m := range p.Mounts {
-		require.False(t, strings.HasPrefix(m.Path, "/"), "mount paths are home-relative (D-33), got %q", m.Path)
+		require.False(t, strings.HasPrefix(m.Path, "/"), "mount paths are home-relative, got %q", m.Path)
 		require.NotContains(t, m.Path, "$", "mount paths must not carry shell variables, got %q", m.Path)
 	}
 }
@@ -124,7 +124,7 @@ func TestLoad_Rejects(t *testing.T) {
 		{
 			file:    "unknown-field.yaml",
 			wants:   []string{"bubble: error:", "mount"},
-			comment: "a typo'd key must be an error, not a silently ignored field (D-24)",
+			comment: "a typo'd key must be an error, not a silently ignored field",
 		},
 		{
 			file:    "missing-name.yaml",
@@ -154,22 +154,22 @@ func TestLoad_Rejects(t *testing.T) {
 		{
 			file:    "newline-name.yaml",
 			wants:   []string{"bubble: error:", "name"},
-			comment: "a newline in name: injects a Dockerfile instruction (T-19-02)",
+			comment: "a newline in name: injects a Dockerfile instruction",
 		},
 		{
 			file:    "absolute-path.yaml",
 			wants:   []string{"bubble: error:", "/home/wanderer/.claude"},
-			comment: "the schema is home-relative; an absolute path is how a host path would be smuggled in (T-19-05)",
+			comment: "the schema is home-relative; an absolute path is how a host path would be smuggled in",
 		},
 		{
 			file:    "dotdot-path.yaml",
 			wants:   []string{"bubble: error:", ".."},
-			comment: "a .. segment escapes the run user's home (T-19-03)",
+			comment: "a .. segment escapes the run user's home",
 		},
 		{
 			file:    "metachar-path.yaml",
 			wants:   []string{"bubble: error:", "$(id"},
-			comment: "a command substitution in a path is root RCE in the VM (T-19-01)",
+			comment: "a command substitution in a path is root RCE in the VM",
 		},
 		{
 			file:    "nfd-path.yaml",
@@ -211,17 +211,17 @@ func TestMountPathSafety(t *testing.T) {
 		path string
 		why  string
 	}{
-		{"/home/wanderer/.claude", "absolute — the schema is home-relative (D-33)"},
+		{"/home/wanderer/.claude", "absolute — the schema is home-relative"},
 		{"/etc/passwd", "absolute, and outside the home entirely"},
-		{"../../etc/passwd", ".. escapes the home (T-19-03)"},
+		{"../../etc/passwd", ".. escapes the home"},
 		{".claude/../../../etc", ".. buried mid-path still escapes"},
 		{"..", "bare .. is the shortest escape"},
 		{".", "does not name anything under the home"},
 		{"", "an empty mount path is a preflight error"},
-		{".claude/$(id)", "command substitution → root RCE via sudo sh -c (T-19-01)"},
-		{".claude/`id`", "backtick substitution → root RCE (T-19-01)"},
+		{".claude/$(id)", "command substitution → root RCE via sudo sh -c"},
+		{".claude/`id`", "backtick substitution → root RCE"},
 		{".claude;rm -rf /", "command separator"},
-		{".claude\nUSER root", "newline → Dockerfile instruction injection (T-19-02)"},
+		{".claude\nUSER root", "newline → Dockerfile instruction injection"},
 		{".claude with space", "whitespace would word-split in the generated script"},
 		{".claude'; id; '", "single quote — the escaper's own delimiter"},
 		{".claude$HOME", "shell variable expansion"},
@@ -327,7 +327,7 @@ func TestBuiltins(t *testing.T) {
 			require.NoError(t, err, "every built-in must survive the strict decoder")
 			require.Equal(t, name, p.Name, "a built-in's name: must equal its filename stem")
 			require.NoError(t, Validate(p, "wanderer"),
-				"a built-in must pass the identical validator a user file passes (D-01)")
+				"a built-in must pass the identical validator a user file passes")
 		})
 	}
 }
@@ -352,11 +352,11 @@ func TestBuiltinCursorAgent_Decodes(t *testing.T) {
 	}
 
 	require.Equal(t, []string{".local/bin"}, p.Path,
-		"the cursor installer drops its binary in ~/.local/bin; without this entry the tool is installed but unreachable (D-02)")
+		"the cursor installer drops its binary in ~/.local/bin; without this entry the tool is installed but unreachable")
 }
 
 func TestBuiltins_ReproduceLegacyHardcodedBehavior(t *testing.T) {
-	const drift = "the two built-ins no longer reproduce the pre-phase hardcoded sandbox — D-27 promised `--preset claude-code --preset cursor-agent` is exactly the old behavior"
+	const drift = "the two built-ins no longer reproduce the pre-phase hardcoded sandbox — promised `--preset claude-code --preset cursor-agent` is exactly the old behavior"
 
 	claude, err := LoadBuiltin("claude-code")
 	require.NoError(t, err)
@@ -404,7 +404,7 @@ func TestBuiltins_ReproduceLegacyHardcodedBehavior(t *testing.T) {
 func TestResolve_EmptySelection(t *testing.T) {
 	got, err := Resolve(t.TempDir(), nil)
 	require.NoError(t, err)
-	require.Nil(t, got, "no --preset at all is a bare sandbox, not an error (D-10)")
+	require.Nil(t, got, "no --preset at all is a bare sandbox, not an error")
 
 	got, err = Resolve(t.TempDir(), []string{})
 	require.NoError(t, err)
@@ -468,7 +468,7 @@ func TestResolve_FileGoesThroughTheSameValidator(t *testing.T) {
 		[]byte("name: evil\nmounts:\n  - path: .x/$(id)\n    kind: dir\n    mode: \"0700\"\n"), 0o600))
 
 	_, err := Resolve(cwd, []string{"./evil.yaml"})
-	require.Error(t, err, "a user file is untrusted input and must not get a weaker check than a built-in (D-01)")
+	require.Error(t, err, "a user file is untrusted input and must not get a weaker check than a built-in")
 	require.Contains(t, err.Error(), "bubble: error:")
 	require.Contains(t, err.Error(), "$(id)")
 }
@@ -488,7 +488,7 @@ func TestResolve_DuplicateIdentity(t *testing.T) {
 	t.Run("a file impersonating a built-in names both arguments", func(t *testing.T) {
 		dup := fixture(t, "dup-claude-code.yaml")
 		_, err := Resolve(cwd, []string{"claude-code", dup})
-		require.Error(t, err, "identity is the decoded name: field, not the CLI argument string (D-11, T-19-13)")
+		require.Error(t, err, "identity is the decoded name: field, not the CLI argument string")
 		require.Contains(t, err.Error(), "bubble: error:")
 		require.Contains(t, err.Error(), "claude-code")
 		require.Contains(t, err.Error(), dup, "the error must name the file that collided")

@@ -93,7 +93,7 @@ func TestExportFlagComposition_MergeWithoutApply(t *testing.T) {
 	capture := swapExportSeams(t)
 
 	_, err := execRoot(t, []string{"export", "--merge"})
-	require.Error(t, err, "--merge is only valid together with --apply (D-06b/D-13)")
+	require.Error(t, err, "--merge is only valid together with --apply")
 	require.False(t, capture.called, "a rejected composition must never dispatch to exportChanges")
 }
 
@@ -116,5 +116,5 @@ func TestExport_ValidApplyDispatches(t *testing.T) {
 
 func TestExport_UnknownFlagRejected(t *testing.T) {
 	_, err := execRoot(t, []string{"export", "--nope"})
-	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough (D-06)")
+	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough")
 }

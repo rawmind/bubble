@@ -192,7 +192,7 @@ func TestIntegration_SharedPresetNamespacing(t *testing.T) {
 		`printf 'from-B\n' > "$HOME/.claude/` + markerB + `" && ` + writeBCmd,
 	}, "\n"))
 	require.Contains(t, outB1, isolatedWant,
-		"project B must NOT see project A's credential marker — cross-project credential bleed (T-19-08): %s", outB1)
+		"project B must NOT see project A's credential marker — cross-project credential bleed: %s", outB1)
 	require.Contains(t, outB1, writeBWant, "project B must be able to write into its own credential directory: %s", outB1)
 	require.Contains(t, outB1, "bubble: warning:",
 		"project B's first namespaced shared launch must emit the one-time re-login notice: %s", outB1)

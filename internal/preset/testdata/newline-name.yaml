@@ -1,6 +1,4 @@
-# A newline in `name:` injects a Dockerfile instruction, defeating D-03's
-# "USER stays bubble's exclusively" (T-19-02). text/template performs no
-# Dockerfile-aware escaping, so the value must be rejected before rendering.
+# A newline in `name:` injects a Dockerfile instruction
 name: "x\nUSER root"
 
 mounts:

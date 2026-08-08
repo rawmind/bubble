@@ -26,12 +26,12 @@ func TestComposeCmd_RegisteredOnRoot(t *testing.T) {
 
 func TestComposeUp_UnknownFlagRejected(t *testing.T) {
 	_, err := execRoot(t, []string{"compose", "up", "--nope"})
-	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough (D-06)")
+	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough")
 }
 
 func TestComposeDown_UnknownFlagRejected(t *testing.T) {
 	_, err := execRoot(t, []string{"compose", "down", "--nope"})
-	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough (D-06)")
+	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough")
 }
 
 func TestComposeDown_VolumesFlagThreaded(t *testing.T) {
@@ -151,7 +151,7 @@ func TestComposePs_PositionalRejected(t *testing.T) {
 
 func TestComposePs_UnknownFlagRejected(t *testing.T) {
 	_, err := execRoot(t, []string{"compose", "ps", "--anything"})
-	require.Error(t, err, "ps exposes no flags beyond --file — unknown flags rejected (D-06)")
+	require.Error(t, err, "ps exposes no flags beyond --file — unknown flags rejected")
 }
 
 func TestComposeRestart_ExcessPositionalRejected(t *testing.T) {
@@ -305,7 +305,7 @@ func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
 	}
 
 	_, err := execRoot(t, []string{"compose", "up", "--file", "compose.yml", "web", "api"})
-	require.NoError(t, err, "compose up with trailing service positionals must not be arity-rejected (D-01)")
+	require.NoError(t, err, "compose up with trailing service positionals must not be arity-rejected")
 	require.Equal(t, []string{"web", "api"}, capturedServices, "the trailing service names must thread through to the composeUp seam")
 }
 
@@ -363,13 +363,13 @@ func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
 		return nil
 	}
 	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
-		t.Fatal("composeUp must not be called when a service name fails validation (D-02)")
+		t.Fatal("composeUp must not be called when a service name fails validation")
 		return nil
 	}
 
 	_, err := execRoot(t, []string{"compose", "up", "nope"})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "no such service nope", "an unknown service name must fail fast before any VM work (D-02)")
+	require.Contains(t, err.Error(), "no such service nope", "an unknown service name must fail fast before any VM work")
 }
 
 func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
@@ -389,11 +389,11 @@ func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
 	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
-		t.Fatal("ensureVMObserving must not be called when the compose preflight fails (D-04)")
+		t.Fatal("ensureVMObserving must not be called when the compose preflight fails")
 		return nil
 	}
 	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
-		t.Fatal("composeUp must not be called when the compose preflight fails (D-04)")
+		t.Fatal("composeUp must not be called when the compose preflight fails")
 		return nil
 	}
 

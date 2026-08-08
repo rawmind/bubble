@@ -373,7 +373,7 @@ func TestBuildImage_TwoStage(t *testing.T) {
 
 	stageTwo := string(copied[stageTwoDockerfileName])
 	require.True(t, strings.HasPrefix(stageTwo, "FROM "+baseTag+"\nUSER "+cfg.ContainerdUser+"\n"),
-		"stage 2 must re-assert the run user immediately after the FROM even though stage 1 ended on USER root (D-15)")
+		"stage 2 must re-assert the run user immediately after the FROM even though stage 1 ended on USER root")
 
 	require.Len(t, builds, 2)
 	stageOneBuild := strings.Join(builds[0], " ")

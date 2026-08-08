@@ -112,7 +112,7 @@ func TestStatusCmd_PresetsLine(t *testing.T) {
 	require.Less(t, i, labelIndex(t, lines, "Own session live:"), "and precedes Own session live:")
 
 	joined := strings.Join(lines, "\n")
-	require.Equal(t, 1, strings.Count(joined, "Presets:"), "exactly one readout line, no per-preset detail block (D-06/D-08)")
+	require.Equal(t, 1, strings.Count(joined, "Presets:"), "exactly one readout line, no per-preset detail block")
 }
 
 func TestStatusCmd_PresetsLineEmptyPrintsNone(t *testing.T) {

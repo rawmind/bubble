@@ -227,7 +227,7 @@ func TestRender_StageTwoUserBeforePresetRuns(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	require.Equal(t, "FROM bubble-agent-base", lines[0], "stage 2 starts at the stage-1 image")
 	require.Equal(t, "USER wanderer", lines[1],
-		"USER <run-user> must come immediately after the FROM, before the hoisted PATH and every preset layer (D-15)")
+		"USER <run-user> must come immediately after the FROM, before the hoisted PATH and every preset layer")
 
 	userIdx := lineIndex(t, out, "USER wanderer")
 	require.Less(t, userIdx, lineIndex(t, out, "RUN sh -eu /tmp/00-alpha.install.sh"))

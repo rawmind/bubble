@@ -1,8 +1,4 @@
 # A genuinely decomposed (NFD) Unicode path: ".cafe" followed by U+0301
-# COMBINING ACUTE ACCENT (bytes cc 81), i.e. real multi-byte input rather
-# than an ASCII stand-in. The ASCII charset allowlist runs BEFORE any path
-# reasoning, so no normalization form can later produce a segment the
-# containment check did not already see (PRESET-02/PRESET-04 encoding edges).
 name: nfd
 
 mounts:

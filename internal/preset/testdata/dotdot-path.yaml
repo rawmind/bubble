@@ -1,4 +1,4 @@
-# A `..` segment escaping the run user's home (T-19-03).
+# A `..` segment escaping the run user's home.
 name: dotdot
 
 mounts:

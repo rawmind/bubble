@@ -1,6 +1,6 @@
-# An absolute mount path. The schema is home-relative (D-33) — bubble owns the
+# An absolute mount path. The schema is home-relative— bubble owns the
 # /home/<run-user>/ prefix — so an absolute path is rejected outright. This is
-# also what makes a host path structurally inexpressible (D-18, T-19-05).
+# also what makes a host path structurally inexpressible.
 name: absolute
 
 mounts:

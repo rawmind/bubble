@@ -204,7 +204,7 @@ func TestShellCmd_PresetSelectionReachesConfigInOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"beta", "alpha"}, resolverSaw,
-		"--preset must not comma-split and must preserve CLI order (D-11/D-31)")
+		"--preset must not comma-split and must preserve CLI order")
 	require.Len(t, captured, 2)
 	require.Equal(t, "beta", captured[0].Name, "selection order is layer order, not sorted order")
 	require.Equal(t, "alpha", captured[1].Name)
@@ -234,7 +234,7 @@ func TestShellCmd_NoPresetLeavesSelectionEmpty(t *testing.T) {
 	_, err := execRoot(t, []string{"shell"})
 	require.NoError(t, err)
 	require.True(t, sawConfig)
-	require.Empty(t, captured, "no --preset means the bare default: nothing selected (D-10)")
+	require.Empty(t, captured, "no --preset means the bare default: nothing selected")
 }
 
 func presetShellHarness(t *testing.T, onEnsure func(cfg config.Config)) {
@@ -288,7 +288,7 @@ func TestShellCmd_PresetPathResolvesRelativeToCwd(t *testing.T) {
 	require.Len(t, captured, 1)
 	require.Equal(t, "my-agent", captured[0].Name)
 	require.Equal(t, filepath.Join(cwd, "my-agent.yaml"), captured[0].SourceRef(),
-		"a user preset resolves against cwd exactly as -f resolves a Dockerfile (D-05), and its provenance is the absolute path")
+		"a user preset resolves against cwd exactly as -f resolves a Dockerfile, and its provenance is the absolute path")
 	require.Equal(t, minimalPresetBody, string(captured[0].SourceBytes()),
 		"the hash and the marker read the exact file bytes, never a re-marshal")
 }
@@ -318,7 +318,7 @@ func TestShellCmd_PresetUserFileGoesThroughTheSameValidator(t *testing.T) {
 	writePreset(t, tmp, "evil.yaml", "name: evil\nmounts:\n  - path: .x/$(id > /tmp/pwned)\n    kind: dir\n    mode: \"0700\"\n")
 
 	_, err := execRoot(t, []string{"shell", "--preset", "./evil.yaml"})
-	require.Error(t, err, "opening the user-file door must not open a weaker door (D-01)")
+	require.Error(t, err, "opening the user-file door must not open a weaker door")
 	require.Contains(t, err.Error(), "bubble: error:")
 	require.Contains(t, err.Error(), "$(id > /tmp/pwned)", "the error must name the offending path")
 	require.NoFileExists(t, "/tmp/pwned", "nothing in a rejected preset may execute anywhere")
@@ -345,7 +345,7 @@ func TestShellCmd_DuplicatePreset(t *testing.T) {
 		writePreset(t, tmp, "vendored.yaml", "name: claude-code\ninstall: |\n  echo not the real one\n")
 
 		_, err := execRoot(t, []string{"shell", "--preset", "claude-code", "--preset", "./vendored.yaml"})
-		require.Error(t, err, "identity is the decoded name:, not the argument string — a vendored file must not shadow a built-in (D-11, T-19-13)")
+		require.Error(t, err, "identity is the decoded name:, not the argument string — a vendored file must not shadow a built-in")
 		require.Contains(t, err.Error(), "claude-code")
 		require.Contains(t, err.Error(), "vendored.yaml", "the error must name both arguments")
 	})
@@ -383,7 +383,7 @@ func TestShellCmd_PresetSelectionOrderPreserved(t *testing.T) {
 	t.Run("cursor then claude", func(t *testing.T) {
 		require.Equal(t, []string{"cursor-agent", "claude-code"},
 			run(t, "--preset", "cursor-agent", "--preset", "claude-code"),
-			"selection order is layer order, never sorted order (D-11)")
+			"selection order is layer order, never sorted order")
 	})
 
 	t.Run("claude then cursor", func(t *testing.T) {
@@ -402,7 +402,7 @@ func TestShellCmd_PresetRejectsComma(t *testing.T) {
 	writePreset(t, tmp, "my,agent.yaml", minimalPresetBody)
 
 	_, err := execRoot(t, []string{"shell", "--preset", "./my,agent.yaml"})
-	require.Error(t, err, "the marker joins the selection with \", \" and bubble status splits it back out (D-31)")
+	require.Error(t, err, "the marker joins the selection with \", \" and bubble status splits it back out")
 	require.Contains(t, err.Error(), "comma")
 	require.Contains(t, err.Error(), "./my,agent.yaml", "the error must name the argument")
 }
@@ -420,7 +420,7 @@ func TestShellCmd_BarePresetlessShellHasEmptySelection(t *testing.T) {
 	_, err := execRoot(t, []string{"shell"})
 	require.NoError(t, err)
 	require.True(t, sawConfig, "a bare shell must still reach ensureVM")
-	require.Empty(t, captured, "no --preset at all is a bare sandbox, not an error (D-10)")
+	require.Empty(t, captured, "no --preset at all is a bare sandbox, not an error")
 }
 
 func TestShellCmd_BadDockerfilePathErrorsBeforeEnsure(t *testing.T) {
@@ -736,7 +736,7 @@ func TestShellFlaglessWithSharedBindingRefuses(t *testing.T) {
 		return nil
 	}
 	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error {
-		t.Fatal("enterVMShell must not be called when a shared-bound project is run flagless (D-06)")
+		t.Fatal("enterVMShell must not be called when a shared-bound project is run flagless")
 		return nil
 	}
 
@@ -920,11 +920,11 @@ func TestDestroyFlaglessSharedOnlyProjectDestroysNothing(t *testing.T) {
 	newConfig = config.New
 	perProjectVMExists = func(name string) (bool, error) { return false, nil }
 	destroyVM = func(name string) error {
-		t.Fatal("a flagless destroy on a shared-only project must destroy nothing (D-09)")
+		t.Fatal("a flagless destroy on a shared-only project must destroy nothing")
 		return nil
 	}
 	destroyShared = func(confirmed bool) error {
-		t.Fatal("a flagless destroy must never invoke DestroyShared (D-09)")
+		t.Fatal("a flagless destroy must never invoke DestroyShared")
 		return nil
 	}
 

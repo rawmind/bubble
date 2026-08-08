@@ -93,7 +93,7 @@ func TestComposeUp_CallOrderImageSyncNetworkCompose(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"image", "sync", "net", "compose"}, order,
-		"ensureShellImage must precede SyncWorkspace must precede EnsureNetwork must precede compose up (Pitfall 2 + D-08)")
+		"ensureShellImage must precede SyncWorkspace must precede EnsureNetwork must precede compose up")
 }
 
 func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
@@ -120,7 +120,7 @@ func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
 		"up", "-d",
 	}
 	require.Equal(t, expected, composeArgs,
-		"-p must be composeProjectNameFor(cfg.Name), never a bare directory basename (D-11)")
+		"-p must be composeProjectNameFor(cfg.Name), never a bare directory basename")
 }
 
 func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
@@ -147,7 +147,7 @@ func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
 		"up", "-d", "web", "api",
 	}
 	require.Equal(t, expected, composeArgs,
-		"named services must be appended as trailing operands after `up -d`, in the given order (D-01)")
+		"named services must be appended as trailing operands after `up -d`, in the given order")
 }
 
 func TestComposeUp_NoSyncSkipsWorkspaceRsync(t *testing.T) {
@@ -296,7 +296,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 		require.Contains(t, msg, SharedVMName,
 			"a shared-bound stale bridge must reference the shared VM by name")
 		require.NotContains(t, msg, "destroy",
-			"a shared-bound stale bridge must never steer the user at the whole-VM destroy command (D-05)")
+			"a shared-bound stale bridge must never steer the user at the whole-VM destroy command")
 	})
 
 	t.Run("per-project mode keeps the bubble destroy escape hatch", func(t *testing.T) {
@@ -310,7 +310,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 		err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", true, nil)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "bubble destroy",
-			"the per-project stale-bridge remediation must keep naming bubble destroy (D-05)")
+			"the per-project stale-bridge remediation must keep naming bubble destroy")
 		require.Contains(t, err.Error(), "ip link delete "+bridgeInterfaceFor(networkNameFor(cfg.Name)),
 			"per-project users must also get the targeted, non-destructive command")
 	})
@@ -564,8 +564,8 @@ func TestComposeDown_DefaultArgvOmitsVolumes(t *testing.T) {
 		"down",
 	}
 	require.Equal(t, expected, captured,
-		"default down must pin -p/-f like up and end with a bare `down` (D-09/D-11)")
-	require.NotContains(t, captured, "-v", "default down must preserve named volumes (D-09)")
+		"default down must pin -p/-f like up and end with a bare `down`")
+	require.NotContains(t, captured, "-v", "default down must preserve named volumes")
 }
 
 func TestComposeDown_VolumesFlagAppendsV(t *testing.T) {
@@ -579,7 +579,7 @@ func TestComposeDown_VolumesFlagAppendsV(t *testing.T) {
 
 	require.NoError(t, ComposeDown(cfg.Name, cfg, t.TempDir(), "compose.yaml", true))
 
-	require.Equal(t, "-v", captured[len(captured)-1], "--volumes must append -v as the final argv element (D-06)")
+	require.Equal(t, "-v", captured[len(captured)-1], "--volumes must append -v as the final argv element")
 	require.Equal(t, "down", captured[len(captured)-2], "-v must immediately follow down")
 }
 
@@ -798,7 +798,7 @@ func TestComposePs_ArgvPinsProjectAndFileNoExtraFlags(t *testing.T) {
 		"ps",
 	}
 	require.Equal(t, expected, captured,
-		"ps must pin -p/-f/--project-directory and carry no flag beyond them (D-06)")
+		"ps must pin -p/-f/--project-directory and carry no flag beyond them")
 }
 
 func TestComposePs_SurfacesExecErrorHostSide(t *testing.T) {
@@ -942,7 +942,7 @@ func TestValidateComposeServices_Contract(t *testing.T) {
 
 	err := ValidateComposeServices(file, []string{"nope"})
 	require.EqualError(t, err, "bubble: error: no such service nope (available: api, web)",
-		"an unknown service must fail with the D-02 contract naming the sorted available set")
+		"an unknown service must fail with the contract naming the sorted available set")
 }
 
 func TestValidateComposeServices_RejectsFirstUnknownInOrder(t *testing.T) {
@@ -1037,7 +1037,7 @@ func TestDesiredHostPorts_NarrowsToClosureWhenServicesGiven(t *testing.T) {
 	got, err := desiredHostPorts(file, []string{"web"})
 	require.NoError(t, err)
 	require.Equal(t, []int{8080, 9090}, got,
-		"only web's depends_on closure ports must be preflighted when service names are given (D-04)")
+		"only web's depends_on closure ports must be preflighted when service names are given")
 
 	all, err := desiredHostPorts(file, nil)
 	require.NoError(t, err)
@@ -1057,7 +1057,7 @@ func TestPreflightSharedPortCollision_IgnoresNonStartedServicePort(t *testing.T)
 	}
 
 	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, composePath, []string{"web"}),
-		"a sibling holding the port of a NON-started service must not be a false conflict when only web is launched (D-04)")
+		"a sibling holding the port of a NON-started service must not be a false conflict when only web is launched")
 }
 
 func TestPreflightSharedPortCollision_FullFileScanStillRefuses(t *testing.T) {
@@ -1213,7 +1213,7 @@ func TestResolveComposeFile_PrecedenceAndAmbiguity(t *testing.T) {
 
 		got, err := resolveComposeFile(cwd, "")
 		require.NoError(t, err)
-		require.Equal(t, filepath.Join(cwd, "compose.yaml"), got, "compose.yaml has highest precedence (D-01)")
+		require.Equal(t, filepath.Join(cwd, "compose.yaml"), got, "compose.yaml has highest precedence")
 	})
 
 	t.Run("compose.yaml AND compose.yml is the sole ambiguity error naming both", func(t *testing.T) {
@@ -1236,7 +1236,7 @@ func TestResolveComposeFile_PrecedenceAndAmbiguity(t *testing.T) {
 
 		got, err := resolveComposeFile(cwd, "pick.yml")
 		require.NoError(t, err)
-		require.Equal(t, explicit, got, "-f overrides everything, including the ambiguity error (D-02/D-03)")
+		require.Equal(t, explicit, got, "-f overrides everything, including the ambiguity error")
 	})
 }
 
@@ -1352,5 +1352,5 @@ func TestComposePreflight_NeverInvokesRunShellExec(t *testing.T) {
 
 	err := runComposePreflight(cwd, composePath)
 	require.Error(t, err)
-	require.False(t, invoked, "preflight must run host-side before any VM work — no runShellExec (D-04)")
+	require.False(t, invoked, "preflight must run host-side before any VM work — no runShellExec")
 }
