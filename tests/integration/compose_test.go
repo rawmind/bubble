@@ -162,7 +162,7 @@ func TestIntegration_ComposeSelectiveLaunch(t *testing.T) {
 	require.Contains(t, ps, "web",
 		"selective launch must start the named `web` service: %s", ps)
 	require.Contains(t, ps, "api",
-		"selective launch must start web's depends_on `api` (nerdctl default closure, D-03): %s", ps)
+		"selective launch must start web's depends_on `api` (nerdctl default closure): %s", ps)
 	require.NotContains(t, ps, "db",
 		"selective launch must NOT start the unrelated standalone `db` service (proves nerdctl honors [SERVICE...], A1/A2): %s", ps)
 }
@@ -236,14 +236,14 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 	t.Logf("project C shared bind transcript: %s", strings.TrimSpace(bindC))
 	clash, clashErr := runBubbleTimeout(t, bin, projC, shellTimeout, "compose", "up")
 	require.Error(t, clashErr,
-		"D-04: project C publishing host port 8080 (already held by project A) must be refused before nerdctl compose up: %s", clash)
+		"project C publishing host port 8080 (already held by project A) must be refused before nerdctl compose up: %s", clash)
 	require.Contains(t, clash, "8080",
-		"D-04: the collision refusal must name the conflicting host port: %s", clash)
+		"the collision refusal must name the conflicting host port: %s", clash)
 	require.Contains(t, clash, projAStack,
-		"D-04: the collision refusal must name the sibling stack (project A's compose project) holding the port: %s", clash)
+		"the collision refusal must name the sibling stack (project A's compose project) holding the port: %s", clash)
 
 	nerdctlPs := enterSharedShell(t, bin, projA, "sudo nerdctl ps --format '{{json .}}' || true")
-	t.Logf("shared-VM `nerdctl ps --format '{{json .}}'` field shape (pins D-04 A1/A2 for plan 14-02):\n%s", nerdctlPs)
+	t.Logf("shared-VM `nerdctl ps --format '{{json .}}'` field shape:\n%s", nerdctlPs)
 
 	networks := enterSharedShell(t, bin, projA, "sudo nerdctl network ls || true")
 	t.Logf("shared-VM `nerdctl network ls` (expect distinct %s and %s):\n%s", netA, netB, networks)
@@ -254,7 +254,7 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 	psBAfter, err := runBubble(t, bin, projB, "compose", "ps")
 	require.NoError(t, err, "project B compose ps must still succeed after project A down: %s", psBAfter)
 	require.Contains(t, psBAfter, composeRunningStatus,
-		"D-06: a compose down on project A must leave project B's coexisting stack running: %s", psBAfter)
+		"a compose down on project A must leave project B's coexisting stack running: %s", psBAfter)
 
 	psAAfter, _ := runBubble(t, bin, projA, "compose", "ps")
 	require.NotContains(t, psAAfter, composeRunningStatus,

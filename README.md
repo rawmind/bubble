@@ -4,13 +4,19 @@
 
 `bubble` is a macOS-only Go CLI that spins up isolated AI agent sandboxes using a
 Lima VM with gVisor (`runsc`) containers. It rsyncs your current project into the
-sandbox and drops you into a shell where Claude Code is ready to run. Credentials
-live inside the VM (never synced from your host) and persist across sessions once
-you `claude login` inside a session — and **zero changes land on your host until
-you explicitly export a patch.**
+sandbox and drops you into a shell. You choose which agent tooling gets installed
+with `--preset` (see [Tool presets](#tool-presets)). Credentials live inside the VM
+(never synced from your host) and persist across sessions once you `claude login`
+inside a session — and **zero changes land on your host until you explicitly export
+a patch.**
 
-One command — `bubble shell` — gets you a fully isolated, credential-ready AI
-agent environment for any project on your machine.
+One command — `bubble shell --preset claude-code` — gets you a fully isolated,
+credential-ready AI agent environment for any project on your machine.
+
+> **Upgrading from a pre-preset bubble?** A bare `bubble shell` now builds a sandbox
+> with **no** agent tooling. Run `bubble shell --preset claude-code --preset
+> cursor-agent` to get the old behavior back. This is intentional — see
+> [The bare default and the upgrade break](#the-bare-default-and-the-upgrade-break).
 
 ---
 
@@ -34,11 +40,15 @@ Every layer nests inside the previous one:
 ### Credentials are VM-native
 
 bubble uses a **VM-native credential model**. The agent's credential files
-(`~/.claude` / `~/.claude.json`) exist **only inside the Lima VM**. They are created
-empty by first-run provisioning and are **never synced from — or mounted from — your
-host**. Every container bind-mounts them read-write, so once you authenticate **once**
-with `claude login` inside a `bubble shell` session, that login persists for the
-lifetime of the VM across every future container spun from it.
+(`~/.claude` / `~/.claude.json` for the `claude-code` preset) exist **only inside the
+Lima VM**. They are created empty when the sandbox launches, from the mount list the
+selected presets declare, and are **never synced from — or mounted from — your host**.
+Every container bind-mounts them read-write, so once you authenticate **once** with
+`claude login` inside a `bubble shell` session, that login persists for the lifetime of
+the VM across every future container spun from it.
+
+A sandbox launched with no `--preset` declares no credential paths at all, so it has
+none to persist.
 
 This means your host's own Claude credentials are never exposed to the sandboxed
 agent — the sandbox has its own.
@@ -159,12 +169,16 @@ container shell. The sandbox is named deterministically from the directory's abs
 path, so re-running `bubble shell` from the same project resumes the same sandbox.
 
 ```
-bubble shell                       # per-project sandbox (default)
+bubble shell                       # per-project sandbox, no agent tooling (default)
+bubble shell --preset claude-code  # install a tool preset into the sandbox image
 bubble shell --shared              # run inside the single global shared VM
 bubble shell --network mynet       # attach the container to a specific CNI network
 bubble shell -f ./Dockerfile.dev   # build the sandbox image from a custom Dockerfile
 ```
 
+- `--preset <name|path>` selects the agent tooling installed into the image
+  (repeatable; order is install order). **With no `--preset` the sandbox is bare** —
+  see [Tool presets](#tool-presets).
 - `--shared` runs the project inside the single global shared VM (`bubble-shared`)
   instead of a per-project VM. If a per-project VM for this directory still exists,
   bubble **warns** that it is consuming resources (remove it with `bubble destroy`).
@@ -174,7 +188,8 @@ bubble shell -f ./Dockerfile.dev   # build the sandbox image from a custom Docke
   overriding the auto-joined per-project network.
 - `-f, --file <Dockerfile>` builds the sandbox image from your Dockerfile instead of
   the embedded default. The path is validated: it must exist, not be a directory, and
-  be readable.
+  be readable. Combined with `--preset`, your file is built first and unmodified, then
+  the preset layers are added over it.
 
 ### `bubble export`
 
@@ -250,6 +265,174 @@ Per-subcommand flags:
 > **`-f` gotcha — read carefully.** On `up` and `down`, `-f` means `--file`
 > (the compose file). On `logs`, `-f` means `--follow`, and `--file` has **no** short
 > form there. Same letter, different meaning per subcommand.
+
+---
+
+## Tool presets
+
+A **preset** is a named, declarative bundle of two things: the credential/config paths
+a tool needs persisted inside the VM, and the shell that installs that tool into the
+sandbox image. Nothing is installed unless you ask for it.
+
+### Selecting a preset
+
+```
+bubble shell --preset claude-code                      # a built-in, by name
+bubble shell --preset claude-code --preset cursor-agent # repeatable; order is install order
+bubble shell --preset ./my-tool.yaml                    # a user preset, by cwd-relative path
+```
+
+- `--preset` is **repeatable**, and the order you give is the order the installs are
+  layered into the image.
+- A bare name (`claude-code`) selects a **built-in**. Anything path-shaped
+  (`./x.yaml`, `presets/x.yaml`, an absolute path) selects a **file**, resolved
+  relative to your current directory.
+- Identity is the preset's own `name:` field, not the argument you typed. Selecting
+  the same preset twice — or a local file that declares `name: claude-code` alongside
+  the built-in of that name — is an **error**, not a silent shadow.
+- A `--preset` value may not contain a comma (`bubble status` round-trips the
+  selection through a comma-joined marker line).
+
+Changing the selection changes the image: bubble notices on the next `bubble shell`
+and rebuilds.
+
+### The bare default and the upgrade break
+
+**With no `--preset`, a sandbox gets no credential mounts and no tool installs.** It is
+a bare development container: git, curl, ripgrep, node, a shell.
+
+This is a **deliberate behavioral break**, and it is not silent about it:
+
+- After upgrading, **every existing sandbox rebuilds** on its next `bubble shell` — the
+  image marker version changed, so even an otherwise-unchanged sandbox rebuilds once.
+- It rebuilds to a **bare** image. `claude` and `cursor-agent` will be **gone** until
+  you name them.
+- A launch that drops presets from a sandbox that had them **warns before the rebuild
+  starts**: it names what the current image was built with and prints the `--preset`
+  flags to re-run with, so you can interrupt with Ctrl-C and keep your tooling. The
+  warning does not block — your credentials are not deleted, they stay in the VM and
+  come back as soon as you select the preset again.
+
+To restore the pre-upgrade behavior exactly:
+
+```
+bubble shell --preset claude-code --preset cursor-agent
+```
+
+**Pass that on every launch.** Your `--preset` selection is **not** remembered across
+launches. A `bubble shell` with no `--preset` is a request for a *bare* sandbox and
+bubble honours it literally: the marker reads stale, the image rebuilds without your
+tools, and `claude`/`cursor-agent` are gone again until you name them.
+
+The marker records the selection so `bubble status` can report what the current image
+was built from — not so you can omit the flags. Put the full command in a shell alias or
+a project script.
+
+**`bubble compose` is exempt, and so is `bubble status`.** Neither has a `--preset`
+flag, so neither could ever be *told* a selection — and neither reads that silence as a
+request for a bare image. They ask the marker what the sandbox was actually built from
+and go from there. A `bubble compose up` against a preset sandbox will not rebuild it
+and will not erase its selection. (Compose still rebuilds when the image is genuinely
+out of date, for instance after a bubble upgrade.)
+
+### The schema
+
+The two built-ins are the worked examples — they use the **exact same schema** as a
+user-authored file, so read them rather than trusting a paraphrase:
+
+- [`internal/preset/builtin/claude-code.yaml`](internal/preset/builtin/claude-code.yaml)
+  — mounts only, no `path:` entries.
+- [`internal/preset/builtin/cursor-agent.yaml`](internal/preset/builtin/cursor-agent.yaml)
+  — mounts plus a `path:` entry, because its installer drops a binary somewhere not
+  already on `PATH`.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | yes | Preset identity. `[a-z0-9][a-z0-9-]{0,31}`. Compared as exact bytes — `Claude-Code` is not `claude-code`. |
+| `mounts` | one of `mounts`/`install` | List of paths persisted in the VM and bind-mounted into the container. |
+| `mounts[].path` | yes | **Home-relative** path, e.g. `.claude` or `.config/cursor`. Two selected presets may not claim the same path. |
+| `mounts[].kind` | yes | `dir` or `file`. Nothing else. |
+| `mounts[].mode` | yes | Octal permissions as a **quoted** string, e.g. `"0700"`. Quoted so `0700` cannot be read as decimal. Values above `0777` are rejected — setuid, setgid and sticky are not file permissions and have no business on a credential path. Applied on every launch, so tightening a mode takes effect on existing sandboxes too. |
+| `mounts[].init` | no | Initial contents, `kind: file` only. Written only if the file does not already exist. |
+| `path` | no | Entries appended to the image `PATH`, home-relative. Flattened across presets in selection order, first-wins. |
+| `install` | one of `mounts`/`install` | Shell run at image build time to install the tool. |
+| `verify` | no | Shell run at image build time to prove the install worked. A non-zero exit **fails the build**. |
+
+**Every preset-authored path is home-relative, and that is not a convenience — it is
+the isolation guarantee.** bubble owns the `/home/<run-user>/` prefix; a preset writes
+`.claude`, never `/home/wanderer/.claude` and never `/Users/you/.claude`. There is no
+syntax for naming a host path, and an absolute path or a `..` segment is rejected.
+Host files are **never live-mounted** into a bubble sandbox — your project is rsynced
+in as a copy, and presets do not weaken that.
+
+Paths are also restricted to plain ASCII `[A-Za-z0-9._/-]` (plus `_`), because they are
+interpolated into a provisioning script that runs as root inside the VM.
+
+### Presets are code — only run presets you trust
+
+> **A preset's `install:` and `verify:` are arbitrary shell.** They execute at **image
+> build time, inside the VM, as the non-root run user**. bubble does not inspect,
+> sandbox, or sanitize them; only the build can judge them.
+>
+> **Only run presets you trust.** This is the same trust level as `bubble shell -f`
+> with someone else's Dockerfile — you are running their code.
+
+A related note: **build output is logged.** If a preset's install echoes a token or key,
+that secret lands in `build.log`. The file is mode `0600` under your own
+`~/.config/bubble/sandboxes/<name>/`, but it is on disk in plaintext.
+
+### When a preset fails
+
+- **Malformed, unknown, duplicated, or path-escaping** — rejected **before the VM is
+  touched**. All faults in a preset are reported at once, not one per retry.
+  ("Duplicated" here means the same preset named twice.)
+- **Two selected presets claiming the same `mounts[].path`** — also rejected before the
+  VM is touched. Each path may be claimed once per selection; otherwise whichever
+  preset happened to be emitted last would silently win the mode and the seed content.
+  One preset listing the same path twice is rejected for the same reason.
+- **A path whose `kind` changed since the sandbox was built** — caught inside the VM,
+  by name. Selecting a preset that wants `.x` as a file on a sandbox where an earlier
+  preset created `.x` as a directory cannot be reconciled automatically; bubble says
+  which path and which kind, and you remove it or drop the preset.
+- **A failing `install:` or `verify:`** — the build fails, no image marker is written,
+  and **no sandbox launches**. bubble never hands you a half-provisioned sandbox with
+  some tools installed and others silently missing.
+- Wherever a build failed, the pointer is the same:
+  `~/.config/bubble/sandboxes/<name>/build.log`.
+
+### Composition
+
+**With `-f` (custom Dockerfile).** `bubble shell -f ./My.Dockerfile --preset claude-code`
+builds in two stages: your Dockerfile is built **first, byte-for-byte unmodified**, and
+checked against the run contract (the run user exists and owns a writable home). Only
+then are the preset layers added on top, as the run user. If your Dockerfile ends on
+`USER root`, preset artifacts are still owned by the run user, not root.
+
+`-f` **alone**, with no `--preset`, is unchanged: a single raw build of exactly your
+file, as it has always been.
+
+**With `--shared`.** Inside the shared VM each project stores its agent credentials in
+its **own** per-project location, so no project can read another's. The container-side
+path is identical for every project, so the agent finds its config where it expects.
+
+The first `--shared` launch after upgrading prints a one-time notice explaining that
+**you will be asked to log in once for this project**, even if another project in the
+shared VM is already logged in. That is expected, not a failure. The old pooled
+credential directories from before this change are left in place and untouched — no
+migration copies them forward. They go away with `bubble destroy --shared`.
+
+### Inspecting what you have
+
+```
+bubble status     # includes a "Presets:" line
+```
+
+`Presets:` names what the current image was actually built from, or `none` for a bare
+sandbox. It reads the image marker, so it tells you what is *in the image*, not what
+you typed most recently.
+
+There is deliberately **no catalog command**. To learn what a built-in does, read its
+YAML — that is what makes built-ins useful as worked examples in the first place.
 
 ---
 
@@ -338,9 +521,17 @@ which is macOS-native.
   the directory's absolute path, so each directory maps to exactly one sandbox.
 - **Unsigned binary.** The v1 binary is unsigned; you clear Gatekeeper with
   `xattr -d com.apple.quarantine <binary>` (see Installation).
-- **Claude Code only — Cursor Agent dropped.** As of the current scope, only Claude
-  Code is installed in the sandbox image. The `~/.cursor` VM-native mount still exists
-  in code but has no CLI to populate it.
+- **No tooling by default.** A sandbox with no `--preset` has no agent installed and no
+  credential mounts. Two built-in presets ship (`claude-code`, `cursor-agent`); anything
+  else you write yourself. See [Tool presets](#tool-presets).
+- **A preset is code you are trusting.** `install:`/`verify:` are arbitrary shell run at
+  image build time inside the VM. bubble does not inspect them.
+- **No preset catalog command.** To see what a built-in does, read its YAML under
+  `internal/preset/builtin/`.
+- **Shared-VM credentials do not pool.** Each project in `bubble-shared` keeps its own
+  agent credentials, so each project logs in once. Pooled credential directories from
+  before this change are abandoned in place, not migrated; `bubble destroy --shared`
+  removes them.
 - **Stale-bridge friction on shared-VM compose.** After a previous `compose down`, a
   stale CNI bridge can block recreating the project network. bubble tells you exactly
   how to clear it (run `bubble compose down` for the project, or

@@ -34,7 +34,6 @@ itself failed (for example, limactl is unavailable).`,
 		}
 
 		currentVM := currentFleetVM()
-
 		fleet, err := listBubbleVMs()
 		if err != nil {
 			return err
@@ -55,10 +54,10 @@ itself failed (for example, limactl is unavailable).`,
 			sizing := fmt.Sprintf("%s CPU / %s", orUnknown(f.CPUs), orUnknown(f.Memory))
 			fmt.Fprintf(w, "%s%s\t%s\t%s\t%s\n",
 				marker,
-				sanitizeField(f.Name),
-				sanitizeField(f.Mode),
-				sanitizeField(f.State),
-				sanitizeField(sizing))
+				sanitizeInline(f.Name),
+				sanitizeInline(f.Mode),
+				sanitizeInline(f.State),
+				sanitizeInline(sizing))
 
 			if f.State != "running" {
 				continue
@@ -96,7 +95,7 @@ func renderContainerTree(w io.Writer, rows []vm.ContainerRow) {
 	sort.Strings(projects)
 
 	for _, project := range projects {
-		fmt.Fprintf(w, "    %s\n", sanitizeField(project))
+		fmt.Fprintf(w, "    %s\n", sanitizeInline(project))
 		for _, r := range byProject[project] {
 			label := r.Service
 			if label == "" {
@@ -120,10 +119,10 @@ func writeChildRow(w io.Writer, label string, r vm.ContainerRow) {
 		ports = "-"
 	}
 	fmt.Fprintf(w, "      %s\t%s\t%s\t%s\n",
-		sanitizeField(label),
-		sanitizeField(r.Image),
-		sanitizeField(r.Status),
-		sanitizeField(ports))
+		sanitizeInline(label),
+		sanitizeInline(r.Image),
+		sanitizeInline(r.Status),
+		sanitizeInline(ports))
 }
 
 func currentFleetVM() string {
@@ -147,8 +146,4 @@ func currentFleetVM() string {
 		return vm.SharedVMName
 	}
 	return name
-}
-
-func sanitizeField(s string) string {
-	return string(sanitizeConsole([]byte(s)))
 }

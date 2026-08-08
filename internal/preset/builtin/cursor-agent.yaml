@@ -1,0 +1,30 @@
+# Cursor Agent CLI.
+#
+# This file is a built-in preset. It uses exactly the same schema as a
+# user-authored preset file, so it doubles as a worked example.
+#
+# Paths are home-relative: bubble prefixes /home/<run-user>/ itself, and a
+# preset can never name a host path.
+name: cursor-agent
+
+mounts:
+  - path: .cursor
+    kind: dir
+    mode: "0700"
+  - path: .config/cursor
+    kind: dir
+    mode: "0700"
+
+# The installer drops cursor-agent into the run user's local bin directory.
+# Without the entry below the tool is installed but unreachable — the
+# pre-preset image spent a .bashrc append and an ENV PATH line on exactly this.
+path:
+  - .local/bin
+
+install: |
+  curl -fsS https://cursor.com/install -o /tmp/cursor-install.sh
+  bash /tmp/cursor-install.sh
+  rm -f /tmp/cursor-install.sh
+
+verify: |
+  command -v cursor-agent && cursor-agent --version

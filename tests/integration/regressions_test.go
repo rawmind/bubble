@@ -52,18 +52,25 @@ func TestIntegration_RealSandbox(t *testing.T) {
 
 	t.Run("CredentialPersistence_ClaudeJSONSurvivesAcrossSessions", func(t *testing.T) {
 		wroteCmd, wroteWant := okSignal("WROTECRED")
-		wrote := enterShell(t, bin, proj,
-			`printf '{"oauthAccount":{"marker":"BUBBLECRED42"}}' > ~/.claude.json && `+wroteCmd)
+		wrote := enterShellWithArgs(t, bin, proj,
+			`printf '{"oauthAccount":{"marker":"BUBBLECRED42"}}' > ~/.claude.json && `+wroteCmd,
+			"--preset", "claude-code")
 		require.Contains(t, wrote, wroteWant,
 			"writing ~/.claude.json inside the sandbox must succeed: %s", wrote)
 
 		okCmd, okWant := okSignal("CREDPERSISTED")
 		badCmd, badWant := okSignal("CREDLOST")
-		read := enterShell(t, bin, proj,
-			`grep -q BUBBLECRED42 ~/.claude.json && `+okCmd+` || `+badCmd)
+		read := enterShellWithArgs(t, bin, proj,
+			`grep -q BUBBLECRED42 ~/.claude.json && `+okCmd+` || `+badCmd,
+			"--preset", "claude-code")
 		require.Contains(t, read, okWant,
 			"~/.claude.json (Claude Code's oauthAccount identity) must persist into a new session — reproduces: %s", read)
 		require.NotContains(t, read, badWant, read)
+
+		gone := enterShell(t, bin, proj,
+			`[ -e ~/.claude.json ] && `+okCmd+` || `+badCmd)
+		require.Contains(t, gone, badWant,
+			"a bare relaunch declares no credential paths, so ~/.claude.json must NOT be mounted into it: %s", gone)
 	})
 
 	t.Run("Export_InSandboxCommitExportsAndIsIdempotent", func(t *testing.T) {

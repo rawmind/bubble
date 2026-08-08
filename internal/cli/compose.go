@@ -22,6 +22,7 @@ var composePs = vm.ComposePs
 var composeRestart = vm.ComposeRestart
 var composeResolveFile = vm.ResolveComposeFile
 var composePreflight = vm.RunComposePreflight
+var ensureVMObserving = vm.EnsureForObserver
 
 var composeFileFlag string
 var composeUpNoSync bool
@@ -144,7 +145,7 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := ensureVM(vmName, cfg, cwd); err != nil {
+	if err := ensureVMObserving(vmName, cfg, cwd); err != nil {
 		return err
 	}
 
@@ -190,7 +191,7 @@ func runComposeDown(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := ensureVM(vmName, cfg, cwd); err != nil {
+	if err := ensureVMObserving(vmName, cfg, cwd); err != nil {
 		return err
 	}
 
@@ -241,7 +242,7 @@ func runComposeLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := ensureVM(vmName, cfg, cwd); err != nil {
+	if err := ensureVMObserving(vmName, cfg, cwd); err != nil {
 		return err
 	}
 
@@ -287,7 +288,7 @@ func runComposePs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := ensureVM(vmName, cfg, cwd); err != nil {
+	if err := ensureVMObserving(vmName, cfg, cwd); err != nil {
 		return err
 	}
 
@@ -338,7 +339,7 @@ func runComposeRestart(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := ensureVM(vmName, cfg, cwd); err != nil {
+	if err := ensureVMObserving(vmName, cfg, cwd); err != nil {
 		return err
 	}
 

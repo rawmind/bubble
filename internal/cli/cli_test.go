@@ -15,6 +15,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/preset"
 	"bubble/internal/vm"
 )
 
@@ -137,6 +138,289 @@ func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
 	_, err := execRoot(t, []string{"shell"})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "attach failed")
+}
+
+func resetShellFlags(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		dockerfileFlag = ""
+		presetFlag = nil
+	})
+}
+
+func TestShellCmd_PresetResolvesBeforeEnsure(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+	})
+	resetShellFlags(t)
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		t.Fatal("ensureVM must not be called when the --preset selection is invalid")
+		return nil
+	}
+	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error { return nil }
+
+	_, err := execRoot(t, []string{"shell", "--preset", "definitely-not-a-preset"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown preset")
+	require.Contains(t, err.Error(), "claude-code", "the error must name the available built-ins")
+}
+
+func TestShellCmd_PresetSelectionReachesConfigInOrder(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter, origResolve := checkPreflight, newConfig, ensureVM, enterVMShell, resolvePresets
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell, resolvePresets = origPreflight, origNewConfig, origEnsure, origEnter, origResolve
+	})
+	resetShellFlags(t)
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+
+	var resolverSaw []string
+	resolvePresets = func(cwd string, args []string) ([]preset.Preset, error) {
+		resolverSaw = append([]string(nil), args...)
+		out := make([]preset.Preset, 0, len(args))
+		for _, a := range args {
+			out = append(out, preset.New(a, nil, nil, "echo "+a, "", a, []byte("name: "+a+"\n")))
+		}
+		return out, nil
+	}
+
+	var captured []preset.Preset
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		captured = cfg.Presets
+		return nil
+	}
+	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error { return nil }
+
+	_, err := execRoot(t, []string{"shell", "--preset", "beta", "--preset", "alpha"})
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"beta", "alpha"}, resolverSaw,
+		"--preset must not comma-split and must preserve CLI order")
+	require.Len(t, captured, 2)
+	require.Equal(t, "beta", captured[0].Name, "selection order is layer order, not sorted order")
+	require.Equal(t, "alpha", captured[1].Name)
+}
+
+func TestShellCmd_NoPresetLeavesSelectionEmpty(t *testing.T) {
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+	})
+	resetShellFlags(t)
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+
+	var captured []preset.Preset
+	sawConfig := false
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		captured = cfg.Presets
+		sawConfig = true
+		return nil
+	}
+	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error { return nil }
+
+	_, err := execRoot(t, []string{"shell"})
+	require.NoError(t, err)
+	require.True(t, sawConfig)
+	require.Empty(t, captured, "no --preset means the bare default: nothing selected")
+}
+
+func presetShellHarness(t *testing.T, onEnsure func(cfg config.Config)) {
+	t.Helper()
+
+	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
+	t.Cleanup(func() {
+		checkPreflight, newConfig, ensureVM, enterVMShell = origPreflight, origNewConfig, origEnsure, origEnter
+	})
+	resetShellFlags(t)
+
+	t.Setenv("HOME", t.TempDir())
+
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+		if onEnsure == nil {
+			t.Fatal("ensureVM must not be called: preset resolution must fail host-side, before the first limactl call (SC-5)")
+		}
+		onEnsure(cfg)
+		return nil
+	}
+	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error { return nil }
+}
+
+func writePreset(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	full := filepath.Join(dir, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+	require.NoError(t, os.WriteFile(full, []byte(body), 0o600))
+	return full
+}
+
+const minimalPresetBody = "name: my-agent\nmounts:\n  - path: .my-agent\n    kind: dir\n    mode: \"0700\"\n"
+
+func TestShellCmd_PresetPathResolvesRelativeToCwd(t *testing.T) {
+	presetFlag = nil
+	tmp := t.TempDir()
+
+	var captured []preset.Preset
+	presetShellHarness(t, func(cfg config.Config) { captured = cfg.Presets })
+
+	t.Chdir(tmp)
+	writePreset(t, tmp, "my-agent.yaml", minimalPresetBody)
+
+	_, err := execRoot(t, []string{"shell", "--preset", "./my-agent.yaml"})
+	require.NoError(t, err)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	require.Len(t, captured, 1)
+	require.Equal(t, "my-agent", captured[0].Name)
+	require.Equal(t, filepath.Join(cwd, "my-agent.yaml"), captured[0].SourceRef(),
+		"a user preset resolves against cwd exactly as -f resolves a Dockerfile, and its provenance is the absolute path")
+	require.Equal(t, minimalPresetBody, string(captured[0].SourceBytes()),
+		"the hash and the marker read the exact file bytes, never a re-marshal")
+}
+
+func TestShellCmd_PresetBuiltinByName(t *testing.T) {
+	presetFlag = nil
+
+	var captured []preset.Preset
+	presetShellHarness(t, func(cfg config.Config) { captured = cfg.Presets })
+
+	_, err := execRoot(t, []string{"shell", "--preset", "claude-code"})
+	require.NoError(t, err)
+
+	require.Len(t, captured, 1)
+	require.Equal(t, "claude-code", captured[0].Name)
+	require.Equal(t, "claude-code", captured[0].SourceRef(),
+		"a built-in's provenance is the bare name — the marker records what the user typed")
+}
+
+func TestShellCmd_PresetUserFileGoesThroughTheSameValidator(t *testing.T) {
+	presetFlag = nil
+	tmp := t.TempDir()
+
+	presetShellHarness(t, nil)
+
+	t.Chdir(tmp)
+	writePreset(t, tmp, "evil.yaml", "name: evil\nmounts:\n  - path: .x/$(id > /tmp/pwned)\n    kind: dir\n    mode: \"0700\"\n")
+
+	_, err := execRoot(t, []string{"shell", "--preset", "./evil.yaml"})
+	require.Error(t, err, "opening the user-file door must not open a weaker door")
+	require.Contains(t, err.Error(), "bubble: error:")
+	require.Contains(t, err.Error(), "$(id > /tmp/pwned)", "the error must name the offending path")
+	require.NoFileExists(t, "/tmp/pwned", "nothing in a rejected preset may execute anywhere")
+}
+
+func TestShellCmd_DuplicatePreset(t *testing.T) {
+	t.Run("a repeated built-in", func(t *testing.T) {
+		presetFlag = nil
+		presetShellHarness(t, nil)
+
+		_, err := execRoot(t, []string{"shell", "--preset", "claude-code", "--preset", "claude-code"})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "bubble: error:")
+		require.Contains(t, err.Error(), "argument 1")
+		require.Contains(t, err.Error(), "argument 2")
+	})
+
+	t.Run("a file whose name: collides with a built-in", func(t *testing.T) {
+		presetFlag = nil
+		tmp := t.TempDir()
+		presetShellHarness(t, nil)
+
+		t.Chdir(tmp)
+		writePreset(t, tmp, "vendored.yaml", "name: claude-code\ninstall: |\n  echo not the real one\n")
+
+		_, err := execRoot(t, []string{"shell", "--preset", "claude-code", "--preset", "./vendored.yaml"})
+		require.Error(t, err, "identity is the decoded name:, not the argument string — a vendored file must not shadow a built-in")
+		require.Contains(t, err.Error(), "claude-code")
+		require.Contains(t, err.Error(), "vendored.yaml", "the error must name both arguments")
+	})
+}
+
+func TestShellCmd_UnknownPresetErrorsBeforeEnsure(t *testing.T) {
+	presetFlag = nil
+	presetShellHarness(t, nil)
+
+	_, err := execRoot(t, []string{"shell", "--preset", "definitely-not-a-preset"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown preset")
+	require.Contains(t, err.Error(), "claude-code", "the error must list the available built-ins")
+	require.Contains(t, err.Error(), "cursor-agent")
+}
+
+func TestShellCmd_PresetSelectionOrderPreserved(t *testing.T) {
+	run := func(t *testing.T, args ...string) []string {
+		t.Helper()
+		presetFlag = nil
+
+		var captured []preset.Preset
+		presetShellHarness(t, func(cfg config.Config) { captured = cfg.Presets })
+
+		_, err := execRoot(t, append([]string{"shell"}, args...))
+		require.NoError(t, err)
+
+		names := make([]string, 0, len(captured))
+		for _, p := range captured {
+			names = append(names, p.Name)
+		}
+		return names
+	}
+
+	t.Run("cursor then claude", func(t *testing.T) {
+		require.Equal(t, []string{"cursor-agent", "claude-code"},
+			run(t, "--preset", "cursor-agent", "--preset", "claude-code"),
+			"selection order is layer order, never sorted order")
+	})
+
+	t.Run("claude then cursor", func(t *testing.T) {
+		require.Equal(t, []string{"claude-code", "cursor-agent"},
+			run(t, "--preset", "claude-code", "--preset", "cursor-agent"),
+			"reversing the invocation reverses the selection")
+	})
+}
+
+func TestShellCmd_PresetRejectsComma(t *testing.T) {
+	presetFlag = nil
+	tmp := t.TempDir()
+	presetShellHarness(t, nil)
+
+	t.Chdir(tmp)
+	writePreset(t, tmp, "my,agent.yaml", minimalPresetBody)
+
+	_, err := execRoot(t, []string{"shell", "--preset", "./my,agent.yaml"})
+	require.Error(t, err, "the marker joins the selection with \", \" and bubble status splits it back out")
+	require.Contains(t, err.Error(), "comma")
+	require.Contains(t, err.Error(), "./my,agent.yaml", "the error must name the argument")
+}
+
+func TestShellCmd_BarePresetlessShellHasEmptySelection(t *testing.T) {
+	presetFlag = nil
+
+	sawConfig := false
+	var captured []preset.Preset
+	presetShellHarness(t, func(cfg config.Config) {
+		captured = cfg.Presets
+		sawConfig = true
+	})
+
+	_, err := execRoot(t, []string{"shell"})
+	require.NoError(t, err)
+	require.True(t, sawConfig, "a bare shell must still reach ensureVM")
+	require.Empty(t, captured, "no --preset at all is a bare sandbox, not an error")
 }
 
 func TestShellCmd_BadDockerfilePathErrorsBeforeEnsure(t *testing.T) {
@@ -452,7 +736,7 @@ func TestShellFlaglessWithSharedBindingRefuses(t *testing.T) {
 		return nil
 	}
 	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error {
-		t.Fatal("enterVMShell must not be called when a shared-bound project is run flagless (D-06)")
+		t.Fatal("enterVMShell must not be called when a shared-bound project is run flagless")
 		return nil
 	}
 
@@ -636,11 +920,11 @@ func TestDestroyFlaglessSharedOnlyProjectDestroysNothing(t *testing.T) {
 	newConfig = config.New
 	perProjectVMExists = func(name string) (bool, error) { return false, nil }
 	destroyVM = func(name string) error {
-		t.Fatal("a flagless destroy on a shared-only project must destroy nothing (D-09)")
+		t.Fatal("a flagless destroy on a shared-only project must destroy nothing")
 		return nil
 	}
 	destroyShared = func(confirmed bool) error {
-		t.Fatal("a flagless destroy must never invoke DestroyShared (D-09)")
+		t.Fatal("a flagless destroy must never invoke DestroyShared")
 		return nil
 	}
 
@@ -675,7 +959,7 @@ func TestStatus_NonRunningExitsZeroAndSkipsInVMSeams(t *testing.T) {
 				t.Fatal("isProvisioned must not be called when the VM is not running")
 				return false, nil
 			}
-			imageMarkerCur = func(cfg config.Config) (bool, error) {
+			imageMarkerCur = func(_ string, cfg config.Config) (bool, error) {
 				t.Fatal("imageMarkerCur must not be called when the VM is not running")
 				return false, nil
 			}
@@ -702,7 +986,7 @@ func TestStatus_RunningExitsZero(t *testing.T) {
 	listLiveSessions = func(vmName string) ([]string, error) { return nil, nil }
 	imageExists = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
 	isProvisioned = func(name string) (bool, error) { return true, nil }
-	imageMarkerCur = func(cfg config.Config) (bool, error) { return true, nil }
+	imageMarkerCur = func(_ string, cfg config.Config) (bool, error) { return true, nil }
 
 	out, err := execRoot(t, []string{"status"})
 	require.NoError(t, err)
@@ -730,7 +1014,7 @@ func TestStatus_NetworkLine(t *testing.T) {
 		listLiveSessions = func(vmName string) ([]string, error) { return nil, nil }
 		imageExists = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
 		isProvisioned = func(name string) (bool, error) { return true, nil }
-		imageMarkerCur = func(cfg config.Config) (bool, error) { return true, nil }
+		imageMarkerCur = func(_ string, cfg config.Config) (bool, error) { return true, nil }
 		netExists = func(vmName, networkName string) (bool, error) { return true, nil }
 
 		out, err := execRoot(t, []string{"status"})
@@ -755,7 +1039,7 @@ func TestStatus_NetworkLine(t *testing.T) {
 		listLiveSessions = func(vmName string) ([]string, error) { return nil, nil }
 		imageExists = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
 		isProvisioned = func(name string) (bool, error) { return true, nil }
-		imageMarkerCur = func(cfg config.Config) (bool, error) { return true, nil }
+		imageMarkerCur = func(_ string, cfg config.Config) (bool, error) { return true, nil }
 		netExists = func(vmName, networkName string) (bool, error) { return false, nil }
 
 		out, err := execRoot(t, []string{"status"})
@@ -778,7 +1062,7 @@ func TestStatus_NetworkLine(t *testing.T) {
 		listLiveSessions = func(vmName string) ([]string, error) { return nil, nil }
 		imageExists = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
 		isProvisioned = func(name string) (bool, error) { return true, nil }
-		imageMarkerCur = func(cfg config.Config) (bool, error) { return true, nil }
+		imageMarkerCur = func(_ string, cfg config.Config) (bool, error) { return true, nil }
 		netExists = func(vmName, networkName string) (bool, error) { return false, errors.New("inspect failed") }
 
 		out, err := execRoot(t, []string{"status"})
@@ -886,7 +1170,7 @@ func TestStatus_SharedSessionCountAndOwnContainer(t *testing.T) {
 	perProjectVMExists = func(name string) (bool, error) { return false, nil }
 	inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "running"}, nil }
 	isProvisioned = func(name string) (bool, error) { return false, nil }
-	imageMarkerCur = func(cfg config.Config) (bool, error) { return false, nil }
+	imageMarkerCur = func(_ string, cfg config.Config) (bool, error) { return false, nil }
 	imageExists = func(vmName string, cfg config.Config) (bool, error) { return false, nil }
 	listLiveSessions = func(vmName string) ([]string, error) { return []string{name, "bubble-other-0000000000000000"}, nil }
 
@@ -992,7 +1276,7 @@ func TestStatus_LogContainerTailOnlyWhenRunning(t *testing.T) {
 		perProjectVMExists = func(name string) (bool, error) { return false, nil }
 		inspectVM = func(vmName string) (vm.Instance, error) { return vm.Instance{State: "running"}, nil }
 		isProvisioned = func(name string) (bool, error) { return true, nil }
-		imageMarkerCur = func(cfg config.Config) (bool, error) { return true, nil }
+		imageMarkerCur = func(_ string, cfg config.Config) (bool, error) { return true, nil }
 		imageExists = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
 		listLiveSessions = func(vmName string) ([]string, error) { return nil, nil }
 		sessionContainerLogs = func(vmName, sessionLabel string) ([]byte, error) { return []byte("CONTAINER_TAIL_MARKER\n"), nil }

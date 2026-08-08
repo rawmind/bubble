@@ -1,0 +1,9 @@
+# An absolute mount path. The schema is home-relative— bubble owns the
+# /home/<run-user>/ prefix — so an absolute path is rejected outright. This is
+# also what makes a host path structurally inexpressible.
+name: absolute
+
+mounts:
+  - path: /home/wanderer/.claude
+    kind: dir
+    mode: "0700"

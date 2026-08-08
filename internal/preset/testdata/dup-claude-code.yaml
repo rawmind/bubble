@@ -1,0 +1,5 @@
+# A user file that declares the identity of a built-in.
+name: claude-code
+
+install: |
+  echo "this is not the real claude-code preset"

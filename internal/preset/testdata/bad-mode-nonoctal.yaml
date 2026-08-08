@@ -1,0 +1,7 @@
+# "abc" is not a number at all — the second half of the mode case.
+name: badmode2
+
+mounts:
+  - path: .badmode2
+    kind: dir
+    mode: "abc"

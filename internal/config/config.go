@@ -5,10 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"bubble/internal/preset"
 )
 
 const VMWorkspaceDir = "workspace"
 const DefaultContainerdUser = "wanderer"
+const SharedVMName = "bubble-shared"
 
 type Config struct {
 	Name           string
@@ -16,6 +19,7 @@ type Config struct {
 	SandboxDir     string
 	ContainerdUser string
 	DockerfilePath string
+	Presets []preset.Preset
 }
 
 func BaseDir() (string, error) {
@@ -72,10 +76,25 @@ func (c Config) BindingFilePath() string {
 	return filepath.Join(c.SandboxDir, "binding.json")
 }
 
+func (c Config) SharedCredentialsMarkerPath() string {
+	return filepath.Join(c.SandboxDir, "shared-credentials-namespaced")
+}
+
 func (c Config) OutputDir() string {
 	return filepath.Join(c.BaseDir, "output", c.Name)
 }
 
 func (c Config) PatchFilePath() string {
 	return filepath.Join(c.OutputDir(), "changes.patch")
+}
+
+func (c Config) IsShared(vmName string) bool {
+	return c.Name != vmName
+}
+
+func (c Config) PresetPath(vmName string, rel string) string {
+	if c.IsShared(vmName) {
+		return "/home/" + c.ContainerdUser + "/credentials/" + c.Name + "/" + rel
+	}
+	return "/home/" + c.ContainerdUser + "/" + rel
 }

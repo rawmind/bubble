@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -52,11 +54,11 @@ func TestPrintLogs_BuildLog(t *testing.T) {
 func stubStatusCompose(t *testing.T, state string, containers func(string) ([]vm.ContainerRow, error), net func(string, string) (bool, error)) {
 	t.Helper()
 
-	origPre, origNewCfg, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet, origCont :=
-		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists, listVMContainers
+	origPre, origNewCfg, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet, origCont, origSel :=
+		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists, listVMContainers, imageMarkerSelection
 	t.Cleanup(func() {
-		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists, listVMContainers =
-			origPre, origNewCfg, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet, origCont
+		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists, listVMContainers, imageMarkerSelection =
+			origPre, origNewCfg, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet, origCont, origSel
 	})
 
 	t.Setenv("HOME", t.TempDir())
@@ -68,9 +70,178 @@ func stubStatusCompose(t *testing.T, state string, containers func(string) ([]vm
 	listLiveSessions = func(string) ([]string, error) { return nil, nil }
 	imageExists = func(string, config.Config) (bool, error) { return true, nil }
 	isProvisioned = func(string) (bool, error) { return true, nil }
-	imageMarkerCur = func(config.Config) (bool, error) { return true, nil }
+	imageMarkerCur = func(string, config.Config) (bool, error) { return true, nil }
+	imageMarkerSelection = func(config.Config) (string, error) { return "", nil }
 	netExists = net
 	listVMContainers = containers
+}
+
+func noCompose(string) ([]vm.ContainerRow, error) { return nil, nil }
+func noNetwork(string, string) (bool, error)      { return false, nil }
+
+func statusLines(t *testing.T) []string {
+	t.Helper()
+	out, err := execRoot(t, []string{"status"})
+	require.NoError(t, err)
+	return strings.Split(strings.TrimRight(out, "\n"), "\n")
+}
+
+func labelIndex(t *testing.T, lines []string, label string) int {
+	t.Helper()
+	for i, l := range lines {
+		if strings.HasPrefix(l, label) {
+			return i
+		}
+	}
+	t.Fatalf("no line starting with %q in:\n%s", label, strings.Join(lines, "\n"))
+	return -1
+}
+
+func TestStatusCmd_PresetsLine(t *testing.T) {
+	stubStatusCompose(t, "running", noCompose, noNetwork)
+	imageMarkerSelection = func(config.Config) (string, error) {
+		return "claude-code, /abs/path/my-agent.yaml", nil
+	}
+
+	lines := statusLines(t)
+	i := labelIndex(t, lines, "Presets:")
+
+	require.Contains(t, lines[i], "claude-code")
+	require.Contains(t, lines[i], "/abs/path/my-agent.yaml")
+	require.Greater(t, i, labelIndex(t, lines, "Marker current:"), "the readout follows Marker current:")
+	require.Less(t, i, labelIndex(t, lines, "Own session live:"), "and precedes Own session live:")
+
+	joined := strings.Join(lines, "\n")
+	require.Equal(t, 1, strings.Count(joined, "Presets:"), "exactly one readout line, no per-preset detail block")
+}
+
+func TestStatusCmd_PresetsLineEmptyPrintsNone(t *testing.T) {
+	stubStatusCompose(t, "running", noCompose, noNetwork)
+	imageMarkerSelection = func(config.Config) (string, error) { return "", nil }
+
+	lines := statusLines(t)
+	require.Regexp(t, `^Presets:\s+none$`, lines[labelIndex(t, lines, "Presets:")])
+}
+
+func TestStatusCmd_PresetsLineReadErrorPrintsNone(t *testing.T) {
+	stubStatusCompose(t, "running", noCompose, noNetwork)
+	imageMarkerSelection = func(config.Config) (string, error) { return "", errors.New("marker unreadable") }
+
+	lines := statusLines(t)
+	require.Regexp(t, `^Presets:\s+none$`, lines[labelIndex(t, lines, "Presets:")])
+}
+
+func TestStatusCmd_PresetsLineSanitized(t *testing.T) {
+	const hostile = "claude-code\tInjected:\tvalue\x1b[31m\x07, /p/\nMode:\tfake"
+
+	stubStatusCompose(t, "running", noCompose, noNetwork)
+
+	imageMarkerSelection = func(config.Config) (string, error) { return "claude-code", nil }
+	benign := statusLines(t)
+
+	imageMarkerSelection = func(config.Config) (string, error) { return hostile, nil }
+	lines := statusLines(t)
+	i := labelIndex(t, lines, "Presets:")
+
+	require.NotContains(t, sanitizeInline(hostile), "\t",
+		"a tab in the cell opens an extra tabwriter column")
+	require.NotContains(t, sanitizeInline(hostile), "\n",
+		"a newline in the cell ends the row and forges the next one")
+
+	require.NotContains(t, lines[i], "\x1b", "ANSI escapes are stripped")
+	require.NotContains(t, lines[i], "\x07")
+	require.Contains(t, lines[i], "claude-code")
+
+	require.Len(t, lines, len(benign), "a hostile value must not forge a readout row")
+	for _, l := range lines {
+		require.False(t, strings.HasPrefix(l, "Injected:"), "a hostile value must not forge a readout row")
+	}
+	require.Equal(t, 1, countPrefixed(lines, "Mode:"), "a hostile value must not forge a second Mode: row")
+}
+
+func countPrefixed(lines []string, prefix string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestStatusCmd_MarkerCurrentWithPresets(t *testing.T) {
+	require.Equal(t,
+		reflect.ValueOf(vm.ImageMarkerIsCurrent).Pointer(),
+		reflect.ValueOf(imageMarkerCur).Pointer(),
+		"status must use the hydrating observer, not a currency check that recomputes against an empty selection")
+
+	stubStatusCompose(t, "running", noCompose, noNetwork)
+
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+
+	var gotVMName string
+	imageMarkerCur = func(vmName string, cfg config.Config) (bool, error) {
+		gotVMName = vmName
+		return true, nil
+	}
+	imageMarkerSelection = func(config.Config) (string, error) { return "claude-code, cursor-agent", nil }
+
+	lines := statusLines(t)
+	require.Equal(t, name, gotVMName, "the currency check must be asked about the VM status resolved")
+	require.Regexp(t, `^Marker current:\s+yes$`, lines[labelIndex(t, lines, "Marker current:")])
+	require.Contains(t, lines[labelIndex(t, lines, "Presets:")], "claude-code, cursor-agent")
+}
+
+func TestStatusCmd_ReadOnlyInvariant(t *testing.T) {
+	stubStatusCompose(t, "running", noCompose, noNetwork)
+
+	var selCalls int
+	imageMarkerSelection = func(cfg config.Config) (string, error) {
+		selCalls++
+		require.NotEmpty(t, cfg.ImageBuiltMarkerPath())
+		return "claude-code", nil
+	}
+
+	lines := statusLines(t)
+	require.Equal(t, 1, selCalls, "the marker is read exactly once per status invocation")
+	require.Contains(t, lines[labelIndex(t, lines, "Presets:")], "claude-code")
+
+	require.Nil(t, statusCmd.Flags().Lookup("preset"))
+
+	t.Setenv("HOME", t.TempDir())
+	cfg, err := config.New("bubble-statusro-0000000000000000")
+	require.NoError(t, err)
+	sel, err := vm.ImageMarkerSelection(cfg)
+	require.NoError(t, err, "an absent marker is not an error")
+	require.Empty(t, sel)
+}
+
+func TestImageMarkerSelection_ReadsLineThree(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfg, err := config.New("bubble-statussel-0000000000000000")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
+
+	cases := []struct {
+		name   string
+		marker string
+		want   string
+	}{
+		{"four-line marker", "h\nts\nclaude-code, cursor-agent\n/tmp/My.Dockerfile\n", "claude-code, cursor-agent"},
+		{"empty selection", "h\nts\n\n\n", ""},
+		{"legacy two-line marker", "h\nts\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(tc.marker), 0o644))
+			got, err := vm.ImageMarkerSelection(cfg)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func currentComposeProject(t *testing.T) string {

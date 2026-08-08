@@ -1,0 +1,7 @@
+# A newline in `name:` injects a Dockerfile instruction
+name: "x\nUSER root"
+
+mounts:
+  - path: .inject
+    kind: dir
+    mode: "0700"

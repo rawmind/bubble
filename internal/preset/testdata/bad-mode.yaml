@@ -1,0 +1,9 @@
+# "0999" is not octal. Modes are quoted YAML strings parsed base-8, which
+# sidesteps YAML's 0700-is-decimal-700 ambiguity — but only if the parse is
+# actually checked.
+name: badmode
+
+mounts:
+  - path: .badmode
+    kind: dir
+    mode: "0999"

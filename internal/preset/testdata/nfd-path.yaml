@@ -1,0 +1,7 @@
+# A genuinely decomposed (NFD) Unicode path: ".cafe" followed by U+0301
+name: nfd
+
+mounts:
+  - path: .café
+    kind: dir
+    mode: "0700"

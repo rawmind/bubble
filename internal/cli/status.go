@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,17 +16,22 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/readout"
 	"bubble/internal/vm"
 )
 
 var inspectVM = vm.InspectInstance
 var imageMarkerCur = vm.ImageMarkerIsCurrent
+var imageMarkerSelection = vm.ImageMarkerSelection
 var imageExists = vm.ImageExists
 var isProvisioned = vm.IsProvisioned
 var sessionContainerLogs = vm.SessionContainerLogs
 var netExists = vm.NetworkExists
 
 var statusLogFlag bool
+
+const statusUnknown = "unknown"
+const statusNone = "none"
 
 func init() {
 	statusCmd.Flags().BoolVar(&statusLogFlag, "log", false, "also print host log files (bubble.log, setup.log, build.log) and, when running, a tail of in-VM logs")
@@ -83,20 +87,25 @@ a read-only tail of the VM console and this project's container logs.`,
 			return err
 		}
 
-		provisioned := "unknown"
-		imageBuilt := "unknown"
-		markerCurrent := "unknown"
-		ownSession := "unknown"
-		sharedSessions := "unknown"
-		networkState := "unknown"
-		composeSummary := "unknown"
+		presets := statusNone
+		if sel, selErr := imageMarkerSelection(cfg); selErr == nil && strings.TrimSpace(sel) != "" {
+			presets = sanitizeInline(sel)
+		}
+
+		provisioned := statusUnknown
+		imageBuilt := statusUnknown
+		markerCurrent := statusUnknown
+		ownSession := statusUnknown
+		sharedSessions := statusUnknown
+		networkState := statusUnknown
+		composeSummary := statusUnknown
 		var composeServices []vm.ContainerRow
 
 		if inst.State == "running" {
 			if ok, provErr := isProvisioned(vmName); provErr == nil {
 				provisioned = yesNo(ok)
 			}
-			if ok, markerErr := imageMarkerCur(cfg); markerErr == nil {
+			if ok, markerErr := imageMarkerCur(vmName, cfg); markerErr == nil {
 				markerCurrent = yesNo(ok)
 			}
 			if ok, imgErr := imageExists(vmName, cfg); imgErr == nil {
@@ -108,16 +117,16 @@ a read-only tail of the VM console and this project's container logs.`,
 			}
 			netName := vm.ProjectNetworkName(name)
 			if ok, netErr := netExists(vmName, netName); netErr != nil {
-				networkState = "unknown"
+				networkState = statusUnknown
 			} else if ok {
 				networkState = netName + " (attached)"
 			} else {
-				networkState = "none"
+				networkState = statusNone
 			}
 
 			composeProject := strings.TrimSuffix(netName, "_default")
 			if rows, cerr := listVMContainers(vmName); cerr != nil {
-				composeSummary = "unknown"
+				composeSummary = statusUnknown
 			} else {
 				for _, r := range rows {
 					if r.Project == composeProject && r.Service != "" {
@@ -125,7 +134,7 @@ a read-only tail of the VM console and this project's container logs.`,
 					}
 				}
 				if len(composeServices) == 0 {
-					composeSummary = "none"
+					composeSummary = statusNone
 				} else {
 					composeSummary = fmt.Sprintf("%d running", len(composeServices))
 				}
@@ -140,10 +149,11 @@ a read-only tail of the VM console and this project's container logs.`,
 		fmt.Fprintf(w, "Provisioned:\t%s\n", provisioned)
 		fmt.Fprintf(w, "Image built:\t%s\n", imageBuilt)
 		fmt.Fprintf(w, "Marker current:\t%s\n", markerCurrent)
+		fmt.Fprintf(w, "Presets:\t%s\n", presets)
 		fmt.Fprintf(w, "Own session live:\t%s\n", ownSession)
 		fmt.Fprintf(w, "Compose:\t%s\n", composeSummary)
 		for _, r := range composeServices {
-			fmt.Fprintf(w, "  %s\t%s\n", sanitizeField(r.Service), sanitizeField(r.Status))
+			fmt.Fprintf(w, "  %s\t%s\n", sanitizeInline(r.Service), sanitizeInline(r.Status))
 		}
 		fmt.Fprintf(w, "Compose network:\t%s\n", networkState)
 		if mode == config.BindingModeShared {
@@ -209,18 +219,7 @@ func printHostLog(out io.Writer, path string, tail int, sanitize bool) {
 	fmt.Fprintf(out, "\n=== %s ===\n%s", path, data)
 }
 
-var consoleEscape = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
-
-func sanitizeConsole(data []byte) []byte {
-	data = consoleEscape.ReplaceAll(data, nil)
-	out := make([]byte, 0, len(data))
-	for _, b := range data {
-		if b == '\n' || b == '\t' || (b >= 0x20 && b != 0x7f) {
-			out = append(out, b)
-		}
-	}
-	return out
-}
+func sanitizeConsole(data []byte) []byte { return readout.Console(data) }
 
 func tailLines(data []byte, n int) []byte {
 	lines := bytes.Split(data, []byte("\n"))
@@ -229,6 +228,10 @@ func tailLines(data []byte, n int) []byte {
 	}
 	return bytes.Join(lines[len(lines)-n:], []byte("\n"))
 }
+
+func sanitizeField(s string) string { return readout.Field(s) }
+
+func sanitizeInline(s string) string { return readout.Inline(s) }
 
 func yesNo(b bool) string {
 	if b {
@@ -239,7 +242,7 @@ func yesNo(b bool) string {
 
 func orUnknown(s string) string {
 	if s == "" {
-		return "unknown"
+		return statusUnknown
 	}
 	return s
 }

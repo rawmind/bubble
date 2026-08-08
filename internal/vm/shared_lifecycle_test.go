@@ -124,9 +124,9 @@ func TestSharedCreateRaceSingleVM(t *testing.T) {
 	runShellExec = alwaysSucceedShell
 	runCopy = alwaysSucceedCopy
 
-	cfgA, err := config.New("bubble-raceA-aaaaaaaaaaaaaaaa")
+	cfgA, err := config.New("bubble-racea-aaaaaaaaaaaaaaaa")
 	require.NoError(t, err)
-	cfgB, err := config.New("bubble-raceB-bbbbbbbbbbbbbbbb")
+	cfgB, err := config.New("bubble-raceb-bbbbbbbbbbbbbbbb")
 	require.NoError(t, err)
 
 	var wg sync.WaitGroup
@@ -138,5 +138,5 @@ func TestSharedCreateRaceSingleVM(t *testing.T) {
 
 	require.NoError(t, errs[0])
 	require.NoError(t, errs[1])
-	require.Equal(t, 1, createCalls, "the blocking shared lock must serialize the create-race to exactly one provisioned VM (T-09-05)")
+	require.Equal(t, 1, createCalls, "the blocking shared lock must serialize the create-race to exactly one provisioned VM")
 }

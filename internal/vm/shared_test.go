@@ -1,51 +1,37 @@
 package vm
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
-	"bubble/internal/naming"
 )
 
-func TestImageTagForDefaultReturnsBubbleAgent(t *testing.T) {
-	cfg := config.Config{Name: "bubble-proj-abc"}
-	require.Equal(t, "bubble-agent", imageTagFor(cfg.Name, cfg))
-}
+func TestBaseImageTagFor(t *testing.T) {
+	cfg := config.Config{Name: "bubble-proj-1111111111111111", ContainerdUser: "wanderer"}
 
-func TestImageTagForSharedReturnsProjectName(t *testing.T) {
-	cfg := config.Config{Name: "bubble-proj-abc"}
-	require.Equal(t, "bubble-proj-abc", imageTagFor("bubble-shared", cfg))
-}
+	t.Run("per-project", func(t *testing.T) {
+		vmName := cfg.Name
+		require.False(t, cfg.IsShared(vmName))
+		require.Equal(t, "bubble-agent", imageTagFor(vmName, cfg))
+		require.Equal(t, imageTagFor(vmName, cfg)+"-base", baseImageTagFor(vmName, cfg))
+	})
 
-func TestWorkspaceRelPathForDefaultAndShared(t *testing.T) {
-	cfg := config.Config{Name: "bubble-proj-abc"}
-	require.Equal(t, config.VMWorkspaceDir, workspaceRelPathFor(cfg.Name, cfg))
-	require.Equal(t, config.VMWorkspaceDir+"/bubble-proj-abc", workspaceRelPathFor("bubble-shared", cfg))
-}
+	t.Run("shared", func(t *testing.T) {
+		vmName := SharedVMName
+		require.True(t, cfg.IsShared(vmName))
+		require.Equal(t, cfg.Name, imageTagFor(vmName, cfg))
+		require.Equal(t, imageTagFor(vmName, cfg)+"-base", baseImageTagFor(vmName, cfg))
+	})
 
-func TestSameBasenameDistinctAbsPathDistinctKey(t *testing.T) {
-	root := t.TempDir()
-	pathA := filepath.Join(root, "one", "project")
-	pathB := filepath.Join(root, "two", "project")
+	t.Run("two projects in the shared VM get distinct base tags", func(t *testing.T) {
+		other := config.Config{Name: "bubble-other-2222222222222222", ContainerdUser: "wanderer"}
+		require.NotEqual(t, baseImageTagFor(SharedVMName, cfg), baseImageTagFor(SharedVMName, other))
+	})
 
-	nameA, err := naming.NameWithPostfix(pathA)
-	require.NoError(t, err)
-	nameB, err := naming.NameWithPostfix(pathB)
-	require.NoError(t, err)
-	require.NotEqual(t, nameA, nameB, "identical basenames at distinct abspaths must key to distinct names")
-
-	cfgA := config.Config{Name: nameA}
-	cfgB := config.Config{Name: nameB}
-
-	require.NotEqual(t, imageTagFor("bubble-shared", cfgA), imageTagFor("bubble-shared", cfgB))
-	require.NotEqual(t, workspaceRelPathFor("bubble-shared", cfgA), workspaceRelPathFor("bubble-shared", cfgB))
-}
-
-func TestDefaultModeVmNameEqualsCfgName(t *testing.T) {
-	cfg := config.Config{Name: "bubble-proj-abc"}
-	require.False(t, sharedMode(cfg.Name, cfg))
-	require.True(t, sharedMode("bubble-shared", cfg))
+	t.Run("the base tag never collides with the final tag", func(t *testing.T) {
+		require.NotEqual(t, imageTagFor(cfg.Name, cfg), baseImageTagFor(cfg.Name, cfg))
+		require.NotEqual(t, imageTagFor(SharedVMName, cfg), baseImageTagFor(SharedVMName, cfg))
+	})
 }

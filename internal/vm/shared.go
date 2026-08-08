@@ -2,21 +2,21 @@ package vm
 
 import "bubble/internal/config"
 
-const SharedVMName = "bubble-shared"
-
-func sharedMode(vmName string, cfg config.Config) bool {
-	return vmName != cfg.Name
-}
+const SharedVMName = config.SharedVMName
 
 func imageTagFor(vmName string, cfg config.Config) string {
-	if sharedMode(vmName, cfg) {
+	if cfg.IsShared(vmName) {
 		return cfg.Name
 	}
 	return "bubble-agent"
 }
 
+func baseImageTagFor(vmName string, cfg config.Config) string {
+	return imageTagFor(vmName, cfg) + "-base"
+}
+
 func workspaceRelPathFor(vmName string, cfg config.Config) string {
-	if sharedMode(vmName, cfg) {
+	if cfg.IsShared(vmName) {
 		return config.VMWorkspaceDir + "/" + cfg.Name
 	}
 	return config.VMWorkspaceDir

@@ -1,0 +1,7 @@
+# A `..` segment escaping the run user's home.
+name: dotdot
+
+mounts:
+  - path: .claude/../../../etc
+    kind: dir
+    mode: "0700"

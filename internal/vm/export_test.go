@@ -451,7 +451,7 @@ func TestExportChanges_UntrackedWarningGatedOnNoUntracked(t *testing.T) {
 
 		require.NoError(t, callErr)
 		require.NotContains(t, stderr, "were not included",
-			"the default path folds untracked files into the patch, so no warning must fire (D-07)")
+			"the default path folds untracked files into the patch, so no warning must fire")
 		require.NotContains(t, stderr, "path/one.txt")
 	})
 
@@ -478,7 +478,7 @@ func TestExportChanges_UntrackedWarningGatedOnNoUntracked(t *testing.T) {
 
 		require.NoError(t, callErr)
 		require.Contains(t, stderr, "were not included",
-			"--no-untracked genuinely excludes untracked files, so the warning must fire (D-07)")
+			"--no-untracked genuinely excludes untracked files, so the warning must fire")
 		require.Contains(t, stderr, "path/one.txt")
 		require.Contains(t, stderr, "path/two.txt")
 	})
@@ -539,7 +539,7 @@ func TestExportChanges_DryRunWritesNothing(t *testing.T) {
 
 	require.Contains(t, stdout, "1 file changed, 1 insertion(+), 1 deletion(-)", "dry-run must print the diffstat")
 	require.NotContains(t, stderr, "were not included",
-		"default dry-run captures untracked files, so no misleading untracked warning must fire (D-07)")
+		"default dry-run captures untracked files, so no misleading untracked warning must fire")
 
 	_, statErr := os.Stat(cfg.PatchFilePath())
 	require.True(t, os.IsNotExist(statErr), "dry-run must not create a patch file")
@@ -775,7 +775,7 @@ func TestExportUntracked_BinaryAndTextRideThePatch(t *testing.T) {
 	require.Contains(t, diff, "newtext.txt", "untracked text must ride the patch as a new-file addition")
 	require.Contains(t, diff, "brand new text", "untracked text content must be in the patch")
 	require.Contains(t, diff, "new file mode", "captured untracked files must appear as new-file additions")
-	require.NotContains(t, diff, "debug.log", "a .gitignore'd file must never appear (D-03, --exclude-standard)")
+	require.NotContains(t, diff, "debug.log", "a .gitignore'd file must never appear (--exclude-standard)")
 	require.NotContains(t, diff, "secret ignored content", "ignored file content must never leak into the patch")
 }
 

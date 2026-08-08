@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -55,8 +56,19 @@ func InspectInstance(name string) (Instance, error) {
 	}
 }
 
-func ImageMarkerIsCurrent(cfg config.Config) (bool, error) {
-	return imageMarkerIsCurrent(cfg)
+func ImageMarkerIsCurrent(vmName string, cfg config.Config) (bool, error) {
+	return imageMarkerIsCurrent(vmName, hydrateFromMarker(cfg))
+}
+
+func ImageMarkerSelection(cfg config.Config) (string, error) {
+	data, err := os.ReadFile(cfg.ImageBuiltMarkerPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return markerLine(data, markerLineSelection), nil
 }
 
 func ImageExists(vmName string, cfg config.Config) (bool, error) {

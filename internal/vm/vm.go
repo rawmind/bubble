@@ -1,8 +1,10 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,8 +63,11 @@ func checkSentinel(name string) (bool, error) {
 }
 
 func Ensure(name string, cfg config.Config, projectDir string) error {
-	shared := sharedMode(name, cfg)
+	return ensure(name, cfg, projectDir, true)
+}
 
+func ensure(name string, cfg config.Config, projectDir string, announceSelection bool) error {
+	shared := cfg.IsShared(name)
 	if shared {
 		releaseShared, err := acquireSharedLock()
 		if err != nil {
@@ -136,11 +141,15 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 
 	}
 
-	return ensureRunningAndReady(name, cfg, true)
+	return ensureRunningAndReady(name, cfg, true, announceSelection)
+}
+
+func EnsureForObserver(name string, cfg config.Config, projectDir string) error {
+	return ensure(name, hydrateFromMarker(cfg), projectDir, false)
 }
 
 func EnsureExisting(name string, cfg config.Config) error {
-	if sharedMode(name, cfg) {
+	if cfg.IsShared(name) {
 		releaseShared, err := acquireSharedLock()
 		if err != nil {
 			return err
@@ -175,10 +184,10 @@ func EnsureExisting(name string, cfg config.Config) error {
 
 	}
 
-	return ensureRunningAndReady(name, cfg, false)
+	return ensureRunningAndReady(name, cfg, false, false)
 }
 
-func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) error {
+func ensureRunningAndReady(name string, cfg config.Config, rebuildStale, announceSelection bool) error {
 	ready, err := checkSentinel(name)
 	if err != nil {
 		return err
@@ -188,12 +197,17 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) er
 	}
 
 	if rebuildStale {
-		current, err := imageMarkerIsCurrent(cfg)
+		current, err := imageMarkerIsCurrent(name, cfg)
 		if err != nil {
 			return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
 		}
 		if !current {
-			fmt.Fprintln(os.Stderr, "bubble: rebuilding sandbox image after an update (this can take a few minutes; no output appears until it finishes)...")
+			// The marker read MUST happen here, before buildImage overwrites it
+			prior, known := markerSelectionRefs(cfg)
+			if !announceSelection {
+				known = false
+			}
+			fmt.Fprintln(os.Stderr, rebuildNotice(prior, known, selectionRefs(cfg.Presets)))
 			if err := buildImage(name, cfg); err != nil {
 				return err
 			}
@@ -207,15 +221,49 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) er
 	return nil
 }
 
+const sharedCredentialsNotice = "bubble: warning: in the shared VM this project now keeps its agent credentials in its own per-project location, so no other project can read them. " +
+	"The agent will ask you to log in once for this project even if another project in the shared VM is already logged in. " +
+	"This is a one-time setup step, not a login failure."
+
+func sharedCredentialsNoticeDue(name string, cfg config.Config) bool {
+	if !cfg.IsShared(name) || len(cfg.Presets) == 0 {
+		return false
+	}
+	_, err := os.Stat(cfg.SharedCredentialsMarkerPath())
+	return errors.Is(err, os.ErrNotExist)
+}
+
 func ensureCredentialPaths(name string, cfg config.Config) error {
-	mountSet, err := DefaultMountSet(cfg)
+	mountSet, err := MountSetFor(name, cfg)
 	if err != nil {
 		return err
 	}
+
+	if len(mountSet.Files) == 0 && len(mountSet.Directories) == 0 {
+		return nil
+	}
+
+	noticeDue := sharedCredentialsNoticeDue(name, cfg)
+	if noticeDue {
+		fmt.Fprintln(os.Stderr, sharedCredentialsNotice)
+	}
+
 	if out, err := runShellExec(name, "sudo", "sh", "-c", mountSet.ToScript()); err != nil {
 		return subprocess.WrapExitError("Failed to prepare sandbox credential paths", out, err)
 	}
+	if noticeDue {
+		if err := writeSharedCredentialsMarker(cfg); err != nil {
+			slog.Warn("could not record shared-credential notice sentinel", "err", err)
+		}
+	}
 	return nil
+}
+
+func writeSharedCredentialsMarker(cfg config.Config) error {
+	if err := os.MkdirAll(cfg.SandboxDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(cfg.SharedCredentialsMarkerPath(), []byte("1\n"), 0o644)
 }
 
 func DestroyVM(name string) error {

@@ -140,7 +140,7 @@ func TestName_SlugIsCappedAtTwentyCharacters(t *testing.T) {
 	trimmed := strings.TrimPrefix(name, "bubble-")
 	trimmed = trimmed[:len(trimmed)-len("-")-16]
 
-	require.LessOrEqual(t, len(trimmed), 20, "slug must be capped at 20 characters per D-02")
+	require.LessOrEqual(t, len(trimmed), 20, "slug must be capped at 20 characters")
 	require.False(t, strings.HasSuffix(trimmed, "-"), "slug must not have a trailing hyphen after truncation")
 }
 

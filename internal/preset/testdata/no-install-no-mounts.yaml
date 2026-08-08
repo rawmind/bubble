@@ -1,0 +1,6 @@
+# `mounts:` is an empty list and `install:` is blank after trimming, so this
+name: hollow
+
+mounts: []
+
+install: "   "

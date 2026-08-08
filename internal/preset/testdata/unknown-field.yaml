@@ -1,0 +1,11 @@
+# `mount:` is a typo for `mounts:`. The strict decoder must reject it rather
+# than silently ignoring the key and producing a preset with no mounts.
+name: typo
+
+mount:
+  - path: .claude
+    kind: dir
+    mode: "0700"
+
+install: |
+  echo hi

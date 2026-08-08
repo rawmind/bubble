@@ -53,7 +53,7 @@ func hostTerminalEnv() []string {
 	return pairs
 }
 
-func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) []string {
+func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) ([]string, error) {
 	imageTag := imageTagFor(vmName, cfg)
 	sessionLabel := cfg.Name
 	runUser := cfg.ContainerdUser
@@ -72,16 +72,15 @@ func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, te
 	for _, kv := range terminalEnv {
 		args = append(args, "-e", kv)
 	}
-	mountSet, err := DefaultMountSet(cfg)
+	mountSet, err := MountSetFor(vmName, cfg)
 	if err != nil {
-		slog.Warn("could not determine default mount set for sandbox shell", "err", err)
-	} else {
-		for _, m := range mountSet.Directories {
-			args = append(args, "-v", m.VMPath+":"+m.ContainerEntry.Path)
-		}
-		for _, m := range mountSet.Files {
-			args = append(args, "-v", m.VMPath+":"+m.ContainerEntry.Path)
-		}
+		return nil, err
+	}
+	for _, m := range mountSet.Directories {
+		args = append(args, "-v", m.VMPath+":"+m.ContainerEntry.Path)
+	}
+	for _, m := range mountSet.Files {
+		args = append(args, "-v", m.VMPath+":"+m.ContainerEntry.Path)
 	}
 	args = append(args,
 		"-v", vmWorkspacePath+":"+home+"/bubble",
@@ -90,7 +89,7 @@ func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, te
 		imageTag,
 		"bash", "-l",
 	)
-	return args
+	return args, nil
 }
 
 var runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -103,7 +102,10 @@ var runContainerShell = func(vmName string, cfg config.Config, networkName strin
 	guestHome := strings.TrimSpace(string(homeOut))
 	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	args := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, hostTerminalEnv(), networkName)
+	args, err := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, hostTerminalEnv(), networkName)
+	if err != nil {
+		return err
+	}
 	cmd := execCommand("limactl", args...)
 	slog.Debug("exec", "argv", cmd.Args)
 

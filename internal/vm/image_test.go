@@ -10,15 +10,32 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
+	"bubble/internal/preset"
 )
+
+const testVMName = "bubble-testimg-0000000000000000"
 
 func testConfig(t *testing.T) config.Config {
 	t.Helper()
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
-	cfg, err := config.New("bubble-testimg-0000000000000000")
+	cfg, err := config.New(testVMName)
 	require.NoError(t, err)
 	return cfg
+}
+
+func markerHashFor(t *testing.T, cfg config.Config) string {
+	t.Helper()
+	src, err := imageSourceFor(testVMName, cfg)
+	require.NoError(t, err)
+	return src.Hash(cfg)
+}
+
+func renderedDefault(t *testing.T, cfg config.Config) []byte {
+	t.Helper()
+	out, err := resolveDockerfileBytes(cfg)
+	require.NoError(t, err)
+	return out
 }
 
 func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
@@ -34,7 +51,7 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
-		case strings.Contains(joined, "mkdir -p /tmp/bubble-agent"):
+		case strings.Contains(joined, "mkdir -p '/tmp/bubble-agent'"):
 			order = append(order, "mkdir")
 			return nil, nil
 		case strings.Contains(joined, "nerdctl build"):
@@ -66,7 +83,7 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"mkdir", "copy", "build", "probe", "discover-uid", "discover-gid"}, order)
-	require.Equal(t, bubbleAgentDockerfile, copiedFileContents, "staged file must be byte-identical to the embedded Dockerfile")
+	require.Equal(t, renderedDefault(t, cfg), copiedFileContents, "staged file must be byte-identical to the rendered Dockerfile")
 
 	probeJoined := strings.Join(probeArgs, " ")
 	require.Contains(t, probeJoined, "--user root",
@@ -86,7 +103,7 @@ func TestBuildImage_SuccessWritesMarkerAfterFullSequence(t *testing.T) {
 
 	markerContents, markerReadErr := os.ReadFile(cfg.ImageBuiltMarkerPath())
 	require.NoError(t, markerReadErr)
-	expectedHash := imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))
+	expectedHash := markerHashFor(t, cfg)
 	require.Equal(t, expectedHash, strings.SplitN(string(markerContents), "\n", 2)[0])
 }
 
@@ -237,7 +254,7 @@ func TestBuildImage_CleansUpStagingDirAfterBuild(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
-		case strings.Contains(joined, "rm -rf /tmp/bubble-agent"):
+		case strings.Contains(joined, "rm -rf '/tmp/bubble-agent'"):
 			cleaned = true
 		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
 			return []byte("1001\n"), nil
@@ -284,8 +301,213 @@ func TestBuildImage_CustomDockerfileStagesUserBytes(t *testing.T) {
 
 	markerContents, err := os.ReadFile(cfg.ImageBuiltMarkerPath())
 	require.NoError(t, err)
-	expectedHash := imageSourceHash(custom, cfg.ContainerdUser, extractBaseImageRef(custom))
+	expectedHash := imageSourceHash(custom, nil, cfg.ContainerdUser, extractBaseImageRef(custom), cfg.Presets)
 	require.Equal(t, expectedHash, strings.SplitN(string(markerContents), "\n", 2)[0])
+}
+
+func twoStageCfg(t *testing.T) (config.Config, []byte) {
+	t.Helper()
+	custom := []byte("FROM debian:bookworm-slim\nRUN echo distinctive-custom-marker\nUSER root\n")
+	path := filepath.Join(t.TempDir(), "Custom.Dockerfile")
+	require.NoError(t, os.WriteFile(path, custom, 0o644))
+
+	cfg := testConfig(t)
+	cfg.DockerfilePath = path
+	cfg.Presets = []preset.Preset{syntheticPreset(t, "alpha", []string{".local/bin"}, "echo install-alpha", "echo verify-alpha")}
+	return cfg, custom
+}
+
+func TestBuildImage_TwoStage(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg, custom := twoStageCfg(t)
+	const baseTag = "bubble-agent-base"
+	stagingDir := "/tmp/bubble-agent"
+
+	var order []string
+	var builds [][]string
+	var probeArgs []string
+	copied := map[string][]byte{}
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "mkdir -p "+shellSingleQuote(stagingDir)):
+			order = append(order, "mkdir")
+		case strings.Contains(joined, "nerdctl build"):
+			order = append(order, "build")
+			builds = append(builds, append([]string(nil), args...))
+		case strings.Contains(joined, "nerdctl run --rm --user root"):
+			order = append(order, "probe")
+			probeArgs = append([]string(nil), args...)
+		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser):
+			order = append(order, "discover-uid")
+			return []byte("1001\n"), nil
+		case strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+			order = append(order, "discover-gid")
+			return []byte("1001\n"), nil
+		}
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		order = append(order, "copy")
+		b, err := os.ReadFile(src)
+		require.NoError(t, err)
+		copied[dst[strings.LastIndex(dst, "/")+1:]] = b
+		return nil, nil
+	}
+
+	require.NoError(t, buildImage(testVMName, cfg))
+
+	require.Equal(t,
+		[]string{"mkdir", "copy", "copy", "copy", "copy", "build", "probe", "build", "discover-uid", "discover-gid"},
+		order)
+
+	require.Equal(t, custom, copied["Dockerfile"], "stage 1 must stage the custom Dockerfile byte-for-byte")
+
+	require.Contains(t, copied, stageTwoDockerfileName)
+	require.Contains(t, copied, "00-alpha.install.sh")
+	require.Contains(t, copied, "00-alpha.verify.sh")
+	require.Len(t, copied, 4)
+
+	stageTwo := string(copied[stageTwoDockerfileName])
+	require.True(t, strings.HasPrefix(stageTwo, "FROM "+baseTag+"\nUSER "+cfg.ContainerdUser+"\n"),
+		"stage 2 must re-assert the run user immediately after the FROM even though stage 1 ended on USER root")
+
+	require.Len(t, builds, 2)
+	stageOneBuild := strings.Join(builds[0], " ")
+	require.Contains(t, stageOneBuild, "-f "+stagingDir+"/Dockerfile ")
+	require.Contains(t, stageOneBuild, "-t "+baseTag)
+	require.Contains(t, stageOneBuild, "--build-arg RUN_USER="+cfg.ContainerdUser,
+		"Phase 8's contract implies the user may rely on RUN_USER in their own file")
+	require.NotContains(t, stageOneBuild, "-t bubble-agent ")
+
+	stageTwoBuild := strings.Join(builds[1], " ")
+	require.Contains(t, stageTwoBuild, "-f "+stagingDir+"/"+stageTwoDockerfileName)
+	require.Contains(t, stageTwoBuild, "-t bubble-agent ")
+	require.NotContains(t, stageTwoBuild, baseTag, "stage 2 tags the final image, not the base")
+
+	require.Contains(t, strings.Join(probeArgs, " "), baseTag)
+	require.NotContains(t, strings.Join(probeArgs, " "), "root bubble-agent sh")
+
+	markerBytes, err := os.ReadFile(cfg.ImageBuiltMarkerPath())
+	require.NoError(t, err)
+	require.Equal(t, markerHashFor(t, cfg), markerLine(markerBytes, markerLineHash))
+}
+
+func TestBuildImage_TwoStage_ProbeFailureSkipsStageTwo(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg, _ := twoStageCfg(t)
+
+	builds := 0
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "nerdctl build"):
+			builds++
+		case strings.Contains(joined, "nerdctl run --rm --user root"):
+			return []byte("MISSING_USER\n"), fakeExitError(1)
+		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+			t.Fatal("UID/GID discovery must not run after a probe failure")
+		}
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+
+	err := buildImage(testVMName, cfg)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), cfg.DockerfilePath,
+		"the checklist must name the user's file, since stage 1 is what failed the run contract")
+	require.Equal(t, 1, builds, "a failed run-contract probe must abort before the preset stage is built")
+
+	_, statErr := os.Stat(cfg.ImageBuiltMarkerPath())
+	require.True(t, os.IsNotExist(statErr), "marker must not be written when the probe fails")
+}
+
+func TestImageSourceHash_FromRefUsesUserDockerfile(t *testing.T) {
+	cfg, custom := twoStageCfg(t)
+
+	src, err := imageSourceFor(testVMName, cfg)
+	require.NoError(t, err)
+	require.True(t, src.TwoStage)
+
+	require.Equal(t, "debian:bookworm-slim", src.FromRef, "fromRef comes from the user's own FROM")
+	require.Equal(t, extractBaseImageRef(custom), src.FromRef)
+	require.NotEqual(t, baseImageTagFor(testVMName, cfg), src.FromRef)
+	require.Equal(t, baseImageTagFor(testVMName, cfg), extractBaseImageRef(src.Stage2),
+		"stage 2 really does FROM the base tag — it is just not what the hash records")
+
+	before := src.Hash(cfg)
+	require.NoError(t, os.WriteFile(cfg.DockerfilePath,
+		[]byte("FROM ubuntu:24.04\nRUN echo distinctive-custom-marker\nUSER root\n"), 0o644))
+	after, err := imageSourceFor(testVMName, cfg)
+	require.NoError(t, err)
+	require.NotEqual(t, before, after.Hash(cfg))
+	require.Equal(t, "ubuntu:24.04", after.FromRef)
+}
+
+func TestBuildImage_CustomDockerfileWithoutPresetsStaysSingleStage(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg, _ := twoStageCfg(t)
+	cfg.Presets = nil
+
+	var builds [][]string
+	var probeArgs []string
+	copied := map[string][]byte{}
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "nerdctl build"):
+			builds = append(builds, append([]string(nil), args...))
+		case strings.Contains(joined, "nerdctl run --rm --user root"):
+			probeArgs = append([]string(nil), args...)
+		case strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser), strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser):
+			return []byte("1001\n"), nil
+		}
+		return nil, nil
+	}
+	runCopy = func(src, dst string) ([]byte, error) {
+		b, err := os.ReadFile(src)
+		require.NoError(t, err)
+		copied[dst[strings.LastIndex(dst, "/")+1:]] = b
+		return nil, nil
+	}
+
+	require.NoError(t, buildImage(testVMName, cfg))
+
+	require.Len(t, builds, 1, "`-f` without --preset must not gain a second build")
+	require.Contains(t, strings.Join(builds[0], " "), "-t bubble-agent ")
+	require.NotContains(t, strings.Join(builds[0], " "), "-base")
+	require.NotContains(t, copied, stageTwoDockerfileName)
+	require.Contains(t, strings.Join(probeArgs, " "), "root bubble-agent sh",
+		"the single-stage probe still targets the final tag")
+
+	src, err := imageSourceFor(testVMName, cfg)
+	require.NoError(t, err)
+	require.False(t, src.TwoStage)
+	require.Empty(t, src.Stage2)
+}
+
+func TestFA02Hint(t *testing.T) {
+	for _, out := range []string{
+		"ERROR: failed to solve: failed to resolve source metadata for docker.io/library/bubble-agent-base:latest",
+		"pull access denied, repository does not exist",
+		"docker.io/library/bubble-agent-base: not found",
+	} {
+		hint := fa02Hint("bubble-agent-base", []byte(out))
+		require.NotEmpty(t, hint, "a local-FROM resolution failure must identify itself")
+		require.Contains(t, hint, "bubble-agent-base")
+		require.Contains(t, hint, "--namespace buildkit")
+		require.Contains(t, hint, "buildkitd.toml")
+	}
+
+	require.Empty(t, fa02Hint("bubble-agent-base", []byte("RUN sh -eu /tmp/00-alpha.install.sh\nnpm ERR! 404")),
+		"an ordinary preset install failure must not be mislabelled as the BuildKit limit")
 }
 
 func TestBuildImage_ProbeFailureAbortsWithChecklist(t *testing.T) {
@@ -298,7 +520,7 @@ func TestBuildImage_ProbeFailureAbortsWithChecklist(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
-		case strings.Contains(joined, "mkdir -p /tmp/bubble-agent"):
+		case strings.Contains(joined, "mkdir -p '/tmp/bubble-agent'"):
 			return nil, nil
 		case strings.Contains(joined, "nerdctl build"):
 			return nil, nil
@@ -429,7 +651,7 @@ func TestBuildImage_UIDDiscoveryFailureNeverWritesMarkerOrCache(t *testing.T) {
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
-		if strings.Contains(joined, "mkdir -p /tmp/bubble-agent") {
+		if strings.Contains(joined, "mkdir -p '/tmp/bubble-agent'") {
 			return nil, nil
 		}
 		if strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser) {
@@ -459,7 +681,7 @@ func TestBuildImage_GIDDiscoveryFailureNeverWritesMarkerOrCache(t *testing.T) {
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
-		if strings.Contains(joined, "mkdir -p /tmp/bubble-agent") {
+		if strings.Contains(joined, "mkdir -p '/tmp/bubble-agent'") {
 			return nil, nil
 		}
 		if strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser) {
@@ -506,7 +728,7 @@ func TestReadRunUserIDs_MissingFileReturnsError(t *testing.T) {
 func TestImageMarkerIsCurrent_MissingReturnsFalseNoError(t *testing.T) {
 	cfg := testConfig(t)
 
-	current, err := imageMarkerIsCurrent(cfg)
+	current, err := imageMarkerIsCurrent(testVMName, cfg)
 	require.NoError(t, err)
 	require.False(t, current)
 }
@@ -516,7 +738,7 @@ func TestImageMarkerIsCurrent_OldFormatTimestampOnlyIsStale(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("2026-07-18T10:00:00Z\n"), 0o644))
 
-	current, err := imageMarkerIsCurrent(cfg)
+	current, err := imageMarkerIsCurrent(testVMName, cfg)
 	require.NoError(t, err)
 	require.False(t, current)
 }
@@ -524,12 +746,104 @@ func TestImageMarkerIsCurrent_OldFormatTimestampOnlyIsStale(t *testing.T) {
 func TestImageMarkerIsCurrent_MatchingHashIsCurrent(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
-	hash := imageSourceHash(bubbleAgentDockerfile, cfg.ContainerdUser, extractBaseImageRef(bubbleAgentDockerfile))
+	hash := markerHashFor(t, cfg)
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(hash+"\nsome-timestamp\n"), 0o644))
 
-	current, err := imageMarkerIsCurrent(cfg)
+	current, err := imageMarkerIsCurrent(testVMName, cfg)
 	require.NoError(t, err)
 	require.True(t, current)
+}
+
+func TestImageMarkerIsCurrent_SelectionChangeIsStale(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
+
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	withPreset := cfg
+	withPreset.Presets = []preset.Preset{claude}
+
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, withPreset)+"\nts\n"), 0o644))
+
+	bare, err := imageMarkerIsCurrent(testVMName, cfg)
+	require.NoError(t, err)
+	require.False(t, bare, "dropping the selection must mark the marker stale")
+
+	selected, err := imageMarkerIsCurrent(testVMName, withPreset)
+	require.NoError(t, err)
+	require.True(t, selected)
+}
+
+func TestBuildImage_StagesPresetScriptsAndWritesFourLineMarker(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	cfg.Presets = []preset.Preset{claude}
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser) || strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser) {
+			return []byte("1001\n"), nil
+		}
+		return nil, nil
+	}
+
+	copied := map[string][]byte{}
+	runCopy = func(src, dst string) ([]byte, error) {
+		b, readErr := os.ReadFile(src)
+		require.NoError(t, readErr)
+		copied[dst[strings.LastIndex(dst, "/")+1:]] = b
+		return nil, nil
+	}
+
+	require.NoError(t, buildImage("bubble-testimg-0000000000000000", cfg))
+
+	require.Contains(t, copied, "Dockerfile")
+	require.Contains(t, copied, "00-claude-code.install.sh")
+	require.Contains(t, copied, "00-claude-code.verify.sh")
+	require.Len(t, copied, 3, "the build context holds the Dockerfile plus one file per preset script")
+
+	require.Contains(t, string(copied["00-claude-code.install.sh"]), "npm install -g @anthropic-ai/claude-code")
+	require.Contains(t, string(copied["00-claude-code.verify.sh"]), "claude --version")
+	require.Contains(t, string(copied["Dockerfile"]), "COPY 00-claude-code.install.sh /tmp/00-claude-code.install.sh")
+	require.Contains(t, string(copied["Dockerfile"]), "RUN sh -eu /tmp/00-claude-code.install.sh")
+
+	markerContents, readErr := os.ReadFile(cfg.ImageBuiltMarkerPath())
+	require.NoError(t, readErr)
+	lines := strings.Split(strings.TrimSuffix(string(markerContents), "\n"), "\n")
+	require.Len(t, lines, 4, "the marker is four lines: hash, timestamp, selection, custom Dockerfile path")
+	require.Equal(t, markerHashFor(t, cfg), lines[0])
+	require.NotEmpty(t, lines[1])
+	require.Equal(t, "claude-code", lines[2], "line 3 names the selection this image was built from")
+	require.Equal(t, "", lines[3], "line 4 is empty on the default path")
+}
+
+func TestBuildImage_BareDefaultMarkerSelectionLineIsEmpty(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser) || strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser) {
+			return []byte("1001\n"), nil
+		}
+		return nil, nil
+	}
+	copies := 0
+	runCopy = func(src, dst string) ([]byte, error) { copies++; return nil, nil }
+
+	require.NoError(t, buildImage("bubble-testimg-0000000000000000", cfg))
+	require.Equal(t, 1, copies, "with no presets the build context holds only the Dockerfile")
+
+	markerContents, readErr := os.ReadFile(cfg.ImageBuiltMarkerPath())
+	require.NoError(t, readErr)
+	lines := strings.Split(strings.TrimSuffix(string(markerContents), "\n"), "\n")
+	require.Len(t, lines, 4)
+	require.Equal(t, "", lines[2], "an empty selection writes an empty line 3")
 }
 
 func TestImageMarkerIsCurrent_LegacyVersionMarkerIsStale(t *testing.T) {
@@ -537,7 +851,7 @@ func TestImageMarkerIsCurrent_LegacyVersionMarkerIsStale(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(imageMarkerVersion+"\nsome-timestamp\n"), 0o644))
 
-	current, err := imageMarkerIsCurrent(cfg)
+	current, err := imageMarkerIsCurrent(testVMName, cfg)
 	require.NoError(t, err)
 	require.False(t, current)
 }
@@ -552,32 +866,252 @@ func TestImageMarkerIsCurrent_SourceSwitchIsStale(t *testing.T) {
 	cfgA := cfg
 	cfgA.DockerfilePath = pathA
 
-	hashA := imageSourceHash(custom, cfgA.ContainerdUser, extractBaseImageRef(custom))
+	hashA := imageSourceHash(custom, nil, cfgA.ContainerdUser, extractBaseImageRef(custom), cfgA.Presets)
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(hashA+"\nts\n"), 0o644))
 
-	current, err := imageMarkerIsCurrent(cfg)
+	current, err := imageMarkerIsCurrent(testVMName, cfg)
 	require.NoError(t, err)
 	require.False(t, current)
 
-	currentA, err := imageMarkerIsCurrent(cfgA)
+	currentA, err := imageMarkerIsCurrent(testVMName, cfgA)
 	require.NoError(t, err)
 	require.True(t, currentA)
+}
+
+func writeMarkerFor(t *testing.T, markerPath string, cfg config.Config) {
+	t.Helper()
+	src, err := imageSourceFor(testVMName, cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(markerPath), 0o755))
+	require.NoError(t, os.WriteFile(markerPath, []byte(renderMarker(src, cfg)), 0o644))
+}
+
+func withPresets(cfg config.Config, presets ...preset.Preset) config.Config {
+	cfg.Presets = presets
+	return cfg
+}
+
+func TestImageMarkerIsCurrent_SelectionChange(t *testing.T) {
+	cfg := testConfig(t)
+	a, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	b, err := preset.LoadBuiltin("cursor-agent")
+	require.NoError(t, err)
+
+	writeMarkerFor(t, cfg.ImageBuiltMarkerPath(), withPresets(cfg, a, b))
+
+	cases := []struct {
+		name string
+		cfg  config.Config
+		want bool
+	}{
+		{"the selection it was built from", withPresets(cfg, a, b), true},
+		{"the same set in a different order", withPresets(cfg, b, a), false},
+		{"a subset", withPresets(cfg, a), false},
+		{"a superset in a different position", withPresets(cfg, b, a, a), false},
+		{"the empty selection", cfg, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := imageMarkerIsCurrent(testVMName, tc.cfg)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestImageMarkerIsCurrent_LegacyTwoLineMarkerIsStale(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
+	legacy := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n2026-07-18T10:00:00Z\n"
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(legacy), 0o644))
+
+	hydrated := hydrateFromMarker(cfg)
+	require.Empty(t, hydrated.Presets)
+	require.Empty(t, hydrated.DockerfilePath)
+
+	for _, check := range []func() (bool, error){
+		func() (bool, error) { return imageMarkerIsCurrent(testVMName, cfg) },
+		func() (bool, error) { return ImageMarkerIsCurrent(testVMName, cfg) },
+	} {
+		current, err := check()
+		require.NoError(t, err)
+		require.False(t, current)
+	}
+}
+
+func TestImageMarkerHydration_StatusPath(t *testing.T) {
+	cfg := testConfig(t)
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	cursor, err := preset.LoadBuiltin("cursor-agent")
+	require.NoError(t, err)
+
+	writeMarkerFor(t, cfg.ImageBuiltMarkerPath(), withPresets(cfg, claude, cursor))
+
+	observed, err := ImageMarkerIsCurrent(testVMName, cfg)
+	require.NoError(t, err)
+	require.True(t, observed, "the observer must recompute against the selection the image was built from")
+
+	launch, err := imageMarkerIsCurrent(testVMName, cfg)
+	require.NoError(t, err)
+	require.False(t, launch, "the launch path must still see a bare `bubble shell` as a rebuild")
+
+	hydrated := hydrateFromMarker(cfg)
+	require.Len(t, hydrated.Presets, 2)
+	require.Equal(t, []string{"claude-code", "cursor-agent"}, []string{hydrated.Presets[0].SourceRef(), hydrated.Presets[1].SourceRef()},
+		"hydration preserves selection order")
+}
+
+func TestImageMarkerHydration_CustomDockerfile(t *testing.T) {
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+
+	cases := []struct {
+		name    string
+		presets []preset.Preset
+	}{
+		{"-f alone", nil},
+		{"-f with a preset", []preset.Preset{claude}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _ := twoStageCfg(t)
+			cfg.Presets = tc.presets
+			writeMarkerFor(t, cfg.ImageBuiltMarkerPath(), cfg)
+
+			observer := cfg
+			observer.Presets = nil
+			observer.DockerfilePath = ""
+
+			hydrated := hydrateFromMarker(observer)
+			require.Equal(t, cfg.DockerfilePath, hydrated.DockerfilePath, "line 4 carries the resolved custom Dockerfile path")
+			require.Len(t, hydrated.Presets, len(tc.presets))
+
+			current, err := ImageMarkerIsCurrent(testVMName, observer)
+			require.NoError(t, err)
+			require.True(t, current, "the observer must recompute against the custom Dockerfile the image was built from")
+
+			stale, err := imageMarkerIsCurrent(testVMName, observer)
+			require.NoError(t, err)
+			require.False(t, stale, "the launch path still sees a preset-less, -f-less shell as a rebuild")
+
+			require.NoError(t, os.WriteFile(cfg.DockerfilePath, []byte("FROM debian:bookworm-slim\nRUN echo edited\n"), 0o644))
+			afterEdit, err := ImageMarkerIsCurrent(testVMName, observer)
+			require.NoError(t, err)
+			require.False(t, afterEdit)
+		})
+	}
+}
+
+func TestImageMarkerHydration_MissingUserPresetDegradesToStale(t *testing.T) {
+	cfg := testConfig(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "my-agent.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("name: my-agent\ninstall: echo hi\n"), 0o644))
+
+	p, err := preset.LoadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, path, p.SourceRef())
+	writeMarkerFor(t, cfg.ImageBuiltMarkerPath(), withPresets(cfg, p))
+
+	current, err := ImageMarkerIsCurrent(testVMName, cfg)
+	require.NoError(t, err)
+	require.True(t, current)
+
+	require.NoError(t, os.Remove(path))
+	require.Empty(t, hydrateFromMarker(cfg).Presets, "an unresolvable token is dropped, not fatal")
+	afterDelete, err := ImageMarkerIsCurrent(testVMName, cfg)
+	require.NoError(t, err, "a vanished preset file must not make bubble status fail")
+	require.False(t, afterDelete)
+}
+
+func TestParseSelectionLine(t *testing.T) {
+	require.Empty(t, parseSelectionLine(""), "an empty line is no selection, never a one-element slice holding \"\"")
+	require.Empty(t, parseSelectionLine("   "))
+	require.Equal(t, []string{"claude-code"}, parseSelectionLine("claude-code"))
+	require.Equal(t, []string{"claude-code", "cursor-agent"}, parseSelectionLine("claude-code, cursor-agent"))
+	require.Equal(t, []string{"cursor-agent", "claude-code"}, parseSelectionLine("cursor-agent, claude-code"))
+	require.Equal(t, []string{"/abs/path/my-agent.yaml", "claude-code"}, parseSelectionLine("/abs/path/my-agent.yaml, claude-code"))
+
+	a, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	b, err := preset.LoadBuiltin("cursor-agent")
+	require.NoError(t, err)
+	require.Equal(t, []string{"cursor-agent", "claude-code"},
+		parseSelectionLine(selectionDisplay([]preset.Preset{b, a})))
+}
+
+func TestMarkerWrite_FourLines(t *testing.T) {
+	cfg := testConfig(t)
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	cursor, err := preset.LoadBuiltin("cursor-agent")
+	require.NoError(t, err)
+
+	t.Run("empty selection writes an empty line 3 and line 4", func(t *testing.T) {
+		src, err := imageSourceFor(testVMName, cfg)
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSuffix(renderMarker(src, cfg), "\n"), "\n")
+		require.Len(t, lines, 4)
+		require.Equal(t, src.Hash(cfg), lines[markerLineHash])
+		require.NotEmpty(t, lines[markerLineTimestamp])
+		require.Equal(t, "", lines[markerLineSelection], "an empty selection writes an empty line, not the literal word none")
+		require.Equal(t, "", lines[markerLineDockerfile])
+	})
+
+	t.Run("non-empty selection writes the joined tokens in order", func(t *testing.T) {
+		sel := withPresets(cfg, cursor, claude)
+		src, err := imageSourceFor(testVMName, sel)
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSuffix(renderMarker(src, sel), "\n"), "\n")
+		require.Len(t, lines, 4)
+		require.Equal(t, "cursor-agent, claude-code", lines[markerLineSelection])
+		require.Equal(t, "", lines[markerLineDockerfile])
+	})
+
+	t.Run("the -f path writes the resolved Dockerfile path on line 4", func(t *testing.T) {
+		two, _ := twoStageCfg(t)
+		src, err := imageSourceFor(testVMName, two)
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSuffix(renderMarker(src, two), "\n"), "\n")
+		require.Len(t, lines, 4)
+		require.Equal(t, "alpha", lines[markerLineSelection])
+		require.Equal(t, two.DockerfilePath, lines[markerLineDockerfile])
+	})
+}
+
+func TestMarkerLine(t *testing.T) {
+	four := []byte("h\nts\nclaude-code\n/tmp/My.Dockerfile\n")
+	require.Equal(t, "h", markerLine(four, markerLineHash))
+	require.Equal(t, "claude-code", markerLine(four, markerLineSelection))
+	require.Equal(t, "/tmp/My.Dockerfile", markerLine(four, markerLineDockerfile))
+
+	legacy := []byte("h\nts\n")
+	require.Equal(t, "h", markerLine(legacy, markerLineHash))
+	require.Equal(t, "", markerLine(legacy, markerLineSelection))
+	require.Equal(t, "", markerLine(legacy, markerLineDockerfile))
+
+	require.Equal(t, "h", markerLine([]byte("h"), markerLineHash))
+	require.Equal(t, "", markerLine(nil, markerLineHash))
 }
 
 func TestImageMarkerIsCurrent_ReadErrorPropagates(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(cfg.ImageBuiltMarkerPath(), 0o755))
 
-	_, err := imageMarkerIsCurrent(cfg)
+	_, err := imageMarkerIsCurrent(testVMName, cfg)
 	require.Error(t, err)
 }
 
 func TestResolveDockerfileBytes(t *testing.T) {
 	cfg := testConfig(t)
 
-	embedded, err := resolveDockerfileBytes(cfg)
+	rendered, err := resolveDockerfileBytes(cfg)
 	require.NoError(t, err)
-	require.Equal(t, bubbleAgentDockerfile, embedded)
+	require.NotEqual(t, bubbleAgentDockerfile, rendered)
+	require.NotContains(t, string(rendered), "{{", "no unexecuted template action may survive into the build context")
+	require.Contains(t, string(rendered), "USER "+cfg.ContainerdUser)
 
 	custom := []byte("FROM debian:bookworm-slim\nRUN echo custom\n")
 	path := filepath.Join(t.TempDir(), "My.Dockerfile")
@@ -607,6 +1141,9 @@ func TestExtractBaseImageRef(t *testing.T) {
 		{"empty", "", ""},
 		{"no-from", "RUN echo hi\n", ""},
 		{"embedded-default", string(bubbleAgentDockerfile), "$BUBBLE_BASE_IMAGE"},
+
+		{"multi-stage", "FROM golang:1.22 AS build\nRUN go build\n\nFROM debian:bookworm-slim\nCOPY --from=build /app /app\n", "debian:bookworm-slim"},
+		{"multi-stage lowercase", "from node as build\nfrom alpine:3.20\n", "alpine:3.20"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -615,19 +1152,109 @@ func TestExtractBaseImageRef(t *testing.T) {
 	}
 }
 
-func TestImageSourceHash(t *testing.T) {
-	base := imageSourceHash([]byte("FROM a\n"), "wanderer", "a")
-	require.NotEmpty(t, base)
-	require.Equal(t, base, imageSourceHash([]byte("FROM a\n"), "wanderer", "a"))
-	require.NotEqual(t, base, imageSourceHash([]byte("FROM b\n"), "wanderer", "a"))
-	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), "other", "a"))
-	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), "wanderer", "b"))
+func TestExtractBaseImageRef_LongLines(t *testing.T) {
+	longRun := "RUN " + strings.Repeat("echo hello && ", 8000) + "true"
+	require.Greater(t, len(longRun), 64*1024, "the fixture must exceed the scanner's default cap")
+
+	t.Run("a long line before the FROM does not lose it", func(t *testing.T) {
+		require.Equal(t, "debian:bookworm-slim",
+			extractBaseImageRef([]byte("# c\n"+longRun+"\nFROM debian:bookworm-slim\n")),
+			"a hash component must not silently become constant because of a long unrelated line")
+	})
+
+	t.Run("a line past even the raised cap degrades, it does not veto", func(t *testing.T) {
+		huge := "RUN " + strings.Repeat("x", maxDockerfileLine+1)
+		require.Equal(t, "", extractBaseImageRef([]byte(huge+"\nFROM debian:bookworm-slim\n")))
+	})
 }
 
-func TestBubbleAgentDockerfile_InstallsClaudeCodeCLI(t *testing.T) {
-	content := string(bubbleAgentDockerfile)
-	require.Contains(t, content, "npm install -g @anthropic-ai/claude-code")
-	require.Contains(t, content, "claude --version")
+func TestImageSourceFor_ADockerfileWithAnUnscannableLineStaysBuildable(t *testing.T) {
+	cfg := testConfig(t)
+	huge := "RUN " + strings.Repeat("x", maxDockerfileLine+1)
+
+	write := func(body string) string {
+		p := filepath.Join(t.TempDir(), "My.Dockerfile")
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+		return p
+	}
+
+	cfg.DockerfilePath = write(huge + "\nFROM debian:bookworm-slim\n")
+	src, err := imageSourceFor(testVMName, cfg)
+	require.NoError(t, err, "a long line must not make an otherwise-buildable Dockerfile unusable")
+	require.Equal(t, "", src.FromRef, "the ref degrades to empty rather than vetoing")
+
+	current, err := imageMarkerIsCurrent(testVMName, cfg)
+	require.NoError(t, err, "the currency check must not fail either — that is what aborted the launch")
+	require.False(t, current)
+
+	other := cfg
+	other.DockerfilePath = write(huge + "\nFROM alpine:3.20\n")
+	otherSrc, err := imageSourceFor(testVMName, other)
+	require.NoError(t, err)
+	require.NotEqual(t, src.Hash(cfg), otherSrc.Hash(other),
+		"Stage1 is the whole file, so the FROM line still moves the hash without FromRef")
+}
+
+func TestImageSourceHash(t *testing.T) {
+	a := preset.New("alpha", nil, nil, "echo a", "", "alpha", []byte("name: alpha\n"))
+
+	base := imageSourceHash([]byte("FROM a\n"), nil, "wanderer", "a", nil)
+	require.NotEmpty(t, base)
+	require.Equal(t, base, imageSourceHash([]byte("FROM a\n"), nil, "wanderer", "a", nil))
+	require.NotEqual(t, base, imageSourceHash([]byte("FROM b\n"), nil, "wanderer", "a", nil))
+	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), nil, "other", "a", nil))
+	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), nil, "wanderer", "b", nil))
+	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), []byte("FROM x\n"), "wanderer", "a", nil))
+	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), nil, "wanderer", "a", []preset.Preset{a}))
+
+	require.NotEqual(t,
+		imageSourceHash([]byte("FROM ab\n"), nil, "wanderer", "", nil),
+		imageSourceHash([]byte("FROM a"), []byte("b\n"), "wanderer", "", nil))
+}
+
+func TestImageSourceHash_SelectionOrderSensitive(t *testing.T) {
+	a := preset.New("alpha", nil, nil, "echo a", "", "alpha", []byte("name: alpha\n"))
+	b := preset.New("beta", nil, nil, "echo b", "", "beta", []byte("name: beta\n"))
+
+	df := []byte("FROM base\n")
+	forward := imageSourceHash(df, nil, "wanderer", "base", []preset.Preset{a, b})
+	reversed := imageSourceHash(df, nil, "wanderer", "base", []preset.Preset{b, a})
+
+	require.NotEqual(t, forward, reversed,
+		"reordering the same presets must move the hash, so a reorder marks the marker stale and forces a rebuild")
+	require.Equal(t, forward, imageSourceHash(df, nil, "wanderer", "base", []preset.Preset{a, b}))
+}
+
+func TestRenderedDockerfile_InstallsClaudeCodeCLIOnlyWhenSelected(t *testing.T) {
+	cfg := testConfig(t)
+
+	bare := string(renderedDefault(t, cfg))
+	require.NotContains(t, bare, "claude-code", "a bare sandbox installs nothing")
+
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	cfg.Presets = []preset.Preset{claude}
+
+	selected := string(renderedDefault(t, cfg))
+	require.Contains(t, selected, "COPY 00-claude-code.install.sh /tmp/00-claude-code.install.sh")
+	require.Contains(t, selected, "RUN sh -eu /tmp/00-claude-code.install.sh")
+	require.Contains(t, selected, "RUN sh -eu /tmp/00-claude-code.verify.sh")
+
+	files := presetScriptFiles(cfg.Presets)
+	require.Len(t, files, 2)
+	require.Contains(t, string(files[0].Content), "npm install -g @anthropic-ai/claude-code")
+	require.Contains(t, string(files[1].Content), "command -v claude && claude --version")
+}
+
+func TestEmbeddedDockerfileTemplate_CarriesNoHardcodedInstalls(t *testing.T) {
+	for _, line := range strings.Split(string(bubbleAgentDockerfile), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		require.NotContains(t, line, "claude-code", "tool installs are preset data now, not template content")
+		require.NotContains(t, line, "cursor.com/install")
+		require.NotContains(t, line, "cursor-agent")
+	}
 }
 
 func TestBubbleAgentDockerfile_SetsUTF8Locale(t *testing.T) {
@@ -652,13 +1279,115 @@ func TestBubbleAgentDockerfile_NoStrayRootPaths(t *testing.T) {
 	}
 }
 
-func TestBubbleAgentDockerfile_NeverBakesHostCredentials(t *testing.T) {
-	content := string(bubbleAgentDockerfile)
-	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "COPY") || strings.HasPrefix(trimmed, "ADD") {
-			require.NotContains(t, trimmed, ".claude")
-			require.NotContains(t, trimmed, ".cursor")
+func TestRenderedDockerfile_NeverBakesHostCredentials(t *testing.T) {
+	cfg := testConfig(t)
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	cfg.Presets = []preset.Preset{claude}
+
+	for _, content := range []string{string(bubbleAgentDockerfile), string(renderedDefault(t, cfg))} {
+		for _, line := range strings.Split(content, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "COPY") || strings.HasPrefix(trimmed, "ADD") {
+				require.NotContains(t, trimmed, ".claude")
+				require.NotContains(t, trimmed, ".cursor")
+			}
 		}
+	}
+}
+
+func TestBuildImage_RejectsAHostileSandboxNameInSharedModeBeforeTouchingTheVM(t *testing.T) {
+	for _, name := range []string{
+		"",
+		".",
+		"bubble-a; rm -rf /",
+		"bubble-a$(id)",
+		"bubble-a\nrm -rf /",
+	} {
+		t.Run(name, func(t *testing.T) {
+			origShell, origCopy := runShellExec, runCopy
+			t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+			runShellExec = func(string, ...string) ([]byte, error) {
+				t.Fatal("buildImage must reject the name before any VM round trip")
+				return nil, nil
+			}
+			runCopy = func(string, string) ([]byte, error) {
+				t.Fatal("buildImage must reject the name before staging anything")
+				return nil, nil
+			}
+
+			cfg := testConfig(t)
+			cfg.Name = name
+
+			err := buildImage(SharedVMName, cfg)
+			require.Error(t, err, "%q must not become a staging-directory segment", name)
+			require.Contains(t, err.Error(), "bubble: error:")
+		})
+	}
+}
+
+func TestBuildImage_StagingDirIsSingleQuotedInBothShellLines(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+
+	var shellLines []string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.HasPrefix(joined, "sh -lc ") {
+			shellLines = append(shellLines, joined)
+		}
+		if strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser) || strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser) {
+			return []byte("1001\n"), nil
+		}
+		return nil, nil
+	}
+	runCopy = alwaysSucceedCopy
+
+	require.NoError(t, buildImage(testVMName, cfg))
+
+	require.Len(t, shellLines, 2, "one mkdir line and one deferred rm -rf line: %v", shellLines)
+	for _, l := range shellLines {
+		require.Contains(t, l, shellSingleQuote("/tmp/bubble-agent"))
+		require.NotContains(t, l, "-p /tmp/bubble-agent",
+			"the path must never reach the shell unquoted")
+		require.NotContains(t, l, "-rf /tmp/bubble-agent")
+	}
+}
+
+func TestBuildImage_StagesBuildContextFilesReadableByRunUser(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	cursor, err := preset.LoadBuiltin("cursor-agent")
+	require.NoError(t, err)
+	cfg.Presets = []preset.Preset{claude, cursor}
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser) || strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser) {
+			return []byte("1001\n"), nil
+		}
+		return nil, nil
+	}
+
+	staged := map[string]os.FileMode{}
+	runCopy = func(src, dst string) ([]byte, error) {
+		info, err := os.Stat(src)
+		require.NoError(t, err)
+		staged[dst[strings.LastIndex(dst, "/")+1:]] = info.Mode().Perm()
+		return nil, nil
+	}
+
+	require.NoError(t, buildImage(testVMName, cfg))
+
+	require.Contains(t, staged, "00-claude-code.install.sh")
+	require.Contains(t, staged, "01-cursor-agent.verify.sh")
+	for name, mode := range staged {
+		require.NotZero(t, mode&0o044, "%s staged as %04o: the run user cannot read it", name, mode)
 	}
 }

@@ -1,0 +1,8 @@
+# The smallest preset that is actually valid: a name plus one mount.
+# Used as the positive control for the loader and as a stand-in user preset.
+name: minimal
+
+mounts:
+  - path: .minimal
+    kind: dir
+    mode: "0700"
