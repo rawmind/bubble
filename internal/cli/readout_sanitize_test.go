@@ -9,12 +9,6 @@ import (
 	"bubble/internal/vm"
 )
 
-// sanitizeInline was introduced for the Presets cell because "a tab in a
-// tabwriter cell shifts columns and could forge a status row" (T-19-16), but
-// the compose rows four lines above it kept sanitizeField — which is
-// sanitizeConsole and explicitly PRESERVES \t and \n. A compose service name
-// comes from the project's own docker-compose.yml, so the same hostile value
-// reached the same tabwriter through the neighbouring call.
 func TestStatus_ComposeRowsCannotForgeAReadoutRow(t *testing.T) {
 	proj := currentComposeProject(t)
 

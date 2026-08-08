@@ -34,7 +34,6 @@ itself failed (for example, limactl is unavailable).`,
 		}
 
 		currentVM := currentFleetVM()
-
 		fleet, err := listBubbleVMs()
 		if err != nil {
 			return err
@@ -53,10 +52,6 @@ itself failed (for example, limactl is unavailable).`,
 				marker = "* "
 			}
 			sizing := fmt.Sprintf("%s CPU / %s", orUnknown(f.CPUs), orUnknown(f.Memory))
-			// Every value below is a tabwriter cell, so sanitizeInline rather than
-			// sanitizeField: the latter preserves \t and \n by design because it
-			// also serves multi-line log bodies, and either one in a cell shifts
-			// the column block or forges a whole readout row (T-19-16).
 			fmt.Fprintf(w, "%s%s\t%s\t%s\t%s\n",
 				marker,
 				sanitizeInline(f.Name),

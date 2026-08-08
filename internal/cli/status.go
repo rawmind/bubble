@@ -30,6 +30,9 @@ var netExists = vm.NetworkExists
 
 var statusLogFlag bool
 
+const statusUnknown = "unknown"
+const statusNone = "none"
+
 func init() {
 	statusCmd.Flags().BoolVar(&statusLogFlag, "log", false, "also print host log files (bubble.log, setup.log, build.log) and, when running, a tail of in-VM logs")
 }
@@ -88,18 +91,18 @@ a read-only tail of the VM console and this project's container logs.`,
 		// what a stopped sandbox's image carries is exactly as knowable as a
 		// running one's. Failure posture matches imageMarkerCur's — a missing
 		// or malformed marker degrades to "none", never to a status failure.
-		presets := "none"
+		presets := statusNone
 		if sel, selErr := imageMarkerSelection(cfg); selErr == nil && strings.TrimSpace(sel) != "" {
 			presets = sanitizeInline(sel)
 		}
 
-		provisioned := "unknown"
-		imageBuilt := "unknown"
-		markerCurrent := "unknown"
-		ownSession := "unknown"
-		sharedSessions := "unknown"
-		networkState := "unknown"
-		composeSummary := "unknown"
+		provisioned := statusUnknown
+		imageBuilt := statusUnknown
+		markerCurrent := statusUnknown
+		ownSession := statusUnknown
+		sharedSessions := statusUnknown
+		networkState := statusUnknown
+		composeSummary := statusUnknown
 		var composeServices []vm.ContainerRow
 
 		if inst.State == "running" {
@@ -118,16 +121,16 @@ a read-only tail of the VM console and this project's container logs.`,
 			}
 			netName := vm.ProjectNetworkName(name)
 			if ok, netErr := netExists(vmName, netName); netErr != nil {
-				networkState = "unknown"
+				networkState = statusUnknown
 			} else if ok {
 				networkState = netName + " (attached)"
 			} else {
-				networkState = "none"
+				networkState = statusNone
 			}
 
 			composeProject := strings.TrimSuffix(netName, "_default")
 			if rows, cerr := listVMContainers(vmName); cerr != nil {
-				composeSummary = "unknown"
+				composeSummary = statusUnknown
 			} else {
 				for _, r := range rows {
 					if r.Project == composeProject && r.Service != "" {
@@ -135,7 +138,7 @@ a read-only tail of the VM console and this project's container logs.`,
 					}
 				}
 				if len(composeServices) == 0 {
-					composeSummary = "none"
+					composeSummary = statusNone
 				} else {
 					composeSummary = fmt.Sprintf("%d running", len(composeServices))
 				}
@@ -154,12 +157,6 @@ a read-only tail of the VM console and this project's container logs.`,
 		fmt.Fprintf(w, "Own session live:\t%s\n", ownSession)
 		fmt.Fprintf(w, "Compose:\t%s\n", composeSummary)
 		for _, r := range composeServices {
-			// sanitizeInline, not sanitizeField: these are tabwriter cells and a
-			// compose service name comes from the project's own docker-compose.yml.
-			// sanitizeField preserves \t and \n by design (it also serves
-			// multi-line log bodies), and either one here shifts the column block
-			// or forges an entire readout row — the same T-19-16 reasoning that
-			// produced sanitizeInline for the Presets cell four lines above.
 			fmt.Fprintf(w, "  %s\t%s\n", sanitizeInline(r.Service), sanitizeInline(r.Status))
 		}
 		fmt.Fprintf(w, "Compose network:\t%s\n", networkState)
@@ -226,11 +223,6 @@ func printHostLog(out io.Writer, path string, tail int, sanitize bool) {
 	fmt.Fprintf(out, "\n=== %s ===\n%s", path, data)
 }
 
-// The three sanitizers below moved to internal/readout so internal/vm could
-// reuse the exact same rules for marker-derived rebuild notices — vm cannot
-// import cli, since cli imports vm (D-C). These wrappers keep every call site
-// in this package unchanged; the doc comments explaining T-19-16/T-19-17 live
-// with the implementations in internal/readout/sanitize.go.
 func sanitizeConsole(data []byte) []byte { return readout.Console(data) }
 
 func tailLines(data []byte, n int) []byte {
@@ -254,7 +246,7 @@ func yesNo(b bool) string {
 
 func orUnknown(s string) string {
 	if s == "" {
-		return "unknown"
+		return statusUnknown
 	}
 	return s
 }

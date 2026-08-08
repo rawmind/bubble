@@ -22,12 +22,6 @@ var composePs = vm.ComposePs
 var composeRestart = vm.ComposeRestart
 var composeResolveFile = vm.ResolveComposeFile
 var composePreflight = vm.RunComposePreflight
-
-// ensureVMObserving is the compose group's launcher, and it is deliberately NOT
-// shell.go's ensureVM. No compose subcommand has a `--preset` or `-f` flag, so
-// its cfg can never carry a selection; the non-hydrating Ensure would read a
-// preset-built marker as stale and rebuild the sandbox to a bare image behind
-// the user's back. See vm.EnsureForObserver.
 var ensureVMObserving = vm.EnsureForObserver
 
 var composeFileFlag string

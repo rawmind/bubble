@@ -30,8 +30,6 @@ var presetFlag []string
 
 func init() {
 	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
-	// Array-valued, never slice-valued: the slice variant comma-splits, which
-	// would silently mangle a value and make the marker's ", " join ambiguous.
 	shellCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset for this sandbox (repeatable; order is install order)")
 	shellCmd.Flags().BoolVar(&sharedFlag, "shared", false, "run this project inside the single global shared VM (bubble-shared) instead of a per-project VM")
 	shellCmd.Flags().StringVar(&networkFlag, "network", "", "attach the sandbox container to this CNI network (created if missing); overrides the auto-joined project network")
