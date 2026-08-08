@@ -1437,3 +1437,44 @@ func TestBuildImage_StagingDirIsSingleQuotedInBothShellLines(t *testing.T) {
 		require.NotContains(t, l, "-rf /tmp/bubble-agent")
 	}
 }
+
+// A preset script staged at os.CreateTemp's default 0600 keeps that mode all
+// the way through `limactl copy` and BuildKit's `COPY`, landing root-owned and
+// unreadable to the non-root run user the preset layers run as — `sh -eu
+// /tmp/<script>.sh` then dies with `cannot open ...: Permission denied` (dash
+// exit 2) and the image build fails on the RUN line.
+func TestBuildImage_StagesBuildContextFilesReadableByRunUser(t *testing.T) {
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+
+	cfg := testConfig(t)
+	claude, err := preset.LoadBuiltin("claude-code")
+	require.NoError(t, err)
+	cursor, err := preset.LoadBuiltin("cursor-agent")
+	require.NoError(t, err)
+	cfg.Presets = []preset.Preset{claude, cursor}
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		if strings.HasSuffix(joined, "id -u "+cfg.ContainerdUser) || strings.HasSuffix(joined, "id -g "+cfg.ContainerdUser) {
+			return []byte("1001\n"), nil
+		}
+		return nil, nil
+	}
+
+	staged := map[string]os.FileMode{}
+	runCopy = func(src, dst string) ([]byte, error) {
+		info, err := os.Stat(src)
+		require.NoError(t, err)
+		staged[dst[strings.LastIndex(dst, "/")+1:]] = info.Mode().Perm()
+		return nil, nil
+	}
+
+	require.NoError(t, buildImage(testVMName, cfg))
+
+	require.Contains(t, staged, "00-claude-code.install.sh")
+	require.Contains(t, staged, "01-cursor-agent.verify.sh")
+	for name, mode := range staged {
+		require.NotZero(t, mode&0o044, "%s staged as %04o: the run user cannot read it", name, mode)
+	}
+}

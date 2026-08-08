@@ -188,6 +188,17 @@ func imageBuildContextDir(tag string) string {
 	return "/tmp/" + tag
 }
 
+// buildContextFileMode is the mode every staged build-context artifact must
+// carry. `os.CreateTemp` makes files 0600, and that mode survives the whole
+// chain — `limactl copy` preserves it into the VM, and BuildKit's `COPY`
+// preserves it again into the image, where the file lands root-owned. The
+// preset layers run their scripts as the non-root run user (D-15 puts `USER`
+// ahead of them), so a 0600 script is unreadable there and `sh -eu /tmp/<s>.sh`
+// dies with `cannot open ...: Permission denied` — dash exit 2, surfacing as a
+// build failure on the RUN line. The scripts are only ever read, never
+// executed directly, so read-for-all is the whole requirement.
+const buildContextFileMode = 0o644
+
 // stageBuildContextFile writes one build-context artifact to a host temp file
 // and copies it into the VM's staging directory. The caller's deferred
 // `sudo rm -rf <stagingDir>` removes every artifact staged this way.
@@ -203,6 +214,9 @@ func stageBuildContextFile(name, stagingDir string, f stagedFile) error {
 		return fmt.Errorf("bubble: error: could not stage %s: %w", f.Name, err)
 	}
 	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("bubble: error: could not stage %s: %w", f.Name, err)
+	}
+	if err := os.Chmod(tmp.Name(), buildContextFileMode); err != nil {
 		return fmt.Errorf("bubble: error: could not stage %s: %w", f.Name, err)
 	}
 
