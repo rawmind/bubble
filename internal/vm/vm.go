@@ -63,6 +63,13 @@ func checkSentinel(name string) (bool, error) {
 }
 
 func Ensure(name string, cfg config.Config, projectDir string) error {
+	return ensure(name, cfg, projectDir, true)
+}
+
+// ensure is Ensure's body. announceSelection says whether the caller was in a
+// position to express a `--preset` selection at all, and so whether a rebuild
+// may be announced as a selection change — see EnsureForObserver (D-B).
+func ensure(name string, cfg config.Config, projectDir string, announceSelection bool) error {
 	shared := sharedMode(name, cfg)
 
 	if shared {
@@ -138,7 +145,7 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 
 	}
 
-	return ensureRunningAndReady(name, cfg, true)
+	return ensureRunningAndReady(name, cfg, true, announceSelection)
 }
 
 // EnsureForObserver is Ensure for a command that needs the VM up but was never
@@ -165,8 +172,15 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 //
 // It still rebuilds when the image is genuinely stale — a marker-version bump or
 // an edited user preset file moves the hash under hydration too.
+//
+// The same distinction governs ANNOUNCEMENTS, which is why this path passes
+// announceSelection=false (D-B). A rebuild notice that says "re-run this
+// command with `--preset cursor-agent` added" is unfollowable advice for
+// `bubble compose up` — compose has no such flag. An observer that could not
+// have expressed a selection must not be told to re-run with one, so its
+// rebuilds keep the generic wording no matter what the marker holds.
 func EnsureForObserver(name string, cfg config.Config, projectDir string) error {
-	return Ensure(name, hydrateFromMarker(cfg), projectDir)
+	return ensure(name, hydrateFromMarker(cfg), projectDir, false)
 }
 
 func EnsureExisting(name string, cfg config.Config) error {
@@ -205,10 +219,10 @@ func EnsureExisting(name string, cfg config.Config) error {
 
 	}
 
-	return ensureRunningAndReady(name, cfg, false)
+	return ensureRunningAndReady(name, cfg, false, false)
 }
 
-func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) error {
+func ensureRunningAndReady(name string, cfg config.Config, rebuildStale, announceSelection bool) error {
 	ready, err := checkSentinel(name)
 	if err != nil {
 		return err
@@ -223,7 +237,12 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale bool) er
 			return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
 		}
 		if !current {
-			fmt.Fprintln(os.Stderr, "bubble: rebuilding sandbox image after an update (this can take a few minutes; no output appears until it finishes)...")
+			// The marker read MUST happen here, before buildImage overwrites it.
+			prior, known := markerSelectionRefs(cfg)
+			if !announceSelection {
+				known = false
+			}
+			fmt.Fprintln(os.Stderr, rebuildNotice(prior, known, selectionRefs(cfg.Presets)))
 			if err := buildImage(name, cfg); err != nil {
 				return err
 			}

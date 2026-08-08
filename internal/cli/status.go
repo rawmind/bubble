@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/readout"
 	"bubble/internal/vm"
 )
 
@@ -226,18 +226,12 @@ func printHostLog(out io.Writer, path string, tail int, sanitize bool) {
 	fmt.Fprintf(out, "\n=== %s ===\n%s", path, data)
 }
 
-var consoleEscape = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
-
-func sanitizeConsole(data []byte) []byte {
-	data = consoleEscape.ReplaceAll(data, nil)
-	out := make([]byte, 0, len(data))
-	for _, b := range data {
-		if b == '\n' || b == '\t' || (b >= 0x20 && b != 0x7f) {
-			out = append(out, b)
-		}
-	}
-	return out
-}
+// The three sanitizers below moved to internal/readout so internal/vm could
+// reuse the exact same rules for marker-derived rebuild notices — vm cannot
+// import cli, since cli imports vm (D-C). These wrappers keep every call site
+// in this package unchanged; the doc comments explaining T-19-16/T-19-17 live
+// with the implementations in internal/readout/sanitize.go.
+func sanitizeConsole(data []byte) []byte { return readout.Console(data) }
 
 func tailLines(data []byte, n int) []byte {
 	lines := bytes.Split(data, []byte("\n"))
@@ -247,36 +241,9 @@ func tailLines(data []byte, n int) []byte {
 	return bytes.Join(lines[len(lines)-n:], []byte("\n"))
 }
 
-// sanitizeField strips ANSI escapes and control bytes but deliberately KEEPS
-// \t and \n, because sanitizeConsole also serves multi-line log bodies where
-// those carry meaning. That makes it the wrong function for a tabwriter cell —
-// every such call site uses sanitizeInline, and this remains as sanitizeInline's
-// first half. It has no other non-test caller, which is why it lives here beside
-// sanitizeInline and sanitizeConsole rather than in ls.go.
-func sanitizeField(s string) string {
-	return string(sanitizeConsole([]byte(s)))
-}
+func sanitizeField(s string) string { return readout.Field(s) }
 
-// sanitizeInline is sanitizeField plus tab/newline flattening, for a value
-// rendered into a single `Label:\tvalue` tabwriter cell.
-//
-// sanitizeField deliberately preserves \t and \n — it also serves multi-line
-// log bodies — but either one inside a cell shifts every column on the line, so
-// a hostile preset path could corrupt the whole readout (T-19-16). Plan 19-03's
-// charset allowlist already makes such a path unacceptable at preflight; this
-// is the defense in depth for a hand-edited marker (T-19-17).
-//
-// \r is not in the map: sanitizeConsole has already dropped it (0x0D is below
-// 0x20 and is neither \n nor \t), so a case for it here could never fire and
-// only suggested a second owner for a rule that has one.
-func sanitizeInline(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\n' {
-			return ' '
-		}
-		return r
-	}, sanitizeField(s))
-}
+func sanitizeInline(s string) string { return readout.Inline(s) }
 
 func yesNo(b bool) string {
 	if b {

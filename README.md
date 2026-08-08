@@ -307,6 +307,11 @@ This is a **deliberate behavioral break**, and it is not silent about it:
   image marker version changed, so even an otherwise-unchanged sandbox rebuilds once.
 - It rebuilds to a **bare** image. `claude` and `cursor-agent` will be **gone** until
   you name them.
+- A launch that drops presets from a sandbox that had them **warns before the rebuild
+  starts**: it names what the current image was built with and prints the `--preset`
+  flags to re-run with, so you can interrupt with Ctrl-C and keep your tooling. The
+  warning does not block — your credentials are not deleted, they stay in the VM and
+  come back as soon as you select the preset again.
 
 To restore the pre-upgrade behavior exactly:
 

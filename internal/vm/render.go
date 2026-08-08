@@ -242,12 +242,19 @@ func selectionDescriptor(presets []preset.Preset) []byte {
 	return buf.Bytes()
 }
 
-// selectionDisplay is the marker's line-3 rendering of the selection: source
-// references joined with ", " in selection order, empty for no selection.
-func selectionDisplay(presets []preset.Preset) string {
+// selectionRefs is the selection's source references in selection order. It is
+// the shared half of selectionDisplay (which renders the marker's line 3) and
+// rebuildNotice (which compares an incoming selection against the marker's).
+func selectionRefs(presets []preset.Preset) []string {
 	refs := make([]string, 0, len(presets))
 	for _, p := range presets {
 		refs = append(refs, p.SourceRef())
 	}
-	return strings.Join(refs, ", ")
+	return refs
+}
+
+// selectionDisplay is the marker's line-3 rendering of the selection: source
+// references joined with ", " in selection order, empty for no selection.
+func selectionDisplay(presets []preset.Preset) string {
+	return strings.Join(selectionRefs(presets), ", ")
 }

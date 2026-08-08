@@ -124,9 +124,9 @@ func TestSharedCreateRaceSingleVM(t *testing.T) {
 	runShellExec = alwaysSucceedShell
 	runCopy = alwaysSucceedCopy
 
-	cfgA, err := config.New("bubble-raceA-aaaaaaaaaaaaaaaa")
+	cfgA, err := config.New("bubble-racea-aaaaaaaaaaaaaaaa")
 	require.NoError(t, err)
-	cfgB, err := config.New("bubble-raceB-bbbbbbbbbbbbbbbb")
+	cfgB, err := config.New("bubble-raceb-bbbbbbbbbbbbbbbb")
 	require.NoError(t, err)
 
 	var wg sync.WaitGroup
