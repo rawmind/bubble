@@ -6,9 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The rules asserted here moved out of internal/cli/status.go so internal/vm
-// could reuse them (D-C). internal/cli keeps its own tests, which drive the
-// real commands; these give the moved rules an owner in their new home.
 func TestSanitizers(t *testing.T) {
 	cases := []struct {
 		name string

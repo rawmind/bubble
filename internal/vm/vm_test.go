@@ -599,13 +599,6 @@ func TestEnsureExisting_StaleMarkerDoesNotRebuild(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Credential paths are ensured on every launch, not only when a rebuild
-// happened — the marker being current says nothing about whether the VM-side
-// paths still exist.
-//
-// The cfg carries a preset: a bare sandbox deliberately skips the round trip
-// (it has no credential paths at all), so a preset-less cfg here would assert
-// the shortcut rather than the property.
 func TestEnsureCredentialPaths_CalledUnconditionallyEvenWhenImageMarkerCurrent(t *testing.T) {
 	restoreEnsureVars(t)
 
@@ -705,8 +698,6 @@ func TestEnsureCredentialPaths_ReadRunUserIDsFailurePropagates(t *testing.T) {
 	require.Contains(t, err.Error(), "could not read cached sandbox user UID/GID")
 }
 
-// The bare default must not depend on the UID/GID cache at all: with no preset
-// there are no credential paths to provision, so a missing cache is not an error.
 func TestEnsureCredentialPaths_BareDefaultNeedsNoUIDCache(t *testing.T) {
 	restoreEnsureVars(t)
 
@@ -772,9 +763,6 @@ func sharedCredentialTestConfig(t *testing.T) config.Config {
 	return cfg
 }
 
-// D-21: the one-time re-login notice fires exactly once per project, gated by a
-// host-side sentinel. A notice that reappeared every launch would read as a
-// recurring credential failure, which is the confusion it exists to prevent.
 func TestEnsureCredentialPaths_SharedWarnsOnce(t *testing.T) {
 	t.Run("shared mode warns on the first launch and never again", func(t *testing.T) {
 		cfg := sharedCredentialTestConfig(t)
@@ -807,8 +795,6 @@ func TestEnsureCredentialPaths_SharedWarnsOnce(t *testing.T) {
 	})
 }
 
-// D-22: the legacy pooled paths are abandoned in place. The provisioning script
-// must not so much as name them — no copy, no chown, no stat (T-19-21).
 func TestEnsureCredentialPaths_NoLegacyMigration(t *testing.T) {
 	cfg := sharedCredentialTestConfig(t)
 
@@ -819,7 +805,7 @@ func TestEnsureCredentialPaths_NoLegacyMigration(t *testing.T) {
 		"the legacy pooled path must never appear in the provisioning script")
 	require.Contains(t, script, "/home/"+cfg.ContainerdUser+"/credentials/"+cfg.Name+"/.creds")
 	for _, verb := range []string{"cp ", "mv ", "rsync", "stat "} {
-		require.NotContains(t, script, verb, "no migration machinery may exist (D-22)")
+		require.NotContains(t, script, verb, "no migration machinery may exist")
 	}
 }
 
@@ -946,15 +932,6 @@ func fakeExitError(code int) *exec.ExitError {
 	return exitErr
 }
 
-// Every `bubble compose` subcommand builds its cfg from newConfig(name)
-// alone — none of them has a `--preset` or `-f` flag — and then called
-// Ensure, whose currency check recomputes from cfg VERBATIM. A preset-built
-// marker therefore read as stale and compose spent minutes rebuilding the
-// sandbox to a BARE image, erasing marker line 3. There was no workaround: no
-// compose subcommand can be told the selection.
-//
-// Section A reproduces that. Section B is the fix. Section B fails if
-// EnsureForObserver ever stops hydrating.
 func TestEnsureForObserver_ComposeShapedCfgDoesNotRebuildAPresetImage(t *testing.T) {
 	restoreEnsureVars(t)
 
@@ -969,7 +946,6 @@ func TestEnsureForObserver_ComposeShapedCfgDoesNotRebuildAPresetImage(t *testing
 	presetSrc, err := imageSourceFor(name, withPreset)
 	require.NoError(t, err)
 
-	// The marker a `bubble shell --preset claude-code` build leaves behind.
 	writePresetMarker := func() {
 		require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
 		require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(),
@@ -981,7 +957,6 @@ func TestEnsureForObserver_ComposeShapedCfgDoesNotRebuildAPresetImage(t *testing
 		return markerLine(data, markerLineSelection)
 	}
 
-	// ensureCredentialPaths needs the UID/GID cache once a selection is live.
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.RunUserIDsCachePath()), 0o755))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 

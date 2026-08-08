@@ -68,7 +68,7 @@ func TestComposeDown_VolumesFlagThreaded(t *testing.T) {
 
 func TestComposeLogs_UnknownFlagRejected(t *testing.T) {
 	_, err := execRoot(t, []string{"compose", "logs", "--nope"})
-	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough (D-06)")
+	require.Error(t, err, "an unknown flag must be rejected by cobra — no passthrough")
 }
 
 func TestComposeLogs_ExcessPositionalRejected(t *testing.T) {
@@ -359,7 +359,7 @@ func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
 		return fmt.Errorf("bubble: error: no such service nope (available: api)")
 	}
 	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
-		t.Fatal("ensureVMObserving must not be called when a service name fails validation (D-02)")
+		t.Fatal("ensureVMObserving must not be called when a service name fails validation")
 		return nil
 	}
 	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {

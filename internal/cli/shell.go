@@ -106,11 +106,6 @@ the same sandbox.`,
 				return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, openErr)
 			}
 			probe.Close()
-			// This path is written verbatim as line 4 of the image-built marker,
-			// which markerLine reads back positionally. A macOS filename may
-			// contain a newline, and one here would shift every reader by a line
-			// — the same round-trip hazard the --preset preflight guards, through
-			// a different door.
 			if bad := preset.MarkerLineBreaker(resolved); bad != "" {
 				return fmt.Errorf("bubble: error: -f path %q contains %s; it would forge a line boundary in the image-built marker", resolved, bad)
 			}

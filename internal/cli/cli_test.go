@@ -140,9 +140,6 @@ func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
 	require.Contains(t, err.Error(), "attach failed")
 }
 
-// resetShellFlags clears the cobra-bound shell flags. presetFlag in particular
-// is a StringArrayVar: cobra APPENDS across Execute() calls, so without this a
-// later test sees an earlier test's selection.
 func resetShellFlags(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
@@ -240,15 +237,6 @@ func TestShellCmd_NoPresetLeavesSelectionEmpty(t *testing.T) {
 	require.Empty(t, captured, "no --preset means the bare default: nothing selected (D-10)")
 }
 
-// presetShellHarness stubs everything around preset resolution but deliberately
-// leaves the resolvePresets seam pointing at the real preset.Resolve — these
-// tests exist to prove the real resolver runs, in the right place, before any
-// limactl call. ensureVM's captured selection is the only output.
-//
-// Every one of these tests resets presetFlag itself as well as through
-// resetShellFlags: presetFlag is a StringArrayVar and cobra APPENDS across
-// Execute() calls, so a leftover from an earlier test silently changes the
-// selection this one sees.
 func presetShellHarness(t *testing.T, onEnsure func(cfg config.Config)) {
 	t.Helper()
 

@@ -97,8 +97,6 @@ func labelIndex(t *testing.T, lines []string, label string) int {
 	return -1
 }
 
-// D-08 fixes the position, not just the presence: the readout sits between
-// `Marker current:` and `Own session live:`.
 func TestStatusCmd_PresetsLine(t *testing.T) {
 	stubStatusCompose(t, "running", noCompose, noNetwork)
 	imageMarkerSelection = func(config.Config) (string, error) {
@@ -117,7 +115,6 @@ func TestStatusCmd_PresetsLine(t *testing.T) {
 	require.Equal(t, 1, strings.Count(joined, "Presets:"), "exactly one readout line, no per-preset detail block (D-06/D-08)")
 }
 
-// A toolless sandbox is the default under D-10, so blank would read as a bug.
 func TestStatusCmd_PresetsLineEmptyPrintsNone(t *testing.T) {
 	stubStatusCompose(t, "running", noCompose, noNetwork)
 	imageMarkerSelection = func(config.Config) (string, error) { return "", nil }
@@ -126,8 +123,6 @@ func TestStatusCmd_PresetsLineEmptyPrintsNone(t *testing.T) {
 	require.Regexp(t, `^Presets:\s+none$`, lines[labelIndex(t, lines, "Presets:")])
 }
 
-// Follows the marker read's existing failure posture: status never fails
-// because a marker is missing or malformed.
 func TestStatusCmd_PresetsLineReadErrorPrintsNone(t *testing.T) {
 	stubStatusCompose(t, "running", noCompose, noNetwork)
 	imageMarkerSelection = func(config.Config) (string, error) { return "", errors.New("marker unreadable") }
@@ -136,15 +131,11 @@ func TestStatusCmd_PresetsLineReadErrorPrintsNone(t *testing.T) {
 	require.Regexp(t, `^Presets:\s+none$`, lines[labelIndex(t, lines, "Presets:")])
 }
 
-// T-19-16: a tab or control character in a preset path must not shift the
-// tabwriter's columns for the rest of the readout.
 func TestStatusCmd_PresetsLineSanitized(t *testing.T) {
 	const hostile = "claude-code\tInjected:\tvalue\x1b[31m\x07, /p/\nMode:\tfake"
 
 	stubStatusCompose(t, "running", noCompose, noNetwork)
 
-	// A benign render of the same readout, for line-count comparison below.
-	// Taken through the same stub so HOME and every path-bearing line match.
 	imageMarkerSelection = func(config.Config) (string, error) { return "claude-code", nil }
 	benign := statusLines(t)
 
@@ -152,12 +143,6 @@ func TestStatusCmd_PresetsLineSanitized(t *testing.T) {
 	lines := statusLines(t)
 	i := labelIndex(t, lines, "Presets:")
 
-	// The tab half of T-19-16, asserted on the VALUE rather than on the rendered
-	// line. `require.NotContains(lines[i], "\t")` cannot fail: tabwriter has
-	// already converted every tab to padding spaces by the time the test sees
-	// the output, so that assertion passed even with sanitizeInline replaced by
-	// sanitizeField. What must actually hold is that the cell handed to the
-	// tabwriter carries no tab, because a tab there is an extra tabwriter cell.
 	require.NotContains(t, sanitizeInline(hostile), "\t",
 		"a tab in the cell opens an extra tabwriter column")
 	require.NotContains(t, sanitizeInline(hostile), "\n",
@@ -167,8 +152,6 @@ func TestStatusCmd_PresetsLineSanitized(t *testing.T) {
 	require.NotContains(t, lines[i], "\x07")
 	require.Contains(t, lines[i], "claude-code")
 
-	// The newline half, asserted against the whole readout rather than against
-	// one label bubble happened to guess: a hostile value must not add a line.
 	require.Len(t, lines, len(benign), "a hostile value must not forge a readout row")
 	for _, l := range lines {
 		require.False(t, strings.HasPrefix(l, "Injected:"), "a hostile value must not forge a readout row")
@@ -186,17 +169,6 @@ func countPrefixed(lines []string, prefix string) int {
 	return n
 }
 
-// RESEARCH Pitfall 2 at the CLI layer. `bubble status` must consult the
-// HYDRATING observer (vm.ImageMarkerIsCurrent, which reads marker lines 3 and 4
-// back before recomputing), not a check that recomputes against the empty
-// selection newConfig(name) hands it — that is the whole of the bug, and its
-// red state is `Marker current: no` forever on every preset-built sandbox.
-//
-// The behavioral half lives in internal/vm (TestImageMarkerHydration_StatusPath
-// and TestImageMarkerHydration_CustomDockerfile), because writing a genuine
-// preset-built marker needs the vm package's hash internals. This half pins the
-// wiring: the seam really is bound to the hydrating observer, it is called with
-// the resolved VM name, and its answer reaches the readout.
 func TestStatusCmd_MarkerCurrentWithPresets(t *testing.T) {
 	require.Equal(t,
 		reflect.ValueOf(vm.ImageMarkerIsCurrent).Pointer(),
@@ -223,15 +195,12 @@ func TestStatusCmd_MarkerCurrentWithPresets(t *testing.T) {
 	require.Contains(t, lines[labelIndex(t, lines, "Presets:")], "claude-code, cursor-agent")
 }
 
-// The readout must not cost a VM round-trip, and must not add a flag.
 func TestStatusCmd_ReadOnlyInvariant(t *testing.T) {
 	stubStatusCompose(t, "running", noCompose, noNetwork)
 
 	var selCalls int
 	imageMarkerSelection = func(cfg config.Config) (string, error) {
 		selCalls++
-		// The seam receives only a config: there is no VM name to reach for
-		// and no shell exec available on this path.
 		require.NotEmpty(t, cfg.ImageBuiltMarkerPath())
 		return "claude-code", nil
 	}
@@ -240,11 +209,8 @@ func TestStatusCmd_ReadOnlyInvariant(t *testing.T) {
 	require.Equal(t, 1, selCalls, "the marker is read exactly once per status invocation")
 	require.Contains(t, lines[labelIndex(t, lines, "Presets:")], "claude-code")
 
-	// No --preset flag on statusCmd: status reports what the image was built
-	// from, which is by construction the honest answer (D-09).
 	require.Nil(t, statusCmd.Flags().Lookup("preset"))
 
-	// And the real seam is a pure host-side read, needing no VM at all.
 	t.Setenv("HOME", t.TempDir())
 	cfg, err := config.New("bubble-statusro-0000000000000000")
 	require.NoError(t, err)
@@ -253,7 +219,6 @@ func TestStatusCmd_ReadOnlyInvariant(t *testing.T) {
 	require.Empty(t, sel)
 }
 
-// The unexported reader on the vm side, exercised through the exported seam.
 func TestImageMarkerSelection_ReadsLineThree(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	cfg, err := config.New("bubble-statussel-0000000000000000")

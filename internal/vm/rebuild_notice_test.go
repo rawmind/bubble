@@ -15,12 +15,7 @@ import (
 	"bubble/internal/preset"
 )
 
-// --- helpers ---------------------------------------------------------------
 
-// stderrCapture swaps os.Stderr for a pipe (the pattern from
-// cmd/bubble/main_test.go) and drains it in the background, so a test can read
-// what has been written SO FAR — which is how the ordering claim "the notice is
-// printed before buildImage runs" becomes assertable rather than assumed.
 type stderrCapture struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer
@@ -63,15 +58,12 @@ func captureStderr(t *testing.T) *stderrCapture {
 	return c
 }
 
-// soFar is eventually consistent: the drain goroutine may not have copied the
-// most recent write yet, so callers poll with require.Eventually.
 func (c *stderrCapture) soFar() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.buf.String()
 }
 
-// finish closes the write end and returns everything written.
 func (c *stderrCapture) finish() string {
 	if !c.closed {
 		c.closed = true
@@ -81,9 +73,6 @@ func (c *stderrCapture) finish() string {
 	return c.soFar()
 }
 
-// stubEnsureExecs makes checkSentinel report a ready sandbox and lets buildImage
-// run to completion without a Lima VM. Mirrors the stub pattern in
-// TestBuildImage_StagesPresetScriptsAndWritesFourLineMarker.
 func stubEnsureExecs(t *testing.T, cfg config.Config) {
 	t.Helper()
 	origShell, origCopy := runShellExec, runCopy
@@ -109,7 +98,6 @@ func writeMarkerLines(t *testing.T, cfg config.Config, lines ...string) {
 		[]byte(strings.Join(lines, "\n")+"\n"), 0o644))
 }
 
-// --- rebuildNotice ---------------------------------------------------------
 
 func TestRebuildNotice_UnknownMarkerKeepsGenericWording(t *testing.T) {
 	require.Equal(t, rebuildNoticeGeneric, rebuildNotice(nil, false, []string{"claude-code"}),
@@ -153,7 +141,7 @@ func TestRebuildNotice_ReorderReportsBothSelections(t *testing.T) {
 		[]string{"cursor-agent", "claude-code"})
 
 	require.Contains(t, got, "from `claude-code, cursor-agent` to `cursor-agent, claude-code`",
-		"install order is part of the selection (D-16), so a reorder is a real rebuild cause")
+		"install order is part of the selection, so a reorder is a real rebuild cause")
 	require.NotContains(t, got, "warning", "an order change moves the hash but drops nothing")
 }
 
@@ -169,8 +157,6 @@ func TestRebuildNotice_PartialDropNamesOnlyDroppedPresets(t *testing.T) {
 		"only the DROPPED refs get flags: re-inserting them into a changed selection has no single correct position, so the surviving preset must not be offered back")
 }
 
-// T-19-9-02: the re-run hint is a shell command line assembled from
-// marker-derived text, so a ref the user could not paste verbatim is quoted.
 func TestRebuildNotice_UserPresetPathIsShellQuotedInReRunHint(t *testing.T) {
 	quoted := rebuildNotice([]string{"/Users/me/My Project/my-tool.yaml"}, true, nil)
 	require.Contains(t, quoted, "--preset '/Users/me/My Project/my-tool.yaml'")
@@ -181,7 +167,6 @@ func TestRebuildNotice_UserPresetPathIsShellQuotedInReRunHint(t *testing.T) {
 		"a ref inside the safe charset stays paste-clean and unquoted")
 }
 
-// --- markerSelectionRefs ---------------------------------------------------
 
 func TestMarkerSelectionRefs_MissingLegacyAndFourLineMarkers(t *testing.T) {
 	t.Run("absent marker is unknown", func(t *testing.T) {
@@ -216,8 +201,6 @@ func TestMarkerSelectionRefs_MissingLegacyAndFourLineMarkers(t *testing.T) {
 	})
 }
 
-// T-19-9-01: marker line 3 is hand-editable host state that this path now
-// prints, so it goes through the same sanitizer `bubble status` uses.
 func TestMarkerSelectionRefs_SanitizesMarkerDerivedText(t *testing.T) {
 	cfg := testConfig(t)
 	writeMarkerLines(t, cfg, "some-hash", "2026-08-08T00:00:00Z", "clau\x1b[31mde-code,\tcursor-agent", "")
@@ -227,14 +210,12 @@ func TestMarkerSelectionRefs_SanitizesMarkerDerivedText(t *testing.T) {
 	require.Equal(t, []string{"claude-code", "cursor-agent"}, refs)
 }
 
-// --- wiring ----------------------------------------------------------------
 
 func TestEnsureRunningAndReady_AnnouncesDropAllBeforeRebuilding(t *testing.T) {
 	cfg := testConfig(t)
 	claude, err := preset.LoadBuiltin("claude-code")
 	require.NoError(t, err)
 
-	// The image on disk was built WITH claude-code; this launch names no preset.
 	writeMarkerFor(t, cfg.ImageBuiltMarkerPath(), withPresets(cfg, claude))
 
 	origShell, origCopy := runShellExec, runCopy
@@ -255,7 +236,6 @@ func TestEnsureRunningAndReady_AnnouncesDropAllBeforeRebuilding(t *testing.T) {
 
 	var noticeSeenDuringBuild bool
 	runCopy = func(src, dst string) ([]byte, error) {
-		// This runs inside buildImage — the notice must already be on stderr.
 		if !noticeSeenDuringBuild {
 			require.Eventually(t, func() bool {
 				return strings.Contains(capture.soFar(), "REMOVES all tool presets")
@@ -275,8 +255,6 @@ func TestEnsureRunningAndReady_AnnouncesDropAllBeforeRebuilding(t *testing.T) {
 	require.Contains(t, out, "--preset claude-code")
 }
 
-// D-B: an observer (bubble compose/status) could not have expressed a --preset,
-// so telling it to re-run with one is unfollowable advice.
 func TestEnsureRunningAndReady_ObserverPathKeepsGenericWording(t *testing.T) {
 	cfg := testConfig(t)
 	claude, err := preset.LoadBuiltin("claude-code")

@@ -8,10 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Resolve dedupes by preset identity, which says nothing about the paths
-// those presets ask for. Every outcome of a path collision is silent (a mode
-// silently lost) or opaque (an aborted launch reported as "Failed to prepare
-// sandbox credential paths"), so it has to fail at selection time.
 func TestCheckMountPathConflicts(t *testing.T) {
 	mk := func(ref string, mounts ...Mount) Preset {
 		return New(ref, mounts, nil, "echo hi", "", ref, nil)
@@ -67,8 +63,6 @@ func TestCheckMountPathConflicts(t *testing.T) {
 	})
 }
 
-// The check belongs to Resolve so it fails host-side, before ensureVM: a
-// selection error should not cost a user a VM boot to discover.
 func TestResolve_RejectsCollidingMountPaths(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {
@@ -84,8 +78,6 @@ func TestResolve_RejectsCollidingMountPaths(t *testing.T) {
 	_, err := Resolve(dir, []string{a, b})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), ".shared")
-	// SourceRef, not name: for a file preset the resolved path is what tells the
-	// user which of their own files to edit.
 	require.Contains(t, err.Error(), a)
 	require.Contains(t, err.Error(), b)
 

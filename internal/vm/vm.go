@@ -66,9 +66,6 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 	return ensure(name, cfg, projectDir, true)
 }
 
-// ensure is Ensure's body. announceSelection says whether the caller was in a
-// position to express a `--preset` selection at all, and so whether a rebuild
-// may be announced as a selection change — see EnsureForObserver (D-B).
 func ensure(name string, cfg config.Config, projectDir string, announceSelection bool) error {
 	shared := cfg.IsShared(name)
 	if shared {
@@ -147,37 +144,6 @@ func ensure(name string, cfg config.Config, projectDir string, announceSelection
 	return ensureRunningAndReady(name, cfg, true, announceSelection)
 }
 
-// EnsureForObserver is Ensure for a command that needs the VM up but was never
-// able to express a preset selection or a custom Dockerfile.
-//
-// `bubble compose up/down/logs/ps/restart` build their cfg from newConfig(name)
-// alone — none of them registers a `--preset` or `-f` flag, so cfg.Presets and
-// cfg.DockerfilePath are always empty there. Passing that cfg to Ensure makes
-// imageMarkerIsCurrent, which by design recomputes from cfg VERBATIM, read a
-// preset-built (or `-f`-built) marker as stale: compose then spends minutes
-// rebuilding the sandbox to a BARE image, erases marker lines 3 and 4, and the
-// next `bubble shell --preset ...` rebuilds it back. One rebuild per
-// alternation, indefinitely, with no flag the user could pass to stop it.
-//
-// So these commands get the same hydrating view that `bubble status` gets
-// (ImageMarkerIsCurrent in status.go): ask the marker what the image was
-// actually built from, and check currency against that. An observer that never
-// chose a selection must not be read as having chosen the empty one.
-//
-// This is deliberately a SEPARATE entry point rather than a hydrate inside
-// ensureRunningAndReady: a preset-less `bubble shell` genuinely does choose the
-// empty selection, and D-10 makes that a rebuild to bare on purpose. Hydrating
-// unconditionally would erase that intentional break.
-//
-// It still rebuilds when the image is genuinely stale — a marker-version bump or
-// an edited user preset file moves the hash under hydration too.
-//
-// The same distinction governs ANNOUNCEMENTS, which is why this path passes
-// announceSelection=false (D-B). A rebuild notice that says "re-run this
-// command with `--preset cursor-agent` added" is unfollowable advice for
-// `bubble compose up` — compose has no such flag. An observer that could not
-// have expressed a selection must not be told to re-run with one, so its
-// rebuilds keep the generic wording no matter what the marker holds.
 func EnsureForObserver(name string, cfg config.Config, projectDir string) error {
 	return ensure(name, hydrateFromMarker(cfg), projectDir, false)
 }
@@ -236,7 +202,7 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale, announc
 			return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
 		}
 		if !current {
-			// The marker read MUST happen here, before buildImage overwrites it.
+			// The marker read MUST happen here, before buildImage overwrites it
 			prior, known := markerSelectionRefs(cfg)
 			if !announceSelection {
 				known = false

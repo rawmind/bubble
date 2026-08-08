@@ -58,9 +58,6 @@ func containerPathsOf(ms MountSet) []string {
 	return out
 }
 
-// T-19-08 at the mount-set boundary: two projects in the shared VM must get
-// disjoint VM-side sources while the container sees the same paths it always
-// did. If the VM paths ever collide, one project reads the other's credentials.
 func TestMountSet_SharedNamespacing(t *testing.T) {
 	a := namedMountSetTestConfig(t, "bubble-alpha-1111111111111111", namespacingTestPreset())
 	b := namedMountSetTestConfig(t, "bubble-beta-2222222222222222", namespacingTestPreset())
@@ -91,9 +88,6 @@ func TestMountSet_SharedNamespacing(t *testing.T) {
 	}
 }
 
-// D-20 applies namespacing only in shared mode: a per-project sandbox keeps the
-// paths it already has, so its existing credential state stays valid and there
-// is nothing to migrate.
 func TestMountSet_PerProjectPathsUnchanged(t *testing.T) {
 	cfg := namedMountSetTestConfig(t, "bubble-alpha-1111111111111111", namespacingTestPreset())
 
@@ -107,9 +101,6 @@ func TestMountSet_PerProjectPathsUnchanged(t *testing.T) {
 	}
 }
 
-// RESEARCH Pitfall 3, asserted negatively: the provisioning script must create
-// the namespaced VM path and must never mention the container path, or nerdctl
-// binds a source that was never created and credentials silently vanish.
 func TestToScript_UsesNamespacedVMPath(t *testing.T) {
 	cfg := namedMountSetTestConfig(t, "bubble-alpha-1111111111111111", namespacingTestPreset())
 
@@ -127,8 +118,6 @@ func TestToScript_UsesNamespacedVMPath(t *testing.T) {
 }
 
 func TestMountSetFor_BareDefaultIsEmptyAndNeedsNoUIDCache(t *testing.T) {
-	// No UID/GID cache written at all: a preset-less sandbox must not fail on
-	// a cache that was never populated.
 	cfg := config.Config{Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer"}
 
 	ms, err := MountSetFor("bubble-x", cfg)
@@ -183,9 +172,6 @@ func TestMountSetFor_ReproducesClaudeCodeCredentialPaths(t *testing.T) {
 	require.Equal(t, []byte("{}"), ms.Files[0].InitContent)
 }
 
-// The wording is the validator's: a Validate sweep runs in front of the loop;
-// MountSetFor's own kind switch and ParsedMode call are kept as the layer
-// behind it and are simply no longer the first to fire.
 func TestMountSetFor_RejectsUnknownKindAndBadMode(t *testing.T) {
 	badKind := preset.New("alpha", []preset.Mount{{Path: ".x", Kind: "socket", Mode: "0700"}}, nil, "echo a", "", "alpha", nil)
 	_, err := MountSetFor("bubble-x", mountSetTestConfig(t, badKind))
@@ -198,11 +184,6 @@ func TestMountSetFor_RejectsUnknownKindAndBadMode(t *testing.T) {
 	require.Contains(t, err.Error(), "is not an octal file mode")
 }
 
-// The charset allowlist is the second half of the T-19-01 mitigation, but
-// preset.New is an exported constructor that never touches the validator —
-// so "presets are validated" was a property of the loaders, not of the type.
-// Both consumers must therefore re-validate, or the single-quote escaper
-// stands alone in front of a root shell.
 func TestMountSetFor_ReValidatesPresetsBuiltOutsideALoader(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -253,10 +234,6 @@ func TestMountSetAddDirectory_AppendsEntry(t *testing.T) {
 	require.Equal(t, "1000:1000", ms.Directories[0].ContainerEntry.Owner)
 }
 
-// The provisioning script runs inside the VM, so every path it touches must be
-// the VM path. The container path is what the bind mount targets and must never
-// be created in the VM — the two are equal today but plan 19-05 makes them
-// diverge, and creating the wrong one silently breaks credential binds.
 func TestMountSetToScript_IncludesDirectoriesFilesAndOwners(t *testing.T) {
 	var ms MountSet
 	ms.AddDirectory("/etc/bubble", "/vm/etc/bubble", 0o755, "1000:1000")
@@ -305,18 +282,14 @@ func TestMountSetToScript_GuardsAgainstSymlinkTargets(t *testing.T) {
 	require.Less(t, guardIdx, mkdirIdx, "the symlink guard must precede mkdir -p")
 }
 
-// In shared mode cfg.Name is a segment of the credential containment root —
-// the segment that provides the per-project isolation of D-20/T-19-08 — and
-// config.New rejects only a separator and "..". The run user beside it is
-// checked; this is the same check for the same reason at the same site.
 func TestMountSetFor_RejectsAHostileSandboxNameInSharedMode(t *testing.T) {
 	for _, name := range []string{
-		".",                  // collapses the namespace to the credentials root
-		"",                   // empties the segment
-		"bubble-a\nrm -rf /", // a newline in a value bound for a root shell
+		".",
+		"",
+		"bubble-a\nrm -rf /",
 		"bubble-a; id",
 		"bubble-a$(id)",
-		"Bubble-Alpha", // not the machine-generated form
+		"Bubble-Alpha",
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := namedMountSetTestConfig(t, name, namespacingTestPreset())
@@ -326,7 +299,6 @@ func TestMountSetFor_RejectsAHostileSandboxNameInSharedMode(t *testing.T) {
 		})
 	}
 
-	// A real machine-generated name is 44 bytes and must still pass.
 	realName, err := naming.NameWithPostfix(t.TempDir())
 	require.NoError(t, err)
 	cfg := namedMountSetTestConfig(t, realName, namespacingTestPreset())
@@ -334,18 +306,11 @@ func TestMountSetFor_RejectsAHostileSandboxNameInSharedMode(t *testing.T) {
 	require.NoError(t, err, "the real %d-byte sandbox name %q must be accepted", len(realName), realName)
 	require.NotEmpty(t, ms.Directories)
 
-	// Per-project mode never interpolates cfg.Name into a path, so it is not
-	// this function's business to police it there.
 	loose := namedMountSetTestConfig(t, "Bubble-Alpha", namespacingTestPreset())
 	_, err = MountSetFor(loose.Name, loose)
 	require.NoError(t, err)
 }
 
-// `[ -L p ]` tests only the final component, so a leaf-only guard leaves
-// `mkdir -p` free to follow a symlinked ancestor. Every component between the
-// vouched root and the leaf must be guarded before anything creates or descends
-// into it — `credentials/<project>/.config/cursor` has three such ancestors and
-// the pre-fix generator guarded none of them.
 func TestToScript_GuardsEveryAncestorBelowRoot(t *testing.T) {
 	cfg := namedMountSetTestConfig(t, "bubble-alpha-1111111111111111", namespacingTestPreset())
 
@@ -365,24 +330,16 @@ func TestToScript_GuardsEveryAncestorBelowRoot(t *testing.T) {
 		guard := "if [ -L '" + ancestor + "' ];"
 		require.Contains(t, script, guard, "%q is created by mkdir -p and must be guarded first", ancestor)
 
-		// The guard has to come before the FIRST line that would create or
-		// descend into it, not merely appear somewhere in the script.
 		firstUse := strings.Index(script, "mkdir -p '"+ancestor+"'")
 		require.NotEqual(t, -1, firstUse, "%q must be created explicitly, not implicitly by a deeper mkdir -p", ancestor)
 		require.Less(t, strings.Index(script, guard), firstUse,
 			"the guard on %q must precede its mkdir", ancestor)
 	}
 
-	// The vouched root is bubble's own and is not re-created; anything above it
-	// is off-limits, because /home is not a directory bubble established.
 	require.NotContains(t, script, "mkdir -p '"+root+"'\n")
 	require.NotContains(t, script, "if [ -L '/home' ]")
 }
 
-// Without a vouched root the walk must stop at the immediate parent. Guarding
-// every component up to "/" would trip over directories bubble does not own and
-// that are legitimately symlinks on a real host — macOS's /var and /tmp both
-// are.
 func TestToScript_WithoutRootGuardsOnlyTheImmediateParent(t *testing.T) {
 	var ms MountSet
 	ms.AddFile("/c/file", "/vm/deep/nested/file", 0o600, "1000:1000", []byte("{}"))
@@ -422,9 +379,6 @@ func TestAncestorsToCreate(t *testing.T) {
 func TestToScript_ShellSafe(t *testing.T) {
 	root := t.TempDir()
 
-	// A directory name and a seed carrying every metacharacter that would let a
-	// preset break out of `sudo sh -c` — including a single quote, the one
-	// character the single-quote escaper has to handle specially.
 	evilLeaf := `$(touch pwned-subst)` + "`touch pwned-backtick`" + `;touch pwned-semi;"dq";'sq';\z;%s;%d;$HOME`
 	evilDir := filepath.Join(root, evilLeaf)
 	seedPath := filepath.Join(root, "seed")
@@ -436,15 +390,10 @@ func TestToScript_ShellSafe(t *testing.T) {
 
 	script := ms.ToScript()
 
-	// Every interpolated value is a single-quoted word. Go's %q would have
-	// emitted a double-quoted one, inside which the shell still expands $,
-	// backticks and backslashes.
 	require.Contains(t, script, shellSingleQuote(evilDir))
 	require.Contains(t, script, shellSingleQuote(seed))
 	require.NotContains(t, script, `"`+evilDir+`"`, "the path must never be double-quoted")
 
-	// Run the generated script for real, with mkdir/chmod/chown replaced by echo
-	// stubs so the transcript shows exactly what the real commands would see.
 	transcript := replayScript(t, root, script)
 
 	require.Contains(t, transcript, "mkdir -p -m 0700 "+evilDir,
@@ -467,18 +416,11 @@ func TestToScript_ShellSafe(t *testing.T) {
 		"seed content is a printf data argument, so %%s/%%d, $HOME and backticks stay literal")
 }
 
-// replayScript executes the generated script under a real POSIX shell with
-// mkdir, chmod and chown replaced by transcript stubs. Only the seed write
-// touches the filesystem, inside the supplied temp root.
 func replayScript(t *testing.T, cwd, script string) string {
 	t.Helper()
 	return replayScriptStubbing(t, cwd, script, "mkdir", "chmod", "chown")
 }
 
-// replayScriptStubbing is replayScript with control over which commands are
-// stubbed. Leaving mkdir real is what lets a test prove the script actually
-// creates the directories it claims to — a transcript stub would report the
-// call and then let the following redirect fail for want of the directory.
 func replayScriptStubbing(t *testing.T, cwd, script string, stubbed ...string) string {
 	t.Helper()
 	binDir := t.TempDir()
@@ -495,10 +437,6 @@ func replayScriptStubbing(t *testing.T, cwd, script string, stubbed ...string) s
 	return string(out)
 }
 
-// A file mount's parent is created by the file loop or by nobody. Replayed with
-// a REAL mkdir so the seed redirect has to survive on its own: with no parent
-// creation the script aborts under `set -e` with "Directory nonexistent" and
-// ensureCredentialPaths fails the whole launch.
 func TestToScript_CreatesParentOfNestedFileMount(t *testing.T) {
 	root := t.TempDir()
 	seedPath := filepath.Join(root, "credentials", "bubble-alpha-1111111111111111", ".config", "gh", "hosts.yml")
@@ -513,9 +451,6 @@ func TestToScript_CreatesParentOfNestedFileMount(t *testing.T) {
 	require.Equal(t, "github.com: {}\n", string(written))
 }
 
-// The shape the two built-ins hide: a preset declaring only file mounts has no
-// dir mount whose mkdir -p could create the shared-mode /credentials/<project>/
-// subtree for it.
 func TestMountSetFor_FileOnlyPresetCreatesItsParentInSharedMode(t *testing.T) {
 	fileOnly := preset.New("gh-ish", []preset.Mount{
 		{Path: ".config/gh/hosts.yml", Kind: "file", Mode: "0600", Init: "{}"},
@@ -555,23 +490,11 @@ func TestMountSetToScript_OmitsChownWhenOwnerEmpty(t *testing.T) {
 		"no owner means no chown at all, in either loop and in any spelling")
 }
 
-// `mkdir -p -m MODE` binds the mode only when it CREATES the directory
-// (POSIX), and the file loop's chmod used to sit inside the `if [ ! -f ]` create
-// branch. So a declared mode applied on first launch and never again: a preset
-// author tightening `.claude` from "0755" to "0700" shipped a change that had no
-// effect on any existing sandbox, and any `.claude.json` predating this phase
-// kept whatever mode it had.
-//
-// Replayed with a REAL mkdir and a REAL chmod — only chown is stubbed — against
-// paths that already exist at the wrong mode, which is the case the generator
-// could not fix.
 func TestToScript_ConvergesModeOnAPathThatAlreadyExists(t *testing.T) {
 	root := t.TempDir()
 	dirPath := filepath.Join(root, "existing-dir")
 	filePath := filepath.Join(root, "existing-file")
 
-	// The pre-existing state: an ancestor-created directory at the umask default
-	// and a seed file from before the mode was declared.
 	require.NoError(t, os.MkdirAll(dirPath, 0o755))
 	require.NoError(t, os.Chmod(dirPath, 0o755))
 	require.NoError(t, os.WriteFile(filePath, []byte("already here"), 0o644))
@@ -593,17 +516,12 @@ func TestToScript_ConvergesModeOnAPathThatAlreadyExists(t *testing.T) {
 	require.Equal(t, os.FileMode(0o600), fi.Mode().Perm(),
 		"a declared file mode must converge, not only apply at creation")
 
-	// Convergence must not clobber content: init is still create-only.
 	body, err := os.ReadFile(filePath)
 	require.NoError(t, err)
 	require.Equal(t, "already here", string(body),
 		"init content is written only when the file does not exist")
 }
 
-// replayScriptExpectingFailure is replayScriptStubbing for a script that is
-// SUPPOSED to abort. It returns the combined output so the caller can assert on
-// the diagnostic — asserting merely "it failed" would be vacuous here, since the
-// unguarded script also fails, just opaquely.
 func replayScriptExpectingFailure(t *testing.T, cwd, script string) string {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", script)
@@ -613,13 +531,6 @@ func replayScriptExpectingFailure(t *testing.T, cwd, script string) string {
 	return string(out)
 }
 
-// CheckMountPathConflicts reasons only about the current selection, but the
-// VM side is persistent state, so the same collision also arrives across
-// launches — preset A claims `.x` as a dir, then preset B claims it as a file.
-// Unguarded, the seed redirect ran against a directory and `set -e` surfaced
-// `Failed to prepare sandbox credential paths` with nothing naming the cause;
-// the reverse died at `mkdir: File exists`. Both still abort, which is right —
-// but they must now say why.
 func TestToScript_DiagnosesAPathWhoseKindChangedBetweenLaunches(t *testing.T) {
 	t.Run("declared dir, exists as a file", func(t *testing.T) {
 		root := t.TempDir()
@@ -653,8 +564,6 @@ func TestToScript_DiagnosesAPathWhoseKindChangedBetweenLaunches(t *testing.T) {
 			"the opaque redirect failure is what this guard replaces")
 	})
 
-	// The guard must not fire on the ordinary case: the path exists at the right
-	// kind, which is every launch after the first.
 	t.Run("declared kind matches what exists", func(t *testing.T) {
 		root := t.TempDir()
 		dirPath := filepath.Join(root, "d")
@@ -670,10 +579,6 @@ func TestToScript_DiagnosesAPathWhoseKindChangedBetweenLaunches(t *testing.T) {
 	})
 }
 
-// The ancestor walk is per-mount, so without a memo a shared-mode two-preset
-// selection emitted the guard + mkdir for each shared ancestor once per
-// mount — four times each for the two built-ins. Correct but noisy, and the
-// generated script is only ever read in a failure transcript.
 func TestToScript_EmitsEachSharedAncestorExactlyOnce(t *testing.T) {
 	cfg := namedMountSetTestConfig(t, "bubble-alpha-1111111111111111", namespacingTestPreset())
 
@@ -694,13 +599,9 @@ func TestToScript_EmitsEachSharedAncestorExactlyOnce(t *testing.T) {
 			"ancestor %q must be guarded once", ancestor)
 	}
 
-	// The memo must not have swallowed the guard entirely, and it must still
-	// precede the first thing that descends into the ancestor.
 	root := shellSingleQuote("/home/wanderer/credentials")
 	require.Less(t, strings.Index(script, symlinkGuard(root)), strings.Index(script, "mkdir -p "+root+"\n"))
 
-	// Every leaf still gets its own guard and creation — the memo covers
-	// ancestors only.
 	for _, p := range vmPathsOf(ms) {
 		require.Contains(t, script, symlinkGuard(shellSingleQuote(p)))
 	}

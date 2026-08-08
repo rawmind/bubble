@@ -24,7 +24,6 @@ func testConfig(t *testing.T) config.Config {
 	return cfg
 }
 
-// markerHashFor is the hash a fresh build of cfg would write to line 1.
 func markerHashFor(t *testing.T, cfg config.Config) string {
 	t.Helper()
 	src, err := imageSourceFor(testVMName, cfg)
@@ -32,7 +31,6 @@ func markerHashFor(t *testing.T, cfg config.Config) string {
 	return src.Hash(cfg)
 }
 
-// renderedDefault is the Dockerfile the default (no -f) path builds from.
 func renderedDefault(t *testing.T, cfg config.Config) []byte {
 	t.Helper()
 	out, err := resolveDockerfileBytes(cfg)
@@ -307,8 +305,6 @@ func TestBuildImage_CustomDockerfileStagesUserBytes(t *testing.T) {
 	require.Equal(t, expectedHash, strings.SplitN(string(markerContents), "\n", 2)[0])
 }
 
-// twoStageCfg is `-f` plus a preset selection — the only combination that
-// triggers D-14's two-stage build.
 func twoStageCfg(t *testing.T) (config.Config, []byte) {
 	t.Helper()
 	custom := []byte("FROM debian:bookworm-slim\nRUN echo distinctive-custom-marker\nUSER root\n")
@@ -364,17 +360,12 @@ func TestBuildImage_TwoStage(t *testing.T) {
 
 	require.NoError(t, buildImage(testVMName, cfg))
 
-	// Both builds and the probe happen, in this order: stage 1, probe, stage 2.
 	require.Equal(t,
 		[]string{"mkdir", "copy", "copy", "copy", "copy", "build", "probe", "build", "discover-uid", "discover-gid"},
 		order)
 
-	// Stage 1 is the user's file, byte-for-byte unmodified — the literal proof
-	// of Phase 8's raw-build contract, retargeted at stage 1 (D-14).
 	require.Equal(t, custom, copied["Dockerfile"], "stage 1 must stage the custom Dockerfile byte-for-byte")
 
-	// Both artifacts plus the preset scripts live under the ONE per-tag staging
-	// dir the deferred cleanup removes (T-19-18).
 	require.Contains(t, copied, stageTwoDockerfileName)
 	require.Contains(t, copied, "00-alpha.install.sh")
 	require.Contains(t, copied, "00-alpha.verify.sh")
@@ -397,7 +388,6 @@ func TestBuildImage_TwoStage(t *testing.T) {
 	require.Contains(t, stageTwoBuild, "-t bubble-agent ")
 	require.NotContains(t, stageTwoBuild, baseTag, "stage 2 tags the final image, not the base")
 
-	// The run contract is probed against stage 1, before any preset work.
 	require.Contains(t, strings.Join(probeArgs, " "), baseTag)
 	require.NotContains(t, strings.Join(probeArgs, " "), "root bubble-agent sh")
 
@@ -437,9 +427,6 @@ func TestBuildImage_TwoStage_ProbeFailureSkipsStageTwo(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "marker must not be written when the probe fails")
 }
 
-// RESEARCH Pitfall 10: stage 2's first FROM is <tag>-base, a local naming
-// artifact. Feeding it to the hash would make the fromRef component constant
-// and useless, so fromRef is read from the user's raw file on the `-f` path.
 func TestImageSourceHash_FromRefUsesUserDockerfile(t *testing.T) {
 	cfg, custom := twoStageCfg(t)
 
@@ -453,8 +440,6 @@ func TestImageSourceHash_FromRefUsesUserDockerfile(t *testing.T) {
 	require.Equal(t, baseImageTagFor(testVMName, cfg), extractBaseImageRef(src.Stage2),
 		"stage 2 really does FROM the base tag — it is just not what the hash records")
 
-	// Changing the user's base image moves the hash; the stage-2 artifact alone
-	// could never express that, since its FROM never changes.
 	before := src.Hash(cfg)
 	require.NoError(t, os.WriteFile(cfg.DockerfilePath,
 		[]byte("FROM ubuntu:24.04\nRUN echo distinctive-custom-marker\nUSER root\n"), 0o644))
@@ -464,10 +449,6 @@ func TestImageSourceHash_FromRefUsesUserDockerfile(t *testing.T) {
 	require.Equal(t, "ubuntu:24.04", after.FromRef)
 }
 
-// The two-stage build is entered only when BOTH a custom Dockerfile and a
-// preset selection are present. `-f` alone must stay the single raw build Phase
-// 8 specified — no bubble-authored USER or WORKDIR layered over a user image
-// nobody asked to modify.
 func TestBuildImage_CustomDockerfileWithoutPresetsStaysSingleStage(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -513,7 +494,6 @@ func TestBuildImage_CustomDockerfileWithoutPresetsStaysSingleStage(t *testing.T)
 }
 
 func TestFA02Hint(t *testing.T) {
-	// The three BuildKit diagnostics that identify an unresolved local FROM.
 	for _, out := range []string{
 		"ERROR: failed to solve: failed to resolve source metadata for docker.io/library/bubble-agent-base:latest",
 		"pull access denied, repository does not exist",
@@ -774,8 +754,6 @@ func TestImageMarkerIsCurrent_MatchingHashIsCurrent(t *testing.T) {
 	require.True(t, current)
 }
 
-// D-10's behavioral break, pinned: a marker written for one selection is stale
-// for any other, so changing (or dropping) --preset forces a rebuild.
 func TestImageMarkerIsCurrent_SelectionChangeIsStale(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
@@ -900,7 +878,6 @@ func TestImageMarkerIsCurrent_SourceSwitchIsStale(t *testing.T) {
 	require.True(t, currentA)
 }
 
-// writeMarkerFor writes the marker a real build of cfg would write.
 func writeMarkerFor(t *testing.T, markerPath string, cfg config.Config) {
 	t.Helper()
 	src, err := imageSourceFor(testVMName, cfg)
@@ -914,8 +891,6 @@ func withPresets(cfg config.Config, presets ...preset.Preset) config.Config {
 	return cfg
 }
 
-// D-11/D-16: the selection is part of the image's identity, and its ORDER is
-// part of the selection.
 func TestImageMarkerIsCurrent_SelectionChange(t *testing.T) {
 	cfg := testConfig(t)
 	a, err := preset.LoadBuiltin("claude-code")
@@ -945,16 +920,12 @@ func TestImageMarkerIsCurrent_SelectionChange(t *testing.T) {
 	}
 }
 
-// Every legacy marker predates the v3-presets version bump, so it can never
-// match — the intended one-time global rebuild, with no format migration.
 func TestImageMarkerIsCurrent_LegacyTwoLineMarkerIsStale(t *testing.T) {
 	cfg := testConfig(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.ImageBuiltMarkerPath()), 0o755))
 	legacy := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n2026-07-18T10:00:00Z\n"
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(legacy), 0o644))
 
-	// It hydrates to an empty selection and an empty Dockerfile path rather
-	// than erroring.
 	hydrated := hydrateFromMarker(cfg)
 	require.Empty(t, hydrated.Presets)
 	require.Empty(t, hydrated.DockerfilePath)
@@ -969,9 +940,6 @@ func TestImageMarkerIsCurrent_LegacyTwoLineMarkerIsStale(t *testing.T) {
 	}
 }
 
-// The Pitfall 2 fix, stated as the disagreement it is: for the SAME cfg the
-// observer says current and the launch path says stale, because they are
-// answering different questions.
 func TestImageMarkerHydration_StatusPath(t *testing.T) {
 	cfg := testConfig(t)
 	claude, err := preset.LoadBuiltin("claude-code")
@@ -981,7 +949,6 @@ func TestImageMarkerHydration_StatusPath(t *testing.T) {
 
 	writeMarkerFor(t, cfg.ImageBuiltMarkerPath(), withPresets(cfg, claude, cursor))
 
-	// cfg carries NO selection — exactly what `bubble status` builds.
 	observed, err := ImageMarkerIsCurrent(testVMName, cfg)
 	require.NoError(t, err)
 	require.True(t, observed, "the observer must recompute against the selection the image was built from")
@@ -996,9 +963,6 @@ func TestImageMarkerHydration_StatusPath(t *testing.T) {
 		"hydration preserves selection order")
 }
 
-// The pre-existing `-f` currency bug's regression guard (D-38): status never
-// sets DockerfilePath, so every `-f` sandbox reported `Marker current: no`
-// forever. Marker line 4 is what fixes it.
 func TestImageMarkerHydration_CustomDockerfile(t *testing.T) {
 	claude, err := preset.LoadBuiltin("claude-code")
 	require.NoError(t, err)
@@ -1007,9 +971,7 @@ func TestImageMarkerHydration_CustomDockerfile(t *testing.T) {
 		name    string
 		presets []preset.Preset
 	}{
-		// The literal pre-existing bug: `-f` alone, no presets, single stage.
 		{"-f alone", nil},
-		// And the two-stage path this plan adds.
 		{"-f with a preset", []preset.Preset{claude}},
 	}
 	for _, tc := range cases {
@@ -1018,7 +980,6 @@ func TestImageMarkerHydration_CustomDockerfile(t *testing.T) {
 			cfg.Presets = tc.presets
 			writeMarkerFor(t, cfg.ImageBuiltMarkerPath(), cfg)
 
-			// Exactly what `bubble status` builds: same paths, no selection, no -f.
 			observer := cfg
 			observer.Presets = nil
 			observer.DockerfilePath = ""
@@ -1035,7 +996,6 @@ func TestImageMarkerHydration_CustomDockerfile(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, stale, "the launch path still sees a preset-less, -f-less shell as a rebuild")
 
-			// Editing the user's Dockerfile makes even the hydrated view stale.
 			require.NoError(t, os.WriteFile(cfg.DockerfilePath, []byte("FROM debian:bookworm-slim\nRUN echo edited\n"), 0o644))
 			afterEdit, err := ImageMarkerIsCurrent(testVMName, observer)
 			require.NoError(t, err)
@@ -1044,8 +1004,6 @@ func TestImageMarkerHydration_CustomDockerfile(t *testing.T) {
 	}
 }
 
-// A user preset file that is deleted or edited after the build must make the
-// image report stale, not make status error out.
 func TestImageMarkerHydration_MissingUserPresetDegradesToStale(t *testing.T) {
 	cfg := testConfig(t)
 	dir := t.TempDir()
@@ -1076,7 +1034,6 @@ func TestParseSelectionLine(t *testing.T) {
 	require.Equal(t, []string{"cursor-agent", "claude-code"}, parseSelectionLine("cursor-agent, claude-code"))
 	require.Equal(t, []string{"/abs/path/my-agent.yaml", "claude-code"}, parseSelectionLine("/abs/path/my-agent.yaml, claude-code"))
 
-	// selectionDisplay and parseSelectionLine are one round trip.
 	a, err := preset.LoadBuiltin("claude-code")
 	require.NoError(t, err)
 	b, err := preset.LoadBuiltin("cursor-agent")
@@ -1130,7 +1087,6 @@ func TestMarkerLine(t *testing.T) {
 	require.Equal(t, "claude-code", markerLine(four, markerLineSelection))
 	require.Equal(t, "/tmp/My.Dockerfile", markerLine(four, markerLineDockerfile))
 
-	// A legacy two-line marker reads as empty for the lines it lacks.
 	legacy := []byte("h\nts\n")
 	require.Equal(t, "h", markerLine(legacy, markerLineHash))
 	require.Equal(t, "", markerLine(legacy, markerLineSelection))
@@ -1151,8 +1107,6 @@ func TestImageMarkerIsCurrent_ReadErrorPropagates(t *testing.T) {
 func TestResolveDockerfileBytes(t *testing.T) {
 	cfg := testConfig(t)
 
-	// The default path renders the embedded template rather than returning it
-	// raw: the template carries actions that must not reach BuildKit.
 	rendered, err := resolveDockerfileBytes(cfg)
 	require.NoError(t, err)
 	require.NotEqual(t, bubbleAgentDockerfile, rendered)
@@ -1188,9 +1142,6 @@ func TestExtractBaseImageRef(t *testing.T) {
 		{"no-from", "RUN echo hi\n", ""},
 		{"embedded-default", string(bubbleAgentDockerfile), "$BUBBLE_BASE_IMAGE"},
 
-		// The FINAL stage's base is what the produced image derives from.
-		// Returning the first FROM handed `-f` users writing multi-stage builds a
-		// FromRef that tracked their builder stage instead.
 		{"multi-stage", "FROM golang:1.22 AS build\nRUN go build\n\nFROM debian:bookworm-slim\nCOPY --from=build /app /app\n", "debian:bookworm-slim"},
 		{"multi-stage lowercase", "from node as build\nfrom alpine:3.20\n", "alpine:3.20"},
 	}
@@ -1201,15 +1152,6 @@ func TestExtractBaseImageRef(t *testing.T) {
 	}
 }
 
-// bufio.Scanner's 64 KiB default line cap made a long line — a minified RUN
-// one-liner is not exotic — stop the scan, so FromRef silently degraded to a
-// constant for exactly the Dockerfiles most likely to have such a line. The
-// raised buffer fixes that case.
-//
-// The same fix then made a scan failure VETO the build, which was the wrong
-// end of the trade. FromRef is redundant on the `-f` path — imageSourceHash
-// already digests the whole file as Stage1 — so a scan failure must cost a
-// redundant hash bit, not the user's sandbox.
 func TestExtractBaseImageRef_LongLines(t *testing.T) {
 	longRun := "RUN " + strings.Repeat("echo hello && ", 8000) + "true"
 	require.Greater(t, len(longRun), 64*1024, "the fixture must exceed the scanner's default cap")
@@ -1226,15 +1168,6 @@ func TestExtractBaseImageRef_LongLines(t *testing.T) {
 	})
 }
 
-// The property that actually matters: a Dockerfile BuildKit would accept must
-// stay buildable. A single line past maxDockerfileLine used to make
-// imageSourceFor — and therefore both imageMarkerIsCurrent and buildImage —
-// return an error, so `bubble shell -f` aborted with "could not check
-// image-built marker" on a file its own builder would have built fine.
-//
-// The hash still tracks that file: Stage1 is the whole Dockerfile, so editing
-// the FROM line moves the hash even with FromRef empty. That is asserted here
-// rather than assumed, because it is the entire justification for degrading.
 func TestImageSourceFor_ADockerfileWithAnUnscannableLineStaysBuildable(t *testing.T) {
 	cfg := testConfig(t)
 	huge := "RUN " + strings.Repeat("x", maxDockerfileLine+1)
@@ -1274,7 +1207,6 @@ func TestImageSourceHash(t *testing.T) {
 	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), []byte("FROM x\n"), "wanderer", "a", nil))
 	require.NotEqual(t, base, imageSourceHash([]byte("FROM a\n"), nil, "wanderer", "a", []preset.Preset{a}))
 
-	// Components are 0x00-separated, so no two different splits collide.
 	require.NotEqual(t,
 		imageSourceHash([]byte("FROM ab\n"), nil, "wanderer", "", nil),
 		imageSourceHash([]byte("FROM a"), []byte("b\n"), "wanderer", "", nil))
@@ -1293,8 +1225,6 @@ func TestImageSourceHash_SelectionOrderSensitive(t *testing.T) {
 	require.Equal(t, forward, imageSourceHash(df, nil, "wanderer", "base", []preset.Preset{a, b}))
 }
 
-// The claude-code install moved out of the Dockerfile and into preset data; it
-// must still reach the image, now only when the preset is selected.
 func TestRenderedDockerfile_InstallsClaudeCodeCLIOnlyWhenSelected(t *testing.T) {
 	cfg := testConfig(t)
 
@@ -1310,8 +1240,6 @@ func TestRenderedDockerfile_InstallsClaudeCodeCLIOnlyWhenSelected(t *testing.T) 
 	require.Contains(t, selected, "RUN sh -eu /tmp/00-claude-code.install.sh")
 	require.Contains(t, selected, "RUN sh -eu /tmp/00-claude-code.verify.sh")
 
-	// The commands themselves live in the staged scripts, byte-for-byte as the
-	// pre-phase Dockerfile ran them.
 	files := presetScriptFiles(cfg.Presets)
 	require.Len(t, files, 2)
 	require.Contains(t, string(files[0].Content), "npm install -g @anthropic-ai/claude-code")
@@ -1351,8 +1279,6 @@ func TestBubbleAgentDockerfile_NoStrayRootPaths(t *testing.T) {
 	}
 }
 
-// bubble now emits the COPY lines itself, so this checks the rendered output:
-// a preset's credential paths must never be baked into the image.
 func TestRenderedDockerfile_NeverBakesHostCredentials(t *testing.T) {
 	cfg := testConfig(t)
 	claude, err := preset.LoadBuiltin("claude-code")
@@ -1370,17 +1296,11 @@ func TestRenderedDockerfile_NeverBakesHostCredentials(t *testing.T) {
 	}
 }
 
-// In shared mode the image tag IS cfg.Name, and the tag becomes the staging
-// directory that buildImage interpolates into `sudo mkdir -p` and, in a
-// deferred cleanup, `sudo rm -rf`. config.New rejects only a separator and "..",
-// so ".", the empty string, a newline and a shell metacharacter all reached that
-// position. MountSetFor validates the same value at the one other place it
-// becomes a path segment; buildImage applied no check at the same risk.
 func TestBuildImage_RejectsAHostileSandboxNameInSharedModeBeforeTouchingTheVM(t *testing.T) {
 	for _, name := range []string{
-		"",                   // `sudo rm -rf /tmp/`
-		".",                  // `sudo rm -rf /tmp/.`
-		"bubble-a; rm -rf /", // a metacharacter in a root shell line
+		"",
+		".",
+		"bubble-a; rm -rf /",
 		"bubble-a$(id)",
 		"bubble-a\nrm -rf /",
 	} {
@@ -1406,8 +1326,6 @@ func TestBuildImage_RejectsAHostileSandboxNameInSharedModeBeforeTouchingTheVM(t 
 	}
 }
 
-// The staging directory reaches `sh -lc` as one single-quoted word, in both
-// the mkdir and the deferred rm -rf.
 func TestBuildImage_StagingDirIsSingleQuotedInBothShellLines(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -1438,11 +1356,6 @@ func TestBuildImage_StagingDirIsSingleQuotedInBothShellLines(t *testing.T) {
 	}
 }
 
-// A preset script staged at os.CreateTemp's default 0600 keeps that mode all
-// the way through `limactl copy` and BuildKit's `COPY`, landing root-owned and
-// unreadable to the non-root run user the preset layers run as — `sh -eu
-// /tmp/<script>.sh` then dies with `cannot open ...: Permission denied` (dash
-// exit 2) and the image build fails on the RUN line.
 func TestBuildImage_StagesBuildContextFilesReadableByRunUser(t *testing.T) {
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })

@@ -49,7 +49,7 @@ func TestEnsureNetwork_CreatePathRunsInspectCreateCatCopyCp(t *testing.T) {
 
 	require.NoError(t, EnsureNetwork("bubble-foo-0000000000000000", config.Config{}, "bubble-foo_default"))
 	require.Equal(t, []string{"inspect", "link-delete", "create", "cat", "copy", "cp"}, order,
-		"D-01 explicit --network must reach network create on nerdctl 2.3.4's real not-found wording, "+
+		"explicit --network must reach network create on nerdctl 2.3.4's real not-found wording, "+
 			"and must first clear any orphaned bridge link left by a previous teardown")
 }
 
@@ -441,7 +441,7 @@ func TestNetworkExists_Classification(t *testing.T) {
 		}
 
 		exists, err := NetworkExists("bubble-foo-0000000000000000", "bubble-foo_default")
-		require.NoError(t, err, "D-02 auto-join must treat nerdctl 2.3.4's real not-found wording as absent")
+		require.NoError(t, err, "auto-join must treat nerdctl 2.3.4's real not-found wording as absent")
 		require.False(t, exists)
 	})
 

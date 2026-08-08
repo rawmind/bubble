@@ -92,9 +92,6 @@ func TestParsedMode_RejectsNonOctal(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestLoadFile_AcceptsValidMinimal is the positive control: whatever else the
-// rejection table proves, the loader must still accept a well-formed preset
-// file read off disk, with the resolved path as its provenance.
 func TestLoadFile_AcceptsValidMinimal(t *testing.T) {
 	path := fixture(t, "valid-minimal.yaml")
 	p, err := LoadFile(path)
@@ -118,9 +115,6 @@ func TestLoadFile_RejectsMissingFile(t *testing.T) {
 	require.Contains(t, err.Error(), "bubble: error: cannot read preset")
 }
 
-// TestLoad_Rejects is the malformed-input table. Every case is a real file on
-// disk, because a user preset arrives as a file and the loader must reject it
-// at exactly that boundary.
 func TestLoad_Rejects(t *testing.T) {
 	cases := []struct {
 		file    string
@@ -195,10 +189,6 @@ func TestLoad_Rejects(t *testing.T) {
 	}
 }
 
-// TestMountPathSafety is the charset + containment table. It runs against
-// Validate directly so the accept cases are as visible as the reject cases:
-// this validator is the second half of the T-19-01 mitigation (plan 19-01's
-// single-quote escaper is the first), and neither half alone is the fix.
 func TestMountPathSafety(t *testing.T) {
 	const runUser = "wanderer"
 
@@ -300,7 +290,6 @@ func TestMountPathSafety(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "init")
 
-		// An empty init on a file is legal and seeds a zero-byte file.
 		require.NoError(t, Validate(New("t", []Mount{{Path: ".f", Kind: "file", Mode: "0600", Init: ""}}, nil, "", "", "t.yaml", nil), runUser))
 	})
 
@@ -328,10 +317,6 @@ func TestMountPathSafety(t *testing.T) {
 	})
 }
 
-// TestBuiltins holds every embedded preset to the same bar as a user file.
-// D-01: there is one loader and one validator, and a built-in is a worked
-// example of a user preset — so a built-in that could not be authored by a
-// user would be a lie in the documentation.
 func TestBuiltins(t *testing.T) {
 	names := BuiltinNames()
 	require.NotEmpty(t, names)
@@ -370,23 +355,6 @@ func TestBuiltinCursorAgent_Decodes(t *testing.T) {
 		"the cursor installer drops its binary in ~/.local/bin; without this entry the tool is installed but unreachable (D-02)")
 }
 
-// TestBuiltins_ReproduceLegacyHardcodedBehavior is the assumption-delta
-// companion invariant for this phase's central generalization.
-//
-// Before this phase the sandbox image hardcoded four credential mounts, two
-// tool installs, two verifies and one PATH append. Those are now data in two
-// built-in presets, and D-27 promises the old behavior is exactly reproducible
-// with `--preset claude-code --preset cursor-agent`.
-//
-// The expectations below are written as literals derived from the DELETED
-// DefaultMountSet and Dockerfile, deliberately NOT read back out of the YAML —
-// so editing a built-in cannot make this test agree with itself.
-//
-// A RED here does not mean "update the expectation". It means the
-// generalization has drifted from the behavior it replaced: `--preset
-// claude-code --preset cursor-agent` no longer reproduces the pre-phase
-// sandbox, and D-27's promise is broken. Whoever made it red should say so out
-// loud, in the phase that reintroduces or mutates the assumption.
 func TestBuiltins_ReproduceLegacyHardcodedBehavior(t *testing.T) {
 	const drift = "the two built-ins no longer reproduce the pre-phase hardcoded sandbox — D-27 promised `--preset claude-code --preset cursor-agent` is exactly the old behavior"
 
@@ -396,7 +364,6 @@ func TestBuiltins_ReproduceLegacyHardcodedBehavior(t *testing.T) {
 	require.NoError(t, err)
 	selection := []Preset{claude, cursor}
 
-	// The four mounts the deleted DefaultMountSet built, home-relative.
 	type mountFact struct {
 		kind string
 		mode int
@@ -420,11 +387,6 @@ func TestBuiltins_ReproduceLegacyHardcodedBehavior(t *testing.T) {
 	}
 	require.Equal(t, wantMounts, gotMounts, "%s: the four credential mount paths, kinds, modes and seeds must match exactly", drift)
 
-	// The single PATH entry, contributed by cursor-agent. The pre-phase image
-	// spent two Dockerfile instructions on this (a .bashrc append and an ENV
-	// PATH line); under D-02 they become one `path:` entry that the renderer
-	// hoists. This asserts the entry; TestRender_LayerOrderAndPath asserts the
-	// hoisting. Together they cover what the two deleted lines did.
 	require.Equal(t, []string{".local/bin"}, HoistPaths(selection),
 		"%s: exactly one PATH entry, contributed by cursor-agent", drift)
 
@@ -478,7 +440,6 @@ func TestResolve_UnknownNameListsBuiltinsAndHintsAtPathForm(t *testing.T) {
 	require.Contains(t, err.Error(), "unknown preset")
 	require.Contains(t, err.Error(), "claude-code", "the error must list what is available")
 
-	// The single most likely mistake: a file sitting right there in cwd.
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "my-agent"), []byte("name: my-agent\ninstall: echo hi\n"), 0o600))
 	_, err = Resolve(cwd, []string{"my-agent"})
 	require.Error(t, err)
@@ -554,9 +515,6 @@ func TestIsPathForm(t *testing.T) {
 	}
 }
 
-// TestPathHoisting_FirstWinsStable pins the D-02/D-11 ordering rule in the one
-// place it is implemented, so the renderer and any future consumer cannot
-// drift apart on it.
 func TestPathHoisting_FirstWinsStable(t *testing.T) {
 	a := New("a", nil, []string{".local/bin", "tools/bin"}, "", "", "a", nil)
 	b := New("b", nil, []string{"tools/bin", ".cargo/bin", ".local/bin"}, "", "", "b", nil)

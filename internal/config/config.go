@@ -19,8 +19,6 @@ type Config struct {
 	SandboxDir     string
 	ContainerdUser string
 	DockerfilePath string
-	// Presets is the resolved --preset selection, in selection order. Nil is
-	// the bare default: no tool mounts, no installs (D-10).
 	Presets []preset.Preset
 }
 

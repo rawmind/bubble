@@ -32,25 +32,10 @@ func TestStatus_ComposeRowsCannotForgeAReadoutRow(t *testing.T) {
 	require.Contains(t, strings.Join(lines, "\n"), "redis")
 }
 
-// The same for `bubble ls`, whose every cell had the same call.
-//
-// This test used to call sanitizeInline and sanitizeField directly and assert
-// their return values, which are properties of the two helpers and not of the
-// nine `ls.go` call sites. It passed with `ls.go` fully regressed to
-// sanitizeField. It now drives the real command, the way its sibling above
-// drives the real status readout.
-//
-// Every one of the nine cells carries a hostile value: the fleet row's name,
-// mode, state and sizing, the compose-project heading, and a child row's label,
-// image, status and ports. The load-bearing assertion is the LINE COUNT — a
-// newline that survives into a cell is exactly one extra line — plus the absence
-// of any forged label at the start of a line.
 func TestLs_CellsCannotForgeARow(t *testing.T) {
 	stubLs(t,
 		func() ([]vm.FleetVM, error) {
 			return []vm.FleetVM{
-				// State must be exactly "running" or ls skips the container tree,
-				// so the hostile state goes on a second, stopped VM.
 				{Name: "bubble-a\nMode:\tforged-vm", Mode: "shared\nInjected:\tmode", State: "running", CPUs: "4", Memory: "8 GiB\nInjected:\tsizing"},
 				{Name: "bubble-b", Mode: "per-project", State: "stopped\r\nInjected:\tstate", CPUs: "2", Memory: "4 GiB"},
 			}, nil
@@ -82,26 +67,14 @@ func TestLs_CellsCannotForgeARow(t *testing.T) {
 		require.NotContains(t, l, "\r")
 	}
 
-	// The values still render — flattened, not dropped. Without this the line
-	// count could be satisfied by sanitizing everything away.
 	require.Contains(t, out, "bubble-a Mode: forged-vm")
 	require.Contains(t, out, "redis shifted")
 
-	// Why sanitizeField is the wrong function for a cell. This is a property of
-	// the helper, not of the call sites — the assertions above are what cover
-	// those.
 	require.Contains(t, sanitizeField("a\tb\nc"), "\t")
 	require.Contains(t, sanitizeField("a\tb\nc"), "\n")
 	require.Equal(t, "a b c", sanitizeInline("a\tb\nc"))
 }
 
-// sanitizeInline used to map '\r' to a space as well, but sanitizeConsole —
-// which sanitizeField runs first — already drops it, since 0x0D is below 0x20
-// and is neither '\n' nor '\t'. The branch could never fire, so the "x\r\ny"
-// case in the ls test passed for a different reason than the one it stated.
-//
-// Dropping a byte and replacing it with a space are DIFFERENT outcomes, so this
-// pins which one is the contract: \r vanishes, it does not become a space.
 func TestSanitizeInline_CarriageReturnIsDroppedNotSpaced(t *testing.T) {
 	require.Equal(t, "", sanitizeField("\r"),
 		"sanitizeConsole owns \\r and drops it — that is why sanitizeInline needs no case for it")

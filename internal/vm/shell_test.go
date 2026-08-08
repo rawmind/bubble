@@ -28,9 +28,6 @@ func indexOf(order []string, want string) int {
 	return -1
 }
 
-// buildContainerRunArgsTestConfig carries an explicit two-preset selection.
-// Credential mounts only exist when presets are selected (D-10), so the argv
-// equality tests below must name a selection to have any -v entries at all.
 func buildContainerRunArgsTestConfig(t *testing.T, name, user string) config.Config {
 	t.Helper()
 	cfg := bareRunArgsTestConfig(t, name, user)
@@ -47,9 +44,6 @@ func buildContainerRunArgsTestConfig(t *testing.T, name, user string) config.Con
 	return cfg
 }
 
-// buildContainerRunArgs returns an error since D-30; the argv-shape tests below
-// assert on the argv, so they go through this helper rather than each restating
-// the error check.
 func mustRunArgs(t *testing.T, vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) []string {
 	t.Helper()
 	args, err := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName)
@@ -57,9 +51,6 @@ func mustRunArgs(t *testing.T, vmName, vmWorkspacePath string, cfg config.Config
 	return args
 }
 
-// D-30: a sandbox that cannot build its mount set must refuse to launch rather
-// than launch without credential persistence (T-19-20). The selection is
-// non-empty, so MountSetFor consults the run-user-ids cache — which is absent.
 func TestBuildContainerRunArgs_MountSetErrorAborts(t *testing.T) {
 	cfg := config.Config{Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer"}
 	cfg.Presets = []preset.Preset{
@@ -82,7 +73,6 @@ func bareRunArgsTestConfig(t *testing.T, name, user string) config.Config {
 	return cfg
 }
 
-// D-10, at the argv boundary: no --preset means no credential bind mounts.
 func TestBuildContainerRunArgs_BareDefault(t *testing.T) {
 	cfg := bareRunArgsTestConfig(t, "bubble-x", "wanderer")
 	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
@@ -442,7 +432,7 @@ func TestProbeNetworkReachable_HealthyEmptyNetworkPassesSilently(t *testing.T) {
 
 	cfg := config.Config{Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
 	err := probeNetworkReachable("bubble-foo-0000000000000000", cfg, "bubble-foo_default")
-	require.NoError(t, err, "a healthy loopback-up network with no peers is benign (D-05)")
+	require.NoError(t, err, "a healthy loopback-up network with no peers is benign")
 }
 
 func TestProbeNetworkReachable_UnrecognizedFailureWraps(t *testing.T) {

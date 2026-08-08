@@ -111,13 +111,13 @@ func TestIntegration_ExportOverhaul(t *testing.T) {
 		require.NoError(t, derr,
 			"default export (stderr-split) must succeed: %s", stderrDefault)
 		require.NotContains(t, stderrDefault, "untracked file(s) were not included",
-			"the default capture path folds untracked files into the patch, so it must NOT print the untracked warning (D-07): %s", stderrDefault)
+			"the default capture path folds untracked files into the patch, so it must NOT print the untracked warning: %s", stderrDefault)
 
 		_, stderrNoUntracked, nerr := runBubbleSplit(t, bin, proj, "export", "--no-untracked")
 		require.NoError(t, nerr,
 			"`bubble export --no-untracked` must succeed: %s", stderrNoUntracked)
 		require.Contains(t, stderrNoUntracked, "untracked file(s) were not included",
-			"--no-untracked genuinely excludes untracked files, so the warning MUST fire (D-07): %s", stderrNoUntracked)
+			"--no-untracked genuinely excludes untracked files, so the warning MUST fire: %s", stderrNoUntracked)
 	})
 
 	t.Run("DryRun_PreviewsAndWritesNothing", func(t *testing.T) {

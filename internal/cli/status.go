@@ -87,10 +87,6 @@ a read-only tail of the VM console and this project's container logs.`,
 			return err
 		}
 
-		// Read outside the running guard: the marker is a host-side file, and
-		// what a stopped sandbox's image carries is exactly as knowable as a
-		// running one's. Failure posture matches imageMarkerCur's — a missing
-		// or malformed marker degrades to "none", never to a status failure.
 		presets := statusNone
 		if sel, selErr := imageMarkerSelection(cfg); selErr == nil && strings.TrimSpace(sel) != "" {
 			presets = sanitizeInline(sel)

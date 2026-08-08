@@ -10,11 +10,6 @@ import (
 	"bubble/internal/config"
 )
 
-// The resolved -f path is written verbatim as line 4 of the image-built
-// marker, which markerLine reads back positionally. A macOS filename may
-// contain a newline, and one here shifts every reader by a line — the same
-// round-trip hazard the --preset preflight guards, reached through a different
-// door that had no check at all.
 func TestShellCmd_DockerfilePathRejectsALineBreak(t *testing.T) {
 	origPreflight, origNewConfig, origEnsure, origEnter := checkPreflight, newConfig, ensureVM, enterVMShell
 	t.Cleanup(func() {

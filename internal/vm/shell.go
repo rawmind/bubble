@@ -53,14 +53,6 @@ func hostTerminalEnv() []string {
 	return pairs
 }
 
-// Returns an error rather than logging and continuing when the mount set
-// cannot be built (D-30). Presets are fully validated host-side before ensureVM
-// (19-03), so the only remaining failure here is a missing or malformed
-// run-user-ids cache — which means the image build never completed. Launching
-// anyway would produce a sandbox with the tools installed but no credential
-// persistence: exactly the half-provisioned sandbox SC-5 forbids (T-19-20).
-// A bare sandbox is unaffected — MountSetFor returns an empty set without
-// consulting the cache when the selection is empty.
 func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) ([]string, error) {
 	imageTag := imageTagFor(vmName, cfg)
 	sessionLabel := cfg.Name
