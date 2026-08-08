@@ -11,6 +11,7 @@ import (
 
 const VMWorkspaceDir = "workspace"
 const DefaultContainerdUser = "wanderer"
+const SharedVMName = "bubble-shared"
 
 type Config struct {
 	Name           string
@@ -77,10 +78,6 @@ func (c Config) BindingFilePath() string {
 	return filepath.Join(c.SandboxDir, "binding.json")
 }
 
-// Host-side sentinel gating the one-time notice that this project's agent
-// credentials in the shared VM moved to a per-project location (D-21). Kept on
-// the host so the notice needs no VM round-trip and no VM-side state, matching
-// how every other artifact path here is derived from SandboxDir.
 func (c Config) SharedCredentialsMarkerPath() string {
 	return filepath.Join(c.SandboxDir, "shared-credentials-namespaced")
 }
@@ -91,4 +88,15 @@ func (c Config) OutputDir() string {
 
 func (c Config) PatchFilePath() string {
 	return filepath.Join(c.OutputDir(), "changes.patch")
+}
+
+func (c Config) IsShared(vmName string) bool {
+	return c.Name != vmName
+}
+
+func (c Config) PresetPath(vmName string, rel string) string {
+	if c.IsShared(vmName) {
+		return "/home/" + c.ContainerdUser + "/credentials/" + c.Name + "/" + rel
+	}
+	return "/home/" + c.ContainerdUser + "/" + rel
 }

@@ -201,14 +201,6 @@ func (ms *MountSet) ToScript() string {
 	}
 	for _, file := range ms.Files {
 		q := shellSingleQuote(file.VMPath)
-		// The directory loop's mkdir -p is not a substitute for this one. A file
-		// mount's parent is created here or by nobody: a nested path
-		// (.config/gh/hosts.yml), or any file mount in shared mode — where
-		// presetVMPathFor interposes /credentials/<project>/ — has a parent no
-		// dir mount declares, the redirect below then fails with "Directory
-		// nonexistent", and `set -e` turns that into a failed launch. The two
-		// built-ins survive today only because `.claude` (dir) happens to be
-		// emitted before `.claude.json` (file).
 		script += ms.ancestorScript(file.VMPath, emitted)
 		script += symlinkGuard(q)
 		script += kindGuard(q, "-f", "a regular file", "a directory or another non-file")
@@ -220,13 +212,6 @@ func (ms *MountSet) ToScript() string {
 		// declared "0600" never applied.
 		script += fmt.Sprintf("chmod %04o %s\n", file.ContainerEntry.Permission, q)
 		if file.ContainerEntry.Owner != "" {
-			// No `-R` here, and `-h` instead. This path is a single file by
-			// declaration, and CheckMountPathConflicts shows it can legitimately
-			// BE a directory on a sandbox whose earlier selection claimed it as
-			// one — at which point `-R` silently turns "chown this file" into
-			// "chown this whole tree". `-h` is what keeps dropping `-R` safe: plain
-			// chown dereferences, and while symlinkGuard has already refused a
-			// symlink here, that check and this use are two syscalls apart.
 			script += fmt.Sprintf("chown -h %s %s\n", shellSingleQuote(file.ContainerEntry.Owner), q)
 		}
 	}
@@ -242,7 +227,7 @@ func MountSetFor(vmName string, cfg config.Config) (MountSet, error) {
 		return MountSet{}, err
 	}
 
-	if sharedMode(vmName, cfg) {
+	if cfg.IsShared(vmName) {
 		if err := preset.ValidateSandboxName(cfg.Name); err != nil {
 			return MountSet{}, err
 		}
@@ -270,9 +255,7 @@ func MountSetFor(vmName string, cfg config.Config) (MountSet, error) {
 				return MountSet{}, fmt.Errorf("bubble: error: preset '%s': %w", p.SourceRef(), modeErr)
 			}
 			containerPath := home + "/" + m.Path
-			// The container path is fixed so the agent finds its config where
-			// it always was; only the VM-side source is project-scoped (D-20).
-			vmPath := presetVMPathFor(vmName, cfg, m.Path)
+			vmPath := cfg.PresetPath(vmName, m.Path)
 			switch m.Kind {
 			case "dir":
 				ms.AddDirectory(containerPath, vmPath, mode, owner)

@@ -145,3 +145,34 @@ func TestNew_RejectsPathTraversalNames(t *testing.T) {
 		})
 	}
 }
+
+func TestPresetVMPathFor(t *testing.T) {
+	cfg := Config{Name: "bubble-proj-1111111111111111", ContainerdUser: "wanderer"}
+
+	t.Run("per-project is unchanged from the pre-namespacing form", func(t *testing.T) {
+		require.False(t, cfg.IsShared(cfg.Name))
+		require.Equal(t, "/home/wanderer/.claude", cfg.PresetPath(cfg.Name, ".claude"))
+		require.Equal(t, "/home/wanderer/.config/cursor", cfg.PresetPath(cfg.Name, ".config/cursor"))
+	})
+
+	t.Run("shared is namespaced by project", func(t *testing.T) {
+		require.True(t, cfg.IsShared(SharedVMName))
+		require.Equal(t,
+			"/home/wanderer/credentials/bubble-proj-1111111111111111/.claude",
+			cfg.PresetPath(SharedVMName, ".claude"))
+	})
+
+	t.Run("two projects in the shared VM get distinct paths", func(t *testing.T) {
+		other := Config{Name: "bubble-other-2222222222222222", ContainerdUser: "wanderer"}
+		a := cfg.PresetPath(SharedVMName, ".claude")
+		b := other.PresetPath(SharedVMName, ".claude")
+		require.NotEqual(t, a, b)
+		require.False(t, strings.HasPrefix(a, b), "neither project's path may contain the other's")
+		require.False(t, strings.HasPrefix(b, a))
+	})
+
+	t.Run("the run user is honoured", func(t *testing.T) {
+		other := Config{Name: cfg.Name, ContainerdUser: "someone"}
+		require.Equal(t, "/home/someone/.claude", other.PresetPath(other.Name, ".claude"))
+	})
+}

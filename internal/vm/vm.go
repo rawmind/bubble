@@ -70,8 +70,7 @@ func Ensure(name string, cfg config.Config, projectDir string) error {
 // position to express a `--preset` selection at all, and so whether a rebuild
 // may be announced as a selection change — see EnsureForObserver (D-B).
 func ensure(name string, cfg config.Config, projectDir string, announceSelection bool) error {
-	shared := sharedMode(name, cfg)
-
+	shared := cfg.IsShared(name)
 	if shared {
 		releaseShared, err := acquireSharedLock()
 		if err != nil {
@@ -184,7 +183,7 @@ func EnsureForObserver(name string, cfg config.Config, projectDir string) error 
 }
 
 func EnsureExisting(name string, cfg config.Config) error {
-	if sharedMode(name, cfg) {
+	if cfg.IsShared(name) {
 		releaseShared, err := acquireSharedLock()
 		if err != nil {
 			return err
@@ -261,7 +260,7 @@ const sharedCredentialsNotice = "bubble: warning: in the shared VM this project 
 	"This is a one-time setup step, not a login failure."
 
 func sharedCredentialsNoticeDue(name string, cfg config.Config) bool {
-	if !sharedMode(name, cfg) || len(cfg.Presets) == 0 {
+	if !cfg.IsShared(name) || len(cfg.Presets) == 0 {
 		return false
 	}
 	_, err := os.Stat(cfg.SharedCredentialsMarkerPath())

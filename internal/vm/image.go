@@ -260,7 +260,7 @@ func fa02Hint(baseTag string, out []byte) string {
 }
 
 func buildImage(name string, cfg config.Config) error {
-	if sharedMode(name, cfg) {
+	if cfg.IsShared(name) {
 		if err := preset.ValidateSandboxName(cfg.Name); err != nil {
 			return err
 		}

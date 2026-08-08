@@ -564,7 +564,7 @@ func isStaleBridgeError(msg string) bool {
 
 func staleBridgeRemediation(vmName string, cfg config.Config, netName string) error {
 	bridge := bridgeInterfaceFor(netName)
-	if sharedMode(vmName, cfg) {
+	if cfg.IsShared(vmName) {
 		return fmt.Errorf("bubble: error: the project network could not be recreated because a previous down left a stale %s bridge — run 'sudo ip link delete %s' inside the shared VM %s and retry; leave the shared VM itself running", bridge, bridge, SharedVMName)
 	}
 	return fmt.Errorf("bubble: error: the project network could not be recreated because a previous down left a stale %s bridge — run 'sudo ip link delete %s' inside the sandbox VM (or 'bubble destroy' to clear it wholesale), then retry", bridge, bridge)
@@ -594,7 +594,7 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 		}
 	}
 
-	if sharedMode(vmName, cfg) {
+	if cfg.IsShared(vmName) {
 		if err := preflightSharedPortCollision(vmName, cfg, filepath.Join(projectDir, vmRelComposeFile), services); err != nil {
 			return err
 		}
