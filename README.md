@@ -73,7 +73,15 @@ agent — the sandbox has its own.
 
 ## Installation
 
-bubble is installed **from source** today. (A Homebrew tap is planned — see below.)
+Install bubble with Homebrew, or build it from source.
+
+### Homebrew
+
+```
+brew install rawmind/tap/bubble
+```
+
+The formula builds bubble from the tagged source and installs Lima as a dependency.
 
 ### Clone and build
 
@@ -108,12 +116,6 @@ xattr -d com.apple.quarantine ./bin/bubble
 > **Caution:** this command removes the macOS quarantine flag from the binary,
 > telling Gatekeeper to trust it. Only run it on a binary you built yourself from
 > this source tree.
-
-### Homebrew tap — planned
-
-A Homebrew tap (via goreleaser) is on the roadmap. It is **not shipped yet**, so
-there is intentionally no `brew`/curl install command here — bubble will not tell you
-to run a command that fails today. Build from source until the tap ships.
 
 ---
 

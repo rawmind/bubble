@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to bubble are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-15
+
+First public release.
+
+### Added
+
+- `bubble shell`: create or resume a per-project sandbox (Lima VM + gVisor `runsc`
+  container, `no-new-privileges`, non-root run user) and drop into a shell. The project is
+  rsync-copied in, never bind-mounted, filtered by `.bubbleignore`.
+- `bubble run -- <cmd>`: run one command non-interactively in the same container
+  `bubble shell` uses, with stdin/stdout/stderr passed through, the exit code propagated,
+  and arguments passed as an exact argv. `--no-sync` runs against the workspace as the
+  last session left it. Interrupting a run removes its container.
+- `bubble export`: bring the agent's changes back as a reviewed patch, including
+  untracked files, with `--apply` (atomic, index left clean, never commits), `--merge`
+  (three-way), `--dry-run`, `-o <path>`, `--stdout` and `--no-untracked`. Refuses when the
+  host `HEAD` is not an ancestor of the sandbox `HEAD`.
+- Tool presets (`--preset`): declarative, repeatable bundles of an install script and
+  VM-native credential paths. Built-ins: `claude-code`, `cursor-agent`; user presets are
+  YAML files. A bare `bubble shell` installs no agent tooling.
+- VM-native credentials: agent logins live only inside the VM, persist across sessions,
+  and are never synced or mounted from the host.
+- Custom images: `bubble shell -f <Dockerfile>`, composable with presets.
+- Shared VM mode (`--shared`): many projects in one `bubble-shared` VM with
+  per-project workspaces and credentials, and a binding that later commands follow.
+- Networking and compose: per-project CNI networks (`--network`), and
+  `bubble compose up|down|logs|ps|restart` driving `nerdctl compose` inside the sandbox.
+- `bubble status` (read-only state readout, `--log` for host and VM logs), `bubble ls`
+  (fleet listing), `bubble destroy` (with `--shared`), and `--version`.
+- Setup, build and session logs under `~/.config/bubble/sandboxes/<name>/`.
+- Homebrew formula: `brew install rawmind/tap/bubble`.
+
+### Security
+
+- The export path shares no writable directory with the sandbox: the export container
+  mounts only the workspace, streams the patch over stdout, and host-side bubble writes
+  the patch file itself (temp file and rename, `0600`, output directory `0700`), refuses a
+  symlinked output directory, and `--apply` applies the exported bytes from stdin.
+- Export runs git with `core.fsmonitor` and `core.hooksPath` overridden and with
+  `--no-ext-diff --no-textconv`.
+- New VMs mount no writable host directory; `bubble shell` warns when a VM created by an
+  older build still mounts the export output directory.
+- One session or run per project directory at a time.
+
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/rawmind/bubble/releases/tag/v0.1.0
