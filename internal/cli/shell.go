@@ -20,6 +20,8 @@ var checkPreflight = preflight.Check
 var newConfig = config.New
 var ensureVM = vm.Ensure
 var enterVMShell = vm.EnterShell
+var runVMCommand = vm.RunCommand
+var warnLegacyMount = vm.WarnLegacyOutputMount
 var perProjectVMExists = vm.InstanceExists
 var resolvePresets = preset.Resolve
 
@@ -48,93 +50,111 @@ The sandbox is named deterministically from the current directory's
 absolute path, so re-running "bubble shell" from the same project resumes
 the same sandbox.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-
-		if err := checkPreflight(); err != nil {
-			return err
-		}
-
-		cwd, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
-		}
-
-		name, err := naming.NameWithPostfix(cwd)
+		target, err := prepareSandbox()
 		if err != nil {
 			return err
 		}
 
-		cfg, err := newConfig(name)
-		if err != nil {
+		warnLegacyMount(target.vmName, target.cfg)
+
+		if err := enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag); err != nil {
 			return err
 		}
 
-		binding, hasBinding, err := config.ReadBinding(cfg)
-		if err != nil {
-			return err
-		}
-
-		vmName := name
-		if sharedFlag {
-			vmName = vm.SharedVMName
-			if !hasBinding || binding.Mode == config.BindingModePerProject {
-				exists, existsErr := perProjectVMExists(name)
-				if existsErr != nil {
-					slog.Warn("could not determine per-project VM state", "name", name, "err", existsErr)
-				} else if exists {
-					fmt.Fprintf(os.Stderr, "bubble: warning: this project still has a per-project VM (%s) consuming resources — remove it with `bubble destroy` if unneeded\n", name)
-				}
-			}
-		} else if hasBinding && binding.Mode == config.BindingModeShared {
-			fmt.Fprintf(os.Stderr, "bubble: this project is bound to the shared VM (%s) — re-run with `--shared` to continue there, or destroy the binding to move to a per-project VM\n", vm.SharedVMName)
-			return fmt.Errorf("bubble: error: refusing to silently switch a shared-bound project to a per-project VM; re-run with --shared")
-		}
-
-		if dockerfileFlag != "" {
-			resolved := dockerfileFlag
-			if !filepath.IsAbs(resolved) {
-				resolved = filepath.Join(cwd, resolved)
-			}
-			info, statErr := os.Stat(resolved)
-			if statErr != nil {
-				return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, statErr)
-			}
-			if info.IsDir() {
-				return fmt.Errorf("bubble: error: -f path %q is a directory, not a Dockerfile", resolved)
-			}
-			probe, openErr := os.Open(resolved)
-			if openErr != nil {
-				return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, openErr)
-			}
-			probe.Close()
-			if bad := preset.MarkerLineBreaker(resolved); bad != "" {
-				return fmt.Errorf("bubble: error: -f path %q contains %s; it would forge a line boundary in the image-built marker", resolved, bad)
-			}
-			cfg.DockerfilePath = resolved
-		}
-
-		presets, err := resolvePresets(cwd, presetFlag)
-		if err != nil {
-			return err
-		}
-		cfg.Presets = presets
-
-		if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
-			slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
-		}
-
-		if err := ensureVM(vmName, cfg, cwd); err != nil {
-			return err
-		}
-
-		if err := enterVMShell(vmName, cfg, cwd, networkFlag); err != nil {
-			return err
-		}
-
-		if sharedFlag {
-			if err := config.WriteBinding(cfg, config.Binding{VM: vm.SharedVMName, Mode: config.BindingModeShared}); err != nil {
-				return err
-			}
-		}
-		return nil
+		return recordSharedBinding(target.cfg)
 	},
+}
+
+type sandboxTarget struct {
+	vmName string
+	cfg    config.Config
+	cwd    string
+}
+
+func prepareSandbox() (sandboxTarget, error) {
+	if err := checkPreflight(); err != nil {
+		return sandboxTarget{}, err
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return sandboxTarget{}, fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+	}
+
+	name, err := naming.NameWithPostfix(cwd)
+	if err != nil {
+		return sandboxTarget{}, err
+	}
+
+	cfg, err := newConfig(name)
+	if err != nil {
+		return sandboxTarget{}, err
+	}
+
+	binding, hasBinding, err := config.ReadBinding(cfg)
+	if err != nil {
+		return sandboxTarget{}, err
+	}
+
+	vmName := name
+	if sharedFlag {
+		vmName = vm.SharedVMName
+		if !hasBinding || binding.Mode == config.BindingModePerProject {
+			exists, existsErr := perProjectVMExists(name)
+			if existsErr != nil {
+				slog.Warn("could not determine per-project VM state", "name", name, "err", existsErr)
+			} else if exists {
+				fmt.Fprintf(os.Stderr, "bubble: warning: this project still has a per-project VM (%s) consuming resources — remove it with `bubble destroy` if unneeded\n", name)
+			}
+		}
+	} else if hasBinding && binding.Mode == config.BindingModeShared {
+		fmt.Fprintf(os.Stderr, "bubble: this project is bound to the shared VM (%s) — re-run with `--shared` to continue there, or destroy the binding to move to a per-project VM\n", vm.SharedVMName)
+		return sandboxTarget{}, fmt.Errorf("bubble: error: refusing to silently switch a shared-bound project to a per-project VM; re-run with --shared")
+	}
+
+	if dockerfileFlag != "" {
+		resolved := dockerfileFlag
+		if !filepath.IsAbs(resolved) {
+			resolved = filepath.Join(cwd, resolved)
+		}
+		info, statErr := os.Stat(resolved)
+		if statErr != nil {
+			return sandboxTarget{}, fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, statErr)
+		}
+		if info.IsDir() {
+			return sandboxTarget{}, fmt.Errorf("bubble: error: -f path %q is a directory, not a Dockerfile", resolved)
+		}
+		probe, openErr := os.Open(resolved)
+		if openErr != nil {
+			return sandboxTarget{}, fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, openErr)
+		}
+		probe.Close()
+		if bad := preset.MarkerLineBreaker(resolved); bad != "" {
+			return sandboxTarget{}, fmt.Errorf("bubble: error: -f path %q contains %s; it would forge a line boundary in the image-built marker", resolved, bad)
+		}
+		cfg.DockerfilePath = resolved
+	}
+
+	presets, err := resolvePresets(cwd, presetFlag)
+	if err != nil {
+		return sandboxTarget{}, err
+	}
+	cfg.Presets = presets
+
+	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
+		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
+	}
+
+	if err := ensureVM(vmName, cfg, cwd); err != nil {
+		return sandboxTarget{}, err
+	}
+
+	return sandboxTarget{vmName: vmName, cfg: cfg, cwd: cwd}, nil
+}
+
+func recordSharedBinding(cfg config.Config) error {
+	if !sharedFlag {
+		return nil
+	}
+	return config.WriteBinding(cfg, config.Binding{VM: vm.SharedVMName, Mode: config.BindingModeShared})
 }

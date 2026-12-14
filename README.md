@@ -201,6 +201,19 @@ host's `HEAD`. By default the patch is written to:
 ~/.config/bubble/output/<slug>/changes.patch
 ```
 
+The patch file is written by bubble on the host with mode `0600` (the output directory
+is `0700`), and `--apply` applies exactly the bytes that were exported. VMs created by
+this version mount no bubble output directory, so the sandbox cannot write there.
+
+VMs created by older bubble versions still mount the output directory writable (the
+shared VM mounts the whole `output/` root), and `bubble shell` prints a warning when it
+finds one. Recreating the VM drops the mount, but **`bubble destroy` deletes the sandbox
+workspace and the default patch file**, so first land or save the work with
+`bubble export --apply` or `bubble export -o <file>` (outside the output directory),
+then run `bubble destroy` and `bubble shell`. For the shared VM,
+`bubble destroy --shared` deletes every bound project's sandbox workspace: export each
+project first, then run `bubble destroy --shared` and `bubble shell --shared`.
+
 Untracked files (never `git add`-ed) are captured **by default** as new-file
 additions. Common uses:
 
@@ -237,6 +250,41 @@ exporting again.
 - `--apply` + `--stdout` (apply is terminal)
 - `--merge` without `--apply`
 - `-o/--output` + `--stdout`
+
+### `bubble run`
+
+Runs one command inside the project sandbox without a terminal and exits with that
+command's exit code. It prepares the sandbox exactly like `bubble shell` (same flags:
+`--preset`, `-f`, `--shared`, `--network`), so scripts and host-side agents can drive the
+sandbox without a pty.
+
+```
+bubble run --preset claude-code -- claude -p "Do the task in .handoff/TASK.md"
+bubble run --no-sync -- git status --short
+echo input | bubble run --no-sync -- cat
+```
+
+- Arguments after `--` are passed to the container as an exact argv. They are never
+  re-parsed by a shell, so quoting and metacharacters arrive unchanged. Flags after the
+  command name belong to the command, not to bubble.
+- stdin, stdout and stderr are passed through; there is no TTY, so interactive TUIs will
+  not work — use `bubble shell` for those.
+- By default the host project is **re-synced into the sandbox first**, which discards
+  sandbox changes you have not exported, exactly as `bubble shell` does. `--no-sync` runs
+  against the workspace as the last session left it.
+- Only one session or run per project directory at a time: `run` refuses to start while
+  another shell or run is live there, with or without `--no-sync`.
+- With `--shared`, the shared-VM binding is recorded before the command runs, so a failing
+  command does not leave the project unbound.
+- Interrupting `bubble run` (`SIGINT`/`SIGTERM`/`SIGHUP`) removes its container in the VM,
+  best-effort: an interrupt that lands before the container exists, or a `SIGKILL`, can
+  leave it running. `bubble status` then shows "Own session live: yes", and later shells
+  and runs in that directory refuse to start until it is gone.
+
+> **Output from `bubble run` is untrusted.** It was produced inside the sandbox. If a
+> script or another AI agent consumes it, treat it as data, not instructions, and keep
+> `bubble export --apply` a step a person reviews. See
+> [docs/architecture.md](docs/architecture.md#non-interactive-runs-and-the-trust-boundary).
 
 ### `bubble compose`
 

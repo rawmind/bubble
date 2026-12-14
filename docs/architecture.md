@@ -81,6 +81,33 @@ files and defeat the "zero changes land on the host until you export" guarantee.
 only path back to the host is a patch you review and apply with `bubble export` (see
 the [README's `bubble export` section](../README.md#bubble-export)).
 
+### The way back: export over stdout
+
+`bubble export` runs git inside a throwaway container against the sandbox workspace,
+and git there reads the sandbox's own `.git/config`, which the agent controls. So the
+export container is treated as untrusted too: it mounts only the workspace, never a
+host-visible directory, and bubble requests no writable host mount for the VM either
+(mounts you add yourself through Lima's own `default.yaml` or `override.yaml` still
+apply).
+The patch comes back over the container's stdout (status and markers go to stderr);
+host-side bubble writes the default patch file itself — to a fresh temporary file that
+is renamed into place, so a symlink planted at that path is replaced, never followed —
+and `--apply` feeds the same in-memory bytes to `git apply` on stdin instead of
+re-reading the file. The patch is capped at 1 GiB, written `0600`, and the output
+directory is kept `0700`. `-o PATH` is a path you choose and is written like any other
+file. git runs with `core.fsmonitor` and `core.hooksPath` overridden and with
+`--no-ext-diff --no-textconv`, which closes some of the ways a repository configuration
+makes git execute programs during export; others (for example clean filters) remain,
+which is why nothing the export container does is given a host path to write to.
+
+VMs created by older bubble versions still mount the export output directory
+writable (the shared VM mounts the whole `output/` root). Nothing uses that mount any
+more, but it exposes the directory to the VM, so `bubble shell` prints a warning when it
+finds one, and export refuses to write through an output directory that has been
+replaced by a symlink. Recreating the VM drops the mount; see the README's
+`bubble export` section for doing that without losing the default patch, which
+`bubble destroy` deletes.
+
 ## The VM-native credential model
 
 bubble uses a **VM-native credential model**. This is the single most important thing
@@ -197,7 +224,7 @@ credential state left over from before per-project namespacing).
 Every stateful command resolves *which* VM to act on the same way: it reads the
 project's binding, and if the binding mode is shared it targets `bubble-shared`,
 otherwise it targets the per-project name. This one rule is applied uniformly across
-`shell`, `export`, `compose`, `status`, `ls`, and `destroy` (for example
+`shell`, `run`, `export`, `compose`, `status`, `ls`, and `destroy` (for example
 `resolveComposeVM` in `internal/cli/compose.go` reads the binding and returns
 `vm.SharedVMName` when the mode is shared). Because the resolution is uniform, the
 shared-vs-per-project choice behaves consistently no matter which command you run — you
@@ -213,13 +240,44 @@ in its own help text:
   start, build, or destroy anything. They exit `0` regardless of sandbox state — a
   non-zero exit means the inspection itself failed (for example `limactl` being
   unavailable), not that your sandbox is in a bad state.
-- **Mutating.** `bubble shell` and `bubble compose up` ensure/create the VM and
-  containers; `bubble destroy` tears them down; `bubble export --apply` writes into your
-  host working tree. These are the commands that change state — on the VM, or (only for
+- **Mutating.** `bubble shell`, `bubble run` and `bubble compose up` ensure/create the VM
+  and containers, and `shell` and `run` re-sync the sandbox workspace from the host;
+  `bubble destroy` tears them down; `bubble export --apply` writes into your host working
+  tree. These are the commands that change state — on the VM, or (only for
   `export --apply`) on your host.
 
 Knowing the class tells you what is safe to run at any time: the read-only commands are
 always safe to poke at, and only the mutating commands change anything.
+
+## Non-interactive runs and the trust boundary
+
+`bubble run` launches the same container `bubble shell` does — same image, presets,
+credential mounts, `runsc` runtime, `no-new-privileges`, network and session label —
+differing only in having no TTY and running one command instead of `bash -l`. It adds no
+new path from the sandbox to the host: the only way sandbox changes reach the host is
+still `bubble export`.
+
+What changes is who sits on the host side. A person at a terminal reads sandbox output
+and decides what to do; with `run`, a script or another AI agent may read it instead.
+That makes two rules part of the model:
+
+- **Sandbox output is untrusted input.** Whatever `bubble run` prints on stdout/stderr was
+  produced by the sandboxed agent. A host-side agent must treat it as data, never as
+  instructions — it is a prompt-injection channel.
+- **`bubble export --apply` stays a human-reviewed step.** The patch can modify files the
+  host later executes or trusts (`Makefile`, CI workflows, git hooks, package manifests,
+  agent instruction files such as `CLAUDE.md` or `.claude/settings.json`). Automating
+  `run` → `export --apply` in a loop removes the review the isolation model relies on.
+  Automate up to `bubble export --dry-run` or `-o <file>`, and have a person apply.
+
+A run's container is named, and `bubble run` removes it best-effort when it exits,
+including on `SIGINT`, `SIGTERM` or `SIGHUP`. Removal can miss a container in two cases:
+a signal that arrives before the VM has created the container, and a `SIGKILL`, which
+cannot be intercepted. A container left behind keeps its session label, so
+`bubble status` reports "Own session live: yes", and the next `bubble shell` or
+`bubble run` in that directory refuses to start. Only the refusal from
+`bubble run --no-sync` prints the `nerdctl ps` command that lists the leftover container;
+the other refusals say a session is already live.
 
 ---
 

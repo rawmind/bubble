@@ -38,6 +38,7 @@ func Execute() error {
 func init() {
 	rootCmd.SetVersionTemplate("bubble {{.Version}}\n")
 	rootCmd.AddCommand(shellCmd)
+	rootCmd.AddCommand(runCmd)
 	rootCmd.AddCommand(exportCmd)
 	rootCmd.AddCommand(destroyCmd)
 	rootCmd.AddCommand(statusCmd)

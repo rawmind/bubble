@@ -1,10 +1,13 @@
 package vm
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -17,7 +20,9 @@ var hostHEADPattern = regexp.MustCompile("^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 const headMismatchMarker = "bubble-export: HOST_HEAD_MISMATCH"
 
 const untrackedMarker = "bubble-export: UNTRACKED"
-const defaultOutputDirPerm = 0o777
+const defaultOutputDirPerm = 0o700
+const patchFilePerm = 0o600
+const maxPatchBytes = 1 << 30
 
 type ExportOptions struct {
 	Apply       bool
@@ -39,9 +44,11 @@ var runHostGitRevParse = func(projectDir string) ([]byte, error) {
 	return exec.Command("git", "-C", projectDir, "rev-parse", "HEAD").CombinedOutput()
 }
 
-var runHostGitApply = func(projectDir string, args ...string) ([]byte, error) {
+var runHostGitApply = func(projectDir string, patch []byte, args ...string) ([]byte, error) {
 	full := append([]string{"-C", projectDir, "apply"}, args...)
-	return exec.Command("git", full...).CombinedOutput()
+	cmd := exec.Command("git", append(full, "-")...)
+	cmd.Stdin = bytes.NewReader(patch)
+	return cmd.CombinedOutput()
 }
 
 func hostGitHEAD(projectDir string) (string, error) {
@@ -73,7 +80,7 @@ func envFlag(enabled bool) string {
 	return ""
 }
 
-func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, imageTag string, noUntracked, dryRun bool) []string {
+func buildExportContainerArgs(vmWorkspacePath, hostHEAD, runUser, imageTag string, noUntracked, dryRun bool) []string {
 	script := "set -e\n" +
 		"if ! git merge-base --is-ancestor \"$HOST_HEAD\" HEAD; then\n" +
 		"  CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
@@ -84,18 +91,14 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, 
 		"  git ls-files -z --others --exclude-standard | xargs -0 -r git add -N\n" +
 		"fi\n" +
 		"if [ -n \"$DRY_RUN\" ]; then\n" +
-		"  git diff --stat \"$HOST_HEAD\"\n" +
-		"  git reset -q\n" +
-		"  echo \"" + untrackedMarker + "\"\n" +
-		"  git ls-files --others --exclude-standard\n" +
+		"  git diff --no-ext-diff --no-textconv --stat \"$HOST_HEAD\" >&2\n" +
 		"else\n" +
-		"  rm -f /export/changes.patch\n" +
-		"  git diff --binary \"$HOST_HEAD\" > /export/changes.patch\n" +
-		"  git diff --shortstat \"$HOST_HEAD\"\n" +
-		"  git reset -q\n" +
-		"  echo \"" + untrackedMarker + "\"\n" +
-		"  git ls-files --others --exclude-standard\n" +
-		"fi\n"
+		"  git diff --no-ext-diff --no-textconv --binary \"$HOST_HEAD\"\n" +
+		"  git diff --no-ext-diff --no-textconv --shortstat \"$HOST_HEAD\" >&2\n" +
+		"fi\n" +
+		"git reset -q >&2\n" +
+		"echo \"" + untrackedMarker + "\" >&2\n" +
+		"git ls-files --others --exclude-standard >&2\n"
 
 	return []string{
 		"sudo", "nerdctl", "run", "--rm",
@@ -105,25 +108,81 @@ func buildExportContainerArgs(vmWorkspacePath, vmOutputPath, hostHEAD, runUser, 
 		"-e", "HOST_HEAD=" + hostHEAD,
 		"-e", "NO_UNTRACKED=" + envFlag(noUntracked),
 		"-e", "DRY_RUN=" + envFlag(dryRun),
+		"-e", "GIT_CONFIG_COUNT=2",
+		"-e", "GIT_CONFIG_KEY_0=core.fsmonitor",
+		"-e", "GIT_CONFIG_VALUE_0=false",
+		"-e", "GIT_CONFIG_KEY_1=core.hooksPath",
+		"-e", "GIT_CONFIG_VALUE_1=/dev/null",
+		"-e", "GIT_PAGER=cat",
 		"-v", vmWorkspacePath + ":/home/" + runUser + "/bubble",
-		"-v", vmOutputPath + ":/export",
 		"-w", "/home/" + runUser + "/bubble",
 		imageTag,
 		"sh", "-c", script,
 	}
 }
 
-func applyPatchToHost(projectDir, patchPath string, merge bool) error {
+type cappedBuffer struct {
+	buf      bytes.Buffer
+	limit    int
+	exceeded bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.exceeded || c.buf.Len()+len(p) > c.limit {
+		c.exceeded = true
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
+
+var runExportContainer = func(name string, args ...string) ([]byte, []byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
+	patch := &cappedBuffer{limit: maxPatchBytes}
+	var diag bytes.Buffer
+	cmd.Stdout = patch
+	cmd.Stderr = &diag
+	err := cmd.Run()
+	if patch.exceeded {
+		return nil, diag.Bytes(), fmt.Errorf("bubble: error: exported patch exceeds %d bytes; refusing to buffer it", maxPatchBytes)
+	}
+	return patch.buf.Bytes(), diag.Bytes(), err
+}
+
+func writePatchFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".changes.patch-*")
+	if err != nil {
+		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", path, err)
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", path, err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", path, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", path, err)
+	}
+	return nil
+}
+
+func applyPatchToHost(projectDir string, patch []byte, merge bool) error {
 	if merge {
-		if out, err := runHostGitApply(projectDir, "--3way", patchPath); err != nil {
+		if out, err := runHostGitApply(projectDir, patch, "--3way"); err != nil {
 			return subprocess.WrapExitError("Failed to apply patch to host working tree", out, err)
 		}
 		return nil
 	}
-	if out, err := runHostGitApply(projectDir, "--check", patchPath); err != nil {
+	if out, err := runHostGitApply(projectDir, patch, "--check"); err != nil {
 		return fmt.Errorf("bubble: error: cannot apply cleanly — host working tree left untouched: %s", strings.TrimSpace(string(out)))
 	}
-	if out, err := runHostGitApply(projectDir, patchPath); err != nil {
+	if out, err := runHostGitApply(projectDir, patch); err != nil {
 		return subprocess.WrapExitError("Failed to apply patch to host working tree", out, err)
 	}
 	return nil
@@ -139,8 +198,27 @@ func resolveGuestHome(name string) (string, error) {
 
 var ensureExistingVM = EnsureExisting
 
+func refuseSymlinkedDir(path string) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not inspect export output directory %s: %w", path, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("bubble: error: export output directory %s is not a plain directory (symlink or file); refusing to write through it — remove it and retry", path)
+	}
+	return nil
+}
+
 func ensureExportOutputDir(cfg config.Config) error {
 	dir := cfg.OutputDir()
+	for _, p := range []string{filepath.Dir(dir), dir} {
+		if err := refuseSymlinkedDir(p); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(dir, defaultOutputDirPerm); err != nil {
 		return fmt.Errorf("bubble: error: could not create export output directory: %w", err)
 	}
@@ -153,10 +231,6 @@ func ensureExportOutputDir(cfg config.Config) error {
 func ExportChanges(vmName string, cfg config.Config, projectDir string, opts ExportOptions) error {
 	if opts.Merge && !opts.Apply {
 		return fmt.Errorf("bubble: error: --merge is only valid together with --apply")
-	}
-
-	if err := ensureExportOutputDir(cfg); err != nil {
-		return err
 	}
 
 	infoW := opts.InfoWriter
@@ -190,8 +264,11 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	}
 	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	out, err := runShellExec(vmName, buildExportContainerArgs(vmWorkspacePath, cfg.OutputDir(), hostHEAD, cfg.ContainerdUser, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
+	patch, out, err := runExportContainer(vmName, buildExportContainerArgs(vmWorkspacePath, hostHEAD, cfg.ContainerdUser, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "bubble: error:") {
+			return err
+		}
 		if strings.Contains(string(out), headMismatchMarker) {
 			return fmt.Errorf(
 				"bubble: error: sandbox HEAD has diverged from host HEAD (%s) — the host has moved on since this sandbox was last synced. Check out the matching commit on the host before retrying, or re-run `bubble shell` to resync the workspace onto the host's current HEAD (WARNING: resyncing discards any commits/changes made only inside the sandbox — export what you can first if unsure): %s",
@@ -201,7 +278,7 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 		return subprocess.WrapExitError("Failed to export changes", out, err)
 	}
 
-	statSegment, untrackedSegment := parseExportStdout(string(out))
+	statSegment, untrackedSegment := parseExportSummary(string(out))
 
 	var untracked []string
 	for _, line := range strings.Split(strings.TrimSpace(untrackedSegment), "\n") {
@@ -223,13 +300,18 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 		return nil
 	}
 
-	fileInfo, statErr := os.Stat(cfg.PatchFilePath())
-	if statErr != nil {
-		return fmt.Errorf("bubble: error: exported patch file could not be verified: %w", statErr)
+	if opts.Output == "" || opts.Output == "-" || opts.Apply {
+		if err := ensureExportOutputDir(cfg); err != nil {
+			return err
+		}
+		if err := writePatchFile(cfg.PatchFilePath(), patch); err != nil {
+			return err
+		}
 	}
+	empty := len(patch) == 0
 
 	if opts.Apply {
-		if err := applyPatchToHost(projectDir, cfg.PatchFilePath(), opts.Merge); err != nil {
+		if err := applyPatchToHost(projectDir, patch, opts.Merge); err != nil {
 			return err
 		}
 		fmt.Fprintf(infoW, "bubble: info: changes applied to the host working tree (unstaged, not committed)\n")
@@ -239,29 +321,25 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 
 	switch opts.Output {
 	case "-":
-		patchBytes, readErr := os.ReadFile(cfg.PatchFilePath())
-		if readErr != nil {
-			return fmt.Errorf("bubble: error: exported patch file could not be read: %w", readErr)
-		}
-		if _, writeErr := os.Stdout.Write(patchBytes); writeErr != nil {
+		if _, writeErr := os.Stdout.Write(patch); writeErr != nil {
 			return fmt.Errorf("bubble: error: failed to stream patch to stdout: %w", writeErr)
 		}
-		if fileInfo.Size() == 0 {
+		if empty {
 			fmt.Fprintf(infoW, "bubble: info: no changes found to export — an empty patch was streamed to stdout\n")
 		} else {
 			fmt.Fprintf(infoW, "bubble: info: patch streamed to stdout\n")
 		}
 	case "":
-		if fileInfo.Size() == 0 {
+		if empty {
 			fmt.Fprintf(infoW, "bubble: info: no changes found to export — an empty patch was written to %s\n", cfg.PatchFilePath())
 		} else {
 			fmt.Fprintf(infoW, "bubble: info: changes exported to %s\n", cfg.PatchFilePath())
 		}
 	default:
-		if err := relocatePatch(cfg.PatchFilePath(), opts.Output); err != nil {
+		if err := writePatchToOutput(cfg.PatchFilePath(), opts.Output, patch); err != nil {
 			return err
 		}
-		if fileInfo.Size() == 0 {
+		if empty {
 			fmt.Fprintf(infoW, "bubble: info: no changes found to export — an empty patch was written to %s\n", opts.Output)
 		} else {
 			fmt.Fprintf(infoW, "bubble: info: changes exported to %s\n", opts.Output)
@@ -272,21 +350,23 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	return nil
 }
 
-func relocatePatch(srcPath, destPath string) error {
-	data, err := os.ReadFile(srcPath)
-	if err != nil {
-		return fmt.Errorf("bubble: error: exported patch file could not be read: %w", err)
+func writePatchToOutput(defaultPath, destPath string, data []byte) error {
+	defaultDir := filepath.Dir(defaultPath)
+	for _, d := range []string{filepath.Dir(defaultDir), defaultDir} {
+		if err := refuseSymlinkedDir(d); err != nil {
+			return err
+		}
 	}
-	if err := os.WriteFile(destPath, data, 0o644); err != nil {
+	if err := os.WriteFile(destPath, data, patchFilePerm); err != nil {
 		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", destPath, err)
 	}
-	if err := os.Remove(srcPath); err != nil {
-		return fmt.Errorf("bubble: error: failed to remove the default patch file after relocation: %w", err)
+	if err := os.Remove(defaultPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("bubble: error: failed to remove the stale default patch file: %w", err)
 	}
 	return nil
 }
 
-func parseExportStdout(raw string) (statSegment, untrackedSegment string) {
+func parseExportSummary(raw string) (statSegment, untrackedSegment string) {
 	if idx := strings.Index(raw, untrackedMarker); idx >= 0 {
 		return raw[:idx], raw[idx+len(untrackedMarker):]
 	}

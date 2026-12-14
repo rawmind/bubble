@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -8,11 +9,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"bubble/internal/config"
 	"bubble/internal/logging"
@@ -436,42 +437,119 @@ func TestEnsure_NeverIssuesDeleteSubprocessCall(t *testing.T) {
 	}
 }
 
-func TestEnsure_NonexistentCreatesOutputDirBeforeCreate(t *testing.T) {
+func TestEnsure_NonexistentMountsNoWritableHostDirectory(t *testing.T) {
 	restoreEnsureVars(t)
 
+	var yamlDoc []byte
 	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
-	runCreate = func(name string, yamlDoc []byte) ([]byte, error) { return nil, nil }
+	runCreate = func(name string, doc []byte) ([]byte, error) { yamlDoc = doc; return nil, nil }
 	runStart = func(name string, timeout string) ([]byte, error) { return nil, nil }
 	runShellExec = alwaysSucceedShell
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
-	require.NoError(t, err)
+	require.NoError(t, Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir))
+
+	var limaCfg limaConfig
+	require.NoError(t, yaml.Unmarshal(yamlDoc, &limaCfg))
+	require.Equal(t, []limaMountEntry{{Location: testProjectDir, Writable: false}}, limaCfg.Mounts,
+		"a per-project VM mounts exactly the project, read-only")
+	for _, m := range limaCfg.Mounts {
+		require.False(t, m.Writable, "a new VM must not mount any host directory writable: %s", m.Location)
+		require.NotEqual(t, cfg.OutputDir(), m.Location, "the export output dir must not be mounted into the VM")
+	}
 
 	_, statErr := os.Stat(cfg.OutputDir())
-	require.NoError(t, statErr, "cfg.OutputDir() must exist on disk after a successful Ensure() call on the stateNonexistent branch")
+	require.True(t, os.IsNotExist(statErr), "VM creation no longer needs the output dir; export creates it on demand")
 }
 
-func TestEnsure_NonexistentCreatesOutputDirWorldWritable(t *testing.T) {
-	restoreEnsureVars(t)
+func legacyMountListJSON(status, location string) []byte {
+	return []byte(`{"name":"x","status":"` + status + `","config":{"mounts":[{"location":"/Users/someone/project","writable":false},{"location":"` + location + `","writable":true}]}}`)
+}
 
-	runList = func(name string) ([]byte, error) { return nil, notFoundErr() }
-	runCreate = func(name string, yamlDoc []byte) ([]byte, error) { return nil, nil }
-	runStart = func(name string, timeout string) ([]byte, error) { return nil, nil }
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	orig := warnSink
+	t.Cleanup(func() { warnSink = orig })
+	buf := &bytes.Buffer{}
+	warnSink = buf
+	return buf
+}
+
+func TestWarnLegacyOutputMount_PerProjectNamesTheRiskOfDestroy(t *testing.T) {
+	restoreEnsureVars(t)
+	warnings := captureWarnings(t)
+
+	cfg := ensureTestConfig(t)
+	runList = func(name string) ([]byte, error) { return legacyMountListJSON("Running", cfg.OutputDir()), nil }
+
+	WarnLegacyOutputMount("bubble-ensuretest-0000000000000000", cfg)
+	got := warnings.String()
+	require.Contains(t, got, "still mounts "+cfg.OutputDir()+" writable")
+	require.Contains(t, got, "deletes the sandbox workspace, the default patch file and the agent login", "the advice must not lead to losing the default patch")
+	require.Contains(t, got, "bubble export -o <file>")
+	require.Contains(t, got, "`bubble destroy`")
+	require.NotContains(t, got, "--shared")
+	require.Equal(t, 1, strings.Count(got, "\n"), "one line")
+}
+
+func TestWarnLegacyOutputMount_SharedNamesEveryProjectsWorkspace(t *testing.T) {
+	restoreEnsureVars(t)
+	warnings := captureWarnings(t)
+
+	cfg := ensureTestConfig(t)
+	outputRoot := filepath.Join(cfg.BaseDir, "output")
+	runList = func(name string) ([]byte, error) { return legacyMountListJSON("Stopped", outputRoot+"/"), nil }
+
+	WarnLegacyOutputMount(SharedVMName, cfg)
+	got := warnings.String()
+	require.Contains(t, got, "still mounts "+outputRoot+"/ writable", "a trailing slash in Lima's reported location must still match")
+	require.Contains(t, got, "every project's sandbox workspace and agent login")
+	require.Contains(t, got, "`bubble destroy --shared`")
+	require.Contains(t, got, "`bubble shell --shared`")
+}
+
+func TestWarnLegacyOutputMount_IgnoresReadOnlyAndUnrelatedWritableMounts(t *testing.T) {
+	restoreEnsureVars(t)
+	warnings := captureWarnings(t)
+
+	cfg := ensureTestConfig(t)
+	runList = func(name string) ([]byte, error) {
+		return []byte(`{"name":"x","status":"Running","config":{"mounts":[` +
+			`{"location":"` + cfg.OutputDir() + `","writable":false},` +
+			`{"location":"/Users/someone/scratch","writable":true}]}}`), nil
+	}
+
+	WarnLegacyOutputMount("bubble-ensuretest-0000000000000000", cfg)
+	require.Empty(t, warnings.String(), "only a writable mount of bubble's own output dir is the legacy exposure")
+}
+
+func TestEnsure_NeverWarnsAboutLegacyMounts(t *testing.T) {
+	restoreEnsureVars(t)
+	warnings := captureWarnings(t)
+
+	cfg := ensureTestConfig(t)
+	listCalls := 0
+	runList = func(name string) ([]byte, error) {
+		listCalls++
+		return legacyMountListJSON("Running", cfg.OutputDir()), nil
+	}
 	runShellExec = alwaysSucceedShell
 	runCopy = alwaysSucceedCopy
 
-	origUmask := syscall.Umask(0o022)
-	t.Cleanup(func() { syscall.Umask(origUmask) })
+	require.NoError(t, Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir))
+	require.NoError(t, EnsureExisting("bubble-ensuretest-0000000000000000", cfg))
+	require.Empty(t, warnings.String(), "the warning belongs to the interactive shell only, not run/export/compose")
+	require.Equal(t, 2, listCalls, "ensure paths must not make an extra limactl list call")
+}
 
-	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
-	require.NoError(t, err)
+func TestWarnLegacyOutputMount_ListFailureIsSilent(t *testing.T) {
+	restoreEnsureVars(t)
+	warnings := captureWarnings(t)
 
-	info, statErr := os.Stat(cfg.OutputDir())
-	require.NoError(t, statErr)
-	require.Equal(t, os.FileMode(0o744), info.Mode().Perm(), "cfg.OutputDir() must be 0o744 even under a restrictive umask")
+	runList = func(name string) ([]byte, error) { return nil, errors.New("limactl unavailable") }
+	WarnLegacyOutputMount("bubble-ensuretest-0000000000000000", ensureTestConfig(t))
+	require.Empty(t, warnings.String(), "a best-effort check must never block or print on failure")
 }
 
 func TestEnsureExisting_NonexistentReturnsNoAutoCreateErrorAndNeverCreates(t *testing.T) {

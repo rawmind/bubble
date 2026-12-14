@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +56,15 @@ func hostTerminalEnv() []string {
 }
 
 func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) ([]string, error) {
+	return buildContainerArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName, []string{"-it"}, []string{"bash", "-l"})
+}
+
+func buildContainerCommandArgs(vmName, vmWorkspacePath string, cfg config.Config, networkName string, containerName string, command []string) ([]string, error) {
+	containerCmd := append([]string{"bash", "-lc", `exec "$@"`, "bubble-run"}, command...)
+	return buildContainerArgs(vmName, vmWorkspacePath, cfg, nil, networkName, []string{"-i", "--name", containerName}, containerCmd)
+}
+
+func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string, runFlags []string, containerCmd []string) ([]string, error) {
 	imageTag := imageTagFor(vmName, cfg)
 	sessionLabel := cfg.Name
 	runUser := cfg.ContainerdUser
@@ -61,11 +72,14 @@ func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, te
 	home := "/home/" + runUser
 	args := []string{
 		"shell", vmName, "--",
-		"sudo", "nerdctl", "run", "--rm", "-it",
+		"sudo", "nerdctl", "run", "--rm",
+	}
+	args = append(args, runFlags...)
+	args = append(args,
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", runUser,
-	}
+	)
 	if networkName != "" {
 		args = append(args, "--network", networkName)
 	}
@@ -87,20 +101,92 @@ func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, te
 		"-w", home+"/bubble",
 		"--label", "bubble.session="+sessionLabel,
 		imageTag,
-		"bash", "-l",
 	)
-	return args, nil
+	return append(args, containerCmd...), nil
+}
+
+func resolveVMWorkspacePath(vmName string, cfg config.Config) (string, error) {
+	homeOut, err := runShellExec(vmName, "sh", "-c", "echo $HOME")
+	if err != nil {
+		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
+	}
+	return strings.TrimSpace(string(homeOut)) + "/" + workspaceRelPathFor(vmName, cfg), nil
+}
+
+var newRunContainerName = func(cfg config.Config) (string, error) {
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", fmt.Errorf("bubble: error: could not generate a sandbox container name: %w", err)
+	}
+	return cfg.Name + "-run-" + hex.EncodeToString(suffix), nil
+}
+
+var notifyRunSignals = func(c chan<- os.Signal) {
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+var stopRunSignals = func(c chan<- os.Signal) {
+	signal.Stop(c)
+}
+
+func removeRunContainer(vmName, containerName string) {
+	if out, err := runShellExec(vmName, "sudo", "nerdctl", "rm", "-f", containerName); err != nil {
+		slog.Debug("removing run container best-effort", "name", containerName, "err", err, "output", string(out))
+	}
+}
+
+var runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	announceNetworkAttach(stderr, networkName)
+
+	vmWorkspacePath, err := resolveVMWorkspacePath(vmName, cfg)
+	if err != nil {
+		return err
+	}
+
+	containerName, err := newRunContainerName(cfg)
+	if err != nil {
+		return err
+	}
+
+	args, err := buildContainerCommandArgs(vmName, vmWorkspacePath, cfg, networkName, containerName, command)
+	if err != nil {
+		return err
+	}
+	cmd := execCommand("limactl", args...)
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	slog.Debug("exec", "argv", cmd.Args)
+
+	sigs := make(chan os.Signal, 1)
+	notifyRunSignals(sigs)
+	defer stopRunSignals(sigs)
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	select {
+	case runErr := <-done:
+		removeRunContainer(vmName, containerName)
+		return runErr
+	case sig := <-sigs:
+		removeRunContainer(vmName, containerName)
+		_ = cmd.Process.Kill()
+		<-done
+		return fmt.Errorf("bubble: error: interrupted by %s; the sandbox container %s was removed", sig, containerName)
+	}
 }
 
 var runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 	announceNetworkAttach(stderr, networkName)
 
-	homeOut, err := runShellExec(vmName, "sh", "-c", "echo $HOME")
+	vmWorkspacePath, err := resolveVMWorkspacePath(vmName, cfg)
 	if err != nil {
-		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
+		return err
 	}
-	guestHome := strings.TrimSpace(string(homeOut))
-	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
 	args, err := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, hostTerminalEnv(), networkName)
 	if err != nil {
@@ -317,15 +403,37 @@ var probeNetworkReachable = func(vmName string, cfg config.Config, networkName s
 	return networkProbeChecklistError(networkName, failures)
 }
 
-func guardAgainstLiveSessionClobber(vmName string, cfg config.Config) error {
+func sessionLiveInDir(vmName string, cfg config.Config) (bool, error) {
 	sessions, err := listLiveSessions(vmName)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, label := range sessions {
 		if label == cfg.Name {
-			return fmt.Errorf("bubble: error: a bubble session is already live in this directory — its in-sandbox changes would be overwritten by re-syncing; exit that session first, or run from a different directory")
+			return true, nil
 		}
+	}
+	return false, nil
+}
+
+func guardAgainstLiveSessionClobber(vmName string, cfg config.Config) error {
+	live, err := sessionLiveInDir(vmName, cfg)
+	if err != nil {
+		return err
+	}
+	if live {
+		return fmt.Errorf("bubble: error: a bubble session is already live in this directory — its in-sandbox changes would be overwritten by re-syncing; exit that session first, or run from a different directory")
+	}
+	return nil
+}
+
+func guardAgainstConcurrentRun(vmName string, cfg config.Config) error {
+	live, err := sessionLiveInDir(vmName, cfg)
+	if err != nil {
+		return err
+	}
+	if live {
+		return fmt.Errorf("bubble: error: a bubble session or run is already live in this directory — concurrent runs would share one workspace with no locking; wait for it to finish or exit it first. If nothing should be running, a killed run may have left its container behind: list it with `limactl shell %s -- sudo nerdctl ps --filter label=bubble.session=%s`", vmName, cfg.Name)
 	}
 	return nil
 }
@@ -355,16 +463,55 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 	}
 
 	if err := runContainerShell(vmName, cfg, resolvedNet, os.Stdin, os.Stdout, os.Stderr); err != nil {
+		return containerExitError(err, "Failed to enter container shell")
+	}
+	return nil
+}
 
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
-		}
+func containerExitError(err error, context string) error {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
+	}
+	if strings.HasPrefix(err.Error(), "bubble: error:") {
+		return err
+	}
+	return subprocess.WrapExitError(context, nil, err)
+}
 
-		if strings.HasPrefix(err.Error(), "bubble: error:") {
+func RunCommand(vmName string, cfg config.Config, projectDir string, networkName string, command []string, sync bool) error {
+	if len(command) == 0 {
+		return fmt.Errorf("bubble: error: no command given to run")
+	}
+
+	if err := ensureShellImage(vmName, cfg); err != nil {
+		return err
+	}
+
+	if sync {
+		if err := guardAgainstLiveSessionClobber(vmName, cfg); err != nil {
 			return err
 		}
-		return subprocess.WrapExitError("Failed to enter container shell", nil, err)
+		if err := SyncWorkspace(vmName, cfg, projectDir); err != nil {
+			return err
+		}
+	} else if err := guardAgainstConcurrentRun(vmName, cfg); err != nil {
+		return err
+	}
+
+	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)
+	if err != nil {
+		return err
+	}
+
+	if resolvedNet != "" {
+		if err := probeNetworkReachable(vmName, cfg, resolvedNet); err != nil {
+			return err
+		}
+	}
+
+	if err := runContainerCommand(vmName, cfg, resolvedNet, command, os.Stdin, os.Stdout, os.Stderr); err != nil {
+		return containerExitError(err, "Failed to run command in sandbox")
 	}
 	return nil
 }

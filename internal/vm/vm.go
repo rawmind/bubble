@@ -15,7 +15,6 @@ import (
 
 const createStartTimeout = "45m"
 const resumeStartTimeout = "30m"
-const outputDirPerm = 0o744
 
 func openTruncLog(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -97,19 +96,7 @@ func ensure(name string, cfg config.Config, projectDir string, announceSelection
 			return err
 		}
 
-		outputDir := cfg.OutputDir()
-		if shared {
-			outputDir = filepath.Join(cfg.BaseDir, "output")
-		}
-
-		if err := os.MkdirAll(outputDir, outputDirPerm); err != nil {
-			return fmt.Errorf("bubble: error: could not create export output directory: %w", err)
-		}
-		if err := os.Chmod(outputDir, outputDirPerm); err != nil {
-			return fmt.Errorf("bubble: error: could not set export output directory permissions: %w", err)
-		}
-
-		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, outputDir, shared)
+		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, shared)
 		if err != nil {
 			return err
 		}
@@ -138,7 +125,6 @@ func ensure(name string, cfg config.Config, projectDir string, announceSelection
 		}
 
 	case stateRunning:
-
 	}
 
 	return ensureRunningAndReady(name, cfg, true, announceSelection)
@@ -181,7 +167,6 @@ func EnsureExisting(name string, cfg config.Config) error {
 		}
 
 	case stateRunning:
-
 	}
 
 	return ensureRunningAndReady(name, cfg, false, false)

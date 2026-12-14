@@ -51,23 +51,19 @@ func memoryMiBString(memGiB float64) string {
 const defaultDiskSize = "20GiB"
 const sharedDiskSize = "60GiB"
 
-func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjectPath string, outputDir string, shared bool) ([]byte, error) {
+func buildLimaConfig(cpus int, memGiB float64, provisionScript string, absProjectPath string, shared bool) ([]byte, error) {
 	memoryStr := memoryMiBString(memGiB)
 
 	disk := defaultDiskSize
 	mounts := []limaMountEntry{
 		{Location: absProjectPath, Writable: false},
-		{Location: outputDir, Writable: true},
 	}
 	if shared {
 		disk = sharedDiskSize
-		mounts = []limaMountEntry{
-			{Location: outputDir, Writable: true},
-		}
+		mounts = []limaMountEntry{}
 	}
 
 	cfg := limaConfig{
-
 		Base:   []string{"template:_images/ubuntu"},
 		CPUs:   cpus,
 		Disk:   disk,

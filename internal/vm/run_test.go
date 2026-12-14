@@ -1,0 +1,328 @@
+package vm
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"bubble/internal/config"
+	"bubble/internal/subprocess"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestBuildContainerCommandArgs_BareDefault(t *testing.T) {
+	cfg := bareRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args, err := buildContainerCommandArgs("bubble-x", "/home/vmuser/workspace", cfg, "", "bubble-x-run-abc", []string{"claude", "-p", "do the task"})
+	require.NoError(t, err)
+
+	require.Equal(t, []string{
+		"shell", "bubble-x", "--",
+		"sudo", "nerdctl", "run", "--rm", "-i",
+		"--name", "bubble-x-run-abc",
+		"--runtime", "runsc",
+		"--security-opt=no-new-privileges",
+		"--user", "wanderer",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
+		"-w", "/home/wanderer/bubble",
+		"--label", "bubble.session=bubble-x",
+		"bubble-agent",
+		"bash", "-lc", `exec "$@"`, "bubble-run",
+		"claude", "-p", "do the task",
+	}, args)
+}
+
+func TestBuildContainerCommandArgs_NeverAllocatesATTY(t *testing.T) {
+	cfg := bareRunArgsTestConfig(t, "bubble-x", "wanderer")
+	args, err := buildContainerCommandArgs("bubble-x", "/home/vmuser/workspace", cfg, "", "bubble-x-run-abc", []string{"true"})
+	require.NoError(t, err)
+	for _, a := range args {
+		require.NotEqual(t, "-it", a)
+		require.NotEqual(t, "-t", a)
+	}
+}
+
+func TestBuildContainerCommandArgs_ShellMetacharactersStayOneArgument(t *testing.T) {
+	cfg := bareRunArgsTestConfig(t, "bubble-x", "wanderer")
+	hostile := `a; rm -rf ~ && $(id) "q"`
+	args, err := buildContainerCommandArgs("bubble-x", "/home/vmuser/workspace", cfg, "", "bubble-x-run-abc", []string{"echo", hostile})
+	require.NoError(t, err)
+	require.Equal(t, []string{"echo", hostile}, args[len(args)-2:])
+	require.Equal(t, `exec "$@"`, args[len(args)-4])
+}
+
+func TestBuildContainerCommandArgs_CarriesPresetMountsAndNetwork(t *testing.T) {
+	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
+	shellArgs := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "proj-net")
+	runArgs, err := buildContainerCommandArgs("bubble-x", "/home/vmuser/workspace", cfg, "proj-net", "bubble-x-run-abc", []string{"true"})
+	require.NoError(t, err)
+
+	shellPrefix := shellArgs[:len(shellArgs)-2]
+	runPrefix := runArgs[:len(runArgs)-5]
+	itAt := indexOf(shellPrefix, "-it")
+	require.Equal(t, []string{"-i", "--name", "bubble-x-run-abc"}, runPrefix[itAt:itAt+3])
+	runPrefix = append(append([]string{}, runPrefix[:itAt]...), runPrefix[itAt+3:]...)
+	shellPrefix = append(append([]string{}, shellPrefix[:itAt]...), shellPrefix[itAt+1:]...)
+	require.Equal(t, shellPrefix, runPrefix, "run must launch the same sandbox as shell, differing only in tty, container name and command")
+}
+
+func stubRunContainerCommandDeps(t *testing.T, removed *[]string) {
+	t.Helper()
+	origExec := runShellExec
+	origExecCommand := execCommand
+	origName := newRunContainerName
+	origNotify := notifyRunSignals
+	origStop := stopRunSignals
+	t.Cleanup(func() {
+		runShellExec = origExec
+		execCommand = origExecCommand
+		newRunContainerName = origName
+		notifyRunSignals = origNotify
+		stopRunSignals = origStop
+	})
+	newRunContainerName = func(cfg config.Config) (string, error) { return "bubble-test-run-abc", nil }
+	notifyRunSignals = func(c chan<- os.Signal) {}
+	stopRunSignals = func(c chan<- os.Signal) {}
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 5 && args[0] == "sudo" && args[2] == "rm" && args[3] == "-f" {
+			*removed = append(*removed, args[4])
+			return []byte(""), nil
+		}
+		return []byte("/home/testuser\n"), nil
+	}
+}
+
+func TestRunContainerCommand_WiresStdioAndArgv(t *testing.T) {
+	var removed []string
+	stubRunContainerCommandDeps(t, &removed)
+	var gotArgs []string
+	execCommand = func(name string, arg ...string) *exec.Cmd {
+		require.Equal(t, "limactl", name)
+		gotArgs = arg
+		return exec.Command("sh", "-c", `read line; echo "out:$line"; echo err >&2; exit 3`)
+	}
+	cfg := bareRunArgsTestConfig(t, "bubble-testshell-0000000000000000", "wanderer")
+
+	var stdout, stderr bytes.Buffer
+	err := runContainerCommand("bubble-testshell-0000000000000000", cfg, "", []string{"cat"}, strings.NewReader("hello\n"), &stdout, &stderr)
+
+	var exitErr *exec.ExitError
+	require.True(t, errors.As(err, &exitErr))
+	require.Equal(t, 3, exitErr.ExitCode())
+	require.Equal(t, "out:hello\n", stdout.String())
+	require.Equal(t, "err\n", stderr.String())
+	require.Equal(t, "cat", gotArgs[len(gotArgs)-1])
+	require.Contains(t, gotArgs, "/home/testuser/"+workspaceRelPathFor("bubble-testshell-0000000000000000", cfg)+":/home/wanderer/bubble")
+	require.Equal(t, []string{"bubble-test-run-abc"}, removed, "the named container is removed best-effort after every run")
+}
+
+func TestRunContainerCommand_SignalRemovesContainerAndKillsClient(t *testing.T) {
+	var removed []string
+	stubRunContainerCommandDeps(t, &removed)
+
+	registered := make(chan chan<- os.Signal, 1)
+	notifyRunSignals = func(c chan<- os.Signal) { registered <- c }
+	execCommand = func(name string, arg ...string) *exec.Cmd {
+		return exec.Command("sleep", "30")
+	}
+	cfg := bareRunArgsTestConfig(t, "bubble-testshell-0000000000000000", "wanderer")
+
+	result := make(chan error, 1)
+	go func() {
+		result <- runContainerCommand("bubble-testshell-0000000000000000", cfg, "", []string{"claude"}, strings.NewReader(""), io.Discard, io.Discard)
+	}()
+
+	select {
+	case sigChan := <-registered:
+		sigChan <- syscall.SIGTERM
+	case <-time.After(5 * time.Second):
+		t.Fatal("run never registered for signals")
+	}
+
+	select {
+	case err := <-result:
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "bubble: error: interrupted")
+		require.Contains(t, err.Error(), "bubble-test-run-abc")
+	case <-time.After(10 * time.Second):
+		t.Fatal("a signal must tear the run down instead of waiting for the sandboxed command")
+	}
+	require.Contains(t, removed, "bubble-test-run-abc", "the remote container must be removed, since killing the local limactl does not stop it")
+}
+
+func TestNewRunContainerName_UniqueAndScopedToSandbox(t *testing.T) {
+	cfg := config.Config{Name: "bubble-proj-0123456789abcdef"}
+	a, err := newRunContainerName(cfg)
+	require.NoError(t, err)
+	b, err := newRunContainerName(cfg)
+	require.NoError(t, err)
+	require.NotEqual(t, a, b)
+	require.True(t, strings.HasPrefix(a, cfg.Name+"-run-"))
+	require.Regexp(t, `^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`, a, "must be a valid nerdctl container name")
+}
+
+func stubRunCommandVM(t *testing.T, order *[]string, live []string) {
+	t.Helper()
+	origCmd := runContainerCommand
+	origExec := runShellExec
+	origPush := runRsyncPush
+	t.Cleanup(func() {
+		runContainerCommand = origCmd
+		runShellExec = origExec
+		runRsyncPush = origPush
+	})
+
+	stageFakeLimaSSHConfig(t, "bubble-testshell-0000000000000000")
+
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) >= 4 && args[2] == "network" && args[3] == "inspect":
+			return []byte("no such object"), fakeExitError(1)
+		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "ps":
+			*order = append(*order, "guard")
+			return []byte(strings.Join(live, "\n")), nil
+		case len(args) >= 3 && args[0] == "sudo" && args[1] == "nerdctl" && args[2] == "image":
+			*order = append(*order, "image")
+			return []byte("ok"), nil
+		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
+			return []byte("/home/testuser\n"), nil
+		case len(args) >= 1 && args[0] == "mkdir":
+			return []byte("ok"), nil
+		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
+			return []byte("ok"), nil
+		}
+		t.Fatalf("unexpected runShellExec args: %v", args)
+		return nil, nil
+	}
+	runRsyncPush = func(args ...string) ([]byte, error) {
+		*order = append(*order, "sync")
+		return []byte("ok"), nil
+	}
+}
+
+func TestRunCommand_CallOrderIsImageGuardSyncRun(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, nil)
+	cfg := syncWorkspaceTestConfig(t)
+
+	var gotCommand []string
+	runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		order = append(order, "run")
+		gotCommand = command
+		return nil
+	}
+
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"claude", "-p", "x"}, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"image", "guard", "sync", "run"}, order)
+	require.Equal(t, []string{"claude", "-p", "x"}, gotCommand)
+}
+
+func TestRunCommand_NoSyncChecksForConcurrentRunButNeverResyncs(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, nil)
+	cfg := syncWorkspaceTestConfig(t)
+
+	runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		order = append(order, "run")
+		return nil
+	}
+
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"git", "status"}, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"image", "guard", "run"}, order)
+}
+
+func TestRunCommand_NoSyncRefusesWhenSameDirSessionLive(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, []string{"bubble-testshell-0000000000000000"})
+	cfg := syncWorkspaceTestConfig(t)
+
+	runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		t.Fatal("two runs must not share one workspace concurrently")
+		return nil
+	}
+
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"git", "status"}, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "concurrent runs would share one workspace")
+	require.Contains(t, err.Error(), "label=bubble.session=bubble-testshell-0000000000000000")
+}
+
+func TestRunCommand_NoSyncIgnoresSessionsOfOtherProjects(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, []string{"bubble-otherproj-ffffffffffffffff"})
+	cfg := syncWorkspaceTestConfig(t)
+
+	runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		order = append(order, "run")
+		return nil
+	}
+
+	require.NoError(t, RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, false))
+	require.Contains(t, order, "run")
+}
+
+func TestRunCommand_RefusesBeforeResyncWhenSameDirSessionLive(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, []string{"bubble-testshell-0000000000000000"})
+	cfg := syncWorkspaceTestConfig(t)
+
+	runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		t.Fatal("the command must not run when the resync was refused")
+		return nil
+	}
+
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, true)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "already live in this directory")
+	require.NotContains(t, order, "sync")
+}
+
+func TestRunCommand_PropagatesExitCodeSilently(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, nil)
+	cfg := syncWorkspaceTestConfig(t)
+
+	runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		return fakeExitError(9)
+	}
+
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"false"}, true)
+	var silentErr *subprocess.SilentExitError
+	require.True(t, errors.As(err, &silentErr))
+	require.Equal(t, 9, silentErr.Code)
+}
+
+func TestRunCommand_WrapsNonExitError(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, nil)
+	cfg := syncWorkspaceTestConfig(t)
+
+	runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		return errors.New("limactl vanished")
+	}
+
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, true)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "Failed to run command in sandbox")
+}
+
+func TestRunCommand_EmptyCommandErrorsBeforeTouchingVM(t *testing.T) {
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		t.Fatal("an empty command must be rejected before any VM call")
+		return nil, nil
+	}
+
+	err := RunCommand("bubble-testshell-0000000000000000", config.Config{}, t.TempDir(), "", nil, true)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no command given")
+}

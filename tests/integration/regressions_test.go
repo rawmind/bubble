@@ -109,6 +109,6 @@ func TestIntegration_RealSandbox(t *testing.T) {
 		out2, err2 := runBubble(t, bin, proj, "export")
 		t.Logf("bubble export #2 (err=%v):\n%s", err2, out2)
 		require.NoError(t, err2,
-			"a second consecutive bubble export must also succeed — reproduces the /export/changes.patch permission-denied idempotency bug: %s", out2)
+			"a second consecutive bubble export must also succeed — guards the repeat-export idempotency that a stale patch file once broke: %s", out2)
 	})
 }
