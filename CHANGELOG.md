@@ -36,7 +36,6 @@ First public release.
 - `bubble status` (read-only state readout, `--log` for host and VM logs), `bubble ls`
   (fleet listing), `bubble destroy` (with `--shared`), and `--version`.
 - Setup, build and session logs under `~/.config/bubble/sandboxes/<name>/`.
-- Homebrew formula: `brew install rawmind/tap/bubble`.
 
 ### Security
 
