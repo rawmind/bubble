@@ -644,7 +644,7 @@ binds.
 | --- | --- |
 | Personal use: study, hobby projects, experiments, with no commercial application anticipated | Free |
 | Other noncommercial use, outside business and paid work | Free |
-| Schools, universities, public research organizations, charities, government institutions and the other organizations listed in the license, if not run for profit | Free at any size |
+| Schools, universities, public research organizations, charities, government institutions and the other organizations listed in the license, if not run for profit or controlled by a for-profit business | Free at any size |
 | A company with **fewer than 250 people** (employees plus independent contractors) **and less than 10,000,000 USD revenue** in the prior tax year | Free, including commercial use |
 | A company that passes either limit while already using bubble | Free for 90 more days, then needs a paid commercial license |
 | Any larger company | Free to evaluate for 30 days, once per company, then needs a paid commercial license |
