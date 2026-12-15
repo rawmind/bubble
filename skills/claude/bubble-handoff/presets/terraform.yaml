@@ -1,0 +1,19 @@
+name: terraform
+
+install: |
+  set -eu
+  arch=$(dpkg --print-architecture)
+  v=$(curl -fsSL https://checkpoint-api.hashicorp.com/v1/check/terraform | sed -n 's/.*"current_version":"\([^"]*\)".*/\1/p')
+  curl -fsSL "https://releases.hashicorp.com/terraform/${v}/terraform_${v}_linux_${arch}.zip" -o /tmp/terraform.zip
+  unzip -o /tmp/terraform.zip terraform -d /tmp
+  sudo install -m 0755 /tmp/terraform /usr/local/bin/terraform
+  rm -f /tmp/terraform.zip /tmp/terraform
+  curl -fsSL "https://github.com/gruntwork-io/terragrunt/releases/latest/download/terragrunt_linux_${arch}" -o /tmp/terragrunt
+  sudo install -m 0755 /tmp/terragrunt /usr/local/bin/terragrunt
+  rm -f /tmp/terragrunt
+  curl -fsSL https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh -o /tmp/tflint-install.sh
+  sudo bash /tmp/tflint-install.sh
+  rm -f /tmp/tflint-install.sh
+
+verify: |
+  terraform version && terragrunt --version && tflint --version

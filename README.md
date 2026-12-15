@@ -287,6 +287,40 @@ echo input | bubble run --no-sync -- cat
 > `bubble export --apply` a step a person reviews. See
 > [docs/architecture.md](docs/architecture.md#non-interactive-runs-and-the-trust-boundary).
 
+### Handing off from Claude Code (`skills/claude`)
+
+`skills/claude/bubble-handoff` is a Claude Code skill that drives this flow for you: your
+host Claude session writes a task brief, runs a `claude -p --dangerously-skip-permissions`
+agent inside the sandbox with `bubble run`, exports its work with `bubble export -o`, reviews
+the patch, and applies it only after you approve that exact file by hash.
+
+```
+skills/claude/install.sh                 # installs to ~/.claude/skills/bubble-handoff
+skills/claude/install.sh --no-settings   # same, but only print the permission rules
+```
+
+Then ask Claude to "hand this off to bubble". What the skill adds on top of the raw
+commands:
+
+- **One helper, stable commands.** Every step goes through
+  `~/.claude/skills/bubble-handoff/bin/handoff` (`status`, `preflight`, `probe`, `rebuild`,
+  `run`, `export`, `apply`). The installer adds permission rules so the read-only steps
+  never prompt, while `rebuild`, `run` and `apply` always do: that prompt is your
+  approval. It also denies edits to the installed skill, so a prompt-injected session
+  cannot rewrite the auto-allowed helper.
+- **It checks what the repo needs in the sandbox.** Preflight scans the repo for
+  toolchains, dependency installs, things that cannot work in the sandbox (paths outside
+  the repo, private registries, SSH git dependencies, LFS, remote Terraform state) and
+  services the tests expect. `probe` runs a fixed tool check inside the sandbox and names
+  a preset from `skills/claude/bubble-handoff/presets/` for each missing tool; adding one
+  is a `rebuild`. Containers are recreated per run, so toolchains must come from presets.
+- **You choose what the agent runs.** It lists the repo's unit, integration, e2e, smoke and
+  perf tests and its lint, format, typecheck and build commands, and asks which ones go
+  into the brief's acceptance criteria.
+
+The skill treats everything from the sandbox (logs, patch, result file) as untrusted data,
+and decides outcomes only from exit codes and `bubble status`.
+
 ### `bubble compose`
 
 Drives an in-VM `nerdctl compose` stack on the project's CNI network, from inside the

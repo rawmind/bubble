@@ -1,0 +1,10 @@
+name: node-pm
+
+install: |
+  set -eu
+  sudo corepack enable
+  COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack prepare pnpm@latest --activate
+  COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack prepare yarn@stable --activate
+
+verify: |
+  pnpm --version && yarn --version

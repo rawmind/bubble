@@ -1,0 +1,10 @@
+name: golangci-lint
+
+install: |
+  set -eu
+  curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh -o /tmp/golangci-install.sh
+  sudo sh /tmp/golangci-install.sh -b /usr/local/bin
+  rm -f /tmp/golangci-install.sh
+
+verify: |
+  golangci-lint --version

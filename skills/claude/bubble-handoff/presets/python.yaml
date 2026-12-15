@@ -1,0 +1,18 @@
+name: python
+
+path:
+  - .local/bin
+
+install: |
+  set -eu
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends python3 python3-venv python3-pip pipx
+  sudo rm -rf /var/lib/apt/lists/*
+  curl -fsSL https://astral.sh/uv/install.sh -o /tmp/uv-install.sh
+  sh /tmp/uv-install.sh
+  rm -f /tmp/uv-install.sh
+  pipx install poetry
+  pipx install pipenv
+
+verify: |
+  python3 --version && "$HOME/.local/bin/uv" --version
