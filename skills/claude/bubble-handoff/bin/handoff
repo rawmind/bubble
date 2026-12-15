@@ -1,0 +1,833 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() { printf 'handoff: %s\n' "$*" >&2; exit 2; }
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  handoff status
+  handoff preflight <scratchpad> [--new-task]
+  handoff probe <scratchpad>
+  handoff rebuild <scratchpad> [--add-preset <path>...]
+  handoff run <scratchpad> <n> [--no-sync]
+  handoff export <scratchpad>
+  handoff apply <scratchpad> <patch-number> <sha256>
+EOF
+  exit 2
+}
+
+SKILL_DIR=$(cd "$(dirname "$0")/.." && pwd -P)
+PRESET_DIR="$SKILL_DIR/presets"
+
+if [ -n "${BUBBLE_BIN:-}" ]; then
+  [ -x "$BUBBLE_BIN" ] || die "BUBBLE_BIN is not executable: $BUBBLE_BIN"
+  B=$BUBBLE_BIN
+elif command -v bubble >/dev/null 2>&1; then
+  B=$(command -v bubble)
+else
+  die "bubble not found on PATH; install it or set BUBBLE_BIN"
+fi
+
+PROBE_TOOLS="git make gcc g++ jq node npm npx corepack pnpm yarn bun deno go gofmt golangci-lint python3 pip3 uv poetry pipenv cargo rustc ruby bundle java mvn gradle terraform terragrunt tflint"
+
+field() {
+  awk -v k="$1:" 'index($0, k) == 1 { v = substr($0, length(k) + 1); sub(/^[[:space:]]+/, "", v); print v; exit }'
+}
+
+root_check() {
+  local top
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
+  [ "$(cd "$top" && pwd -P)" = "$(pwd -P)" ] || die "run from the project root: $top"
+}
+
+scratch_dir() {
+  local d=${1:-} real
+  [ -n "$d" ] || usage
+  case "$d" in
+    */../*|*/..) die "scratchpad path may not contain ..: $d" ;;
+    /private/tmp/claude-*/*|/tmp/claude-*/*) ;;
+    *) die "scratchpad must be a Claude scratchpad under /tmp/claude-*: $d" ;;
+  esac
+  mkdir -p "$d"
+  real=$(cd "$d" && pwd -P)
+  case "$real" in
+    /private/tmp/claude-*/*|/tmp/claude-*/*) ;;
+    *) die "scratchpad must be a Claude scratchpad under /tmp/claude-*: $real" ;;
+  esac
+  printf '%s\n' "$real"
+}
+
+head_check() {
+  local s=$1 recorded
+  [ -s "$s/handoff-head" ] || die "no recorded HEAD; run preflight first"
+  recorded=$(cat "$s/handoff-head")
+  [ "$(git rev-parse HEAD)" = "$recorded" ] || die "host HEAD moved since preflight (recorded $recorded)"
+}
+
+clean_check() {
+  local dirty
+  dirty=$(git status --porcelain)
+  [ -z "$dirty" ] || { printf '%s\n' "$dirty" >&2; die "working tree is not clean"; }
+}
+
+exists_any() {
+  local f
+  for f in "$@"; do
+    [ -e "$f" ] && return 0
+  done
+  return 1
+}
+
+image_ready() {
+  local status state marker
+  status=$("$B" status)
+  state=$(field 'State' <<<"$status")
+  marker=$(field 'Image marker' <<<"$status")
+  case "$state" in
+    running)
+      [ "$(field 'Image built' <<<"$status")" = "yes" ] && [ "$(field 'Marker current' <<<"$status")" = "yes" ] ;;
+    stopped)
+      [ -n "$marker" ] && [ -f "$marker" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+posint() { [[ ${1:-} =~ ^[1-9][0-9]*$ ]] || die "not a positive number: ${1:-}"; }
+
+BUBBLE_ARGS=()
+
+sandbox_args() {
+  local status state mode presets marker dockerfile p
+  status=$("$B" status)
+  state=$(field 'State' <<<"$status")
+  mode=$(field 'Mode' <<<"$status")
+  presets=$(field 'Presets' <<<"$status")
+  marker=$(field 'Image marker' <<<"$status")
+  [ "$state" != "nonexistent" ] || die "no sandbox exists for this project; run preflight"
+  [ -n "$presets" ] && [ "$presets" != "none" ] || die "no presets recorded"
+  dockerfile=""
+  if [ -n "$marker" ] && [ -f "$marker" ]; then
+    dockerfile=$(sed -n 4p "$marker")
+  fi
+  BUBBLE_ARGS=()
+  [ "$mode" != "shared" ] || BUBBLE_ARGS+=(--shared)
+  [ -z "$dockerfile" ] || BUBBLE_ARGS+=(-f "$dockerfile")
+  while IFS= read -r p; do
+    [ -n "$p" ] && BUBBLE_ARGS+=(--preset "$p")
+  done < <(awk -F', ' '{ for (i = 1; i <= NF; i++) print $i }' <<<"$presets")
+}
+
+print_cmd() {
+  printf 'running: bubble'
+  printf ' %q' "$@"
+  printf '\n'
+}
+
+tracked() { git ls-files --error-unmatch -- "$1" >/dev/null 2>&1; }
+
+need() { local v=${2:--}; printf 'NEED %s %s %s\n' "$1" "${v// /}" "$3"; }
+
+categorize() {
+  local n
+  n=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+  case "$n" in
+    *integration*|itest|itest[-_:]*|*[-_:]itest) echo integration ;;
+    *e2e*|*end-to-end*|*playwright*|*cypress*|*acceptance*) echo e2e ;;
+    *smoke*) echo smoke ;;
+    *bench*|*perf*|*loadtest*|*load-test*|*load_test*|*stress*|k6|k6[-_:]*) echo perf ;;
+    *fmt*|*format*|*prettier*) echo format ;;
+    *typecheck*|*type-check*|types|types[-_:]*|tsc|tsc[-_:]*|*mypy*|*pyright*) echo typecheck ;;
+    *lint*|vet|vet[-_:]*|*[-_:]vet|*clippy*|*rubocop*|*ruff*|*staticcheck*) echo lint ;;
+    test|tests|test[-_:]*|tests[-_:]*|*[-_:]test|*[-_:]tests|unit|unit[-_:]*|spec|spec[-_:]*|*rspec*|*jest*|*vitest*|*pytest*) echo unit ;;
+    build|build:*|build-*|compile*) echo build ;;
+    *) echo "" ;;
+  esac
+}
+
+check() { printf 'CHECK %s %s\t(%s)\n' "$1" "$2" "$3"; }
+
+scan_needs() {
+  local v src pm f gp hosts
+  if [ -f go.mod ]; then
+    v=$(awk '$1 == "go" { print $2; exit }' go.mod)
+    need go ">=${v:-?}" go.mod
+    v=$(awk '$1 == "toolchain" { print $2; exit }' go.mod)
+    [ -z "$v" ] || echo "HINT go.mod pins toolchain $v; with GOTOOLCHAIN=auto the sandbox downloads it on first use"
+    awk '
+      /^replace[[:space:]]*\(/ { blk = 1; next }
+      blk && /^\)/ { blk = 0; next }
+      (blk || /^replace[[:space:]]/) && /=>/ { s = $0; sub(/.*=>[[:space:]]*/, "", s); split(s, a, /[[:space:]]+/); if (a[1] ~ /^(\.\.\/|\/)/) print a[1] }
+    ' go.mod | while IFS= read -r f; do
+      echo "RISK go.mod replace points outside the repo ($f); that path does not exist in the sandbox"
+    done
+    if git grep -qlE '^import "C"' -- '*.go' 2>/dev/null; then need gcc - "cgo"; fi
+    gp=${GOPRIVATE:-}
+    if [ -z "$gp" ] && command -v go >/dev/null 2>&1; then gp=$(GOTOOLCHAIN=local go env GOPRIVATE 2>/dev/null || true); fi
+    [ -z "$gp" ] || echo "RISK host GOPRIVATE=$gp; private modules cannot be fetched in the sandbox (no host git credentials)"
+    [ ! -f go.work ] || echo "RISK go.work present; any use path outside the repo is missing in the sandbox"
+    echo "DEPS go mod download (module cache is not persisted between runs unless the go preset is used)"
+  fi
+
+  if [ -f package.json ]; then
+    v=""; src=package.json; pm=""
+    if command -v jq >/dev/null 2>&1; then
+      v=$(jq -r '.engines.node // empty' package.json 2>/dev/null || true)
+      pm=$(jq -r '.packageManager // empty' package.json 2>/dev/null || true)
+      jq -r '[(.dependencies // {}), (.devDependencies // {}), (.optionalDependencies // {})] | add | to_entries[] | select(.value | test("^(file:\\.\\.|link:\\.\\.|file:/|link:/|git\\+ssh:|ssh:|git@)")) | "\(.key) \(.value)"' package.json 2>/dev/null |
+        while IFS= read -r f; do echo "RISK package.json dependency needs a host path or SSH credentials: $f"; done || echo "RISK package.json could not be parsed"
+    fi
+    if [ -f .nvmrc ]; then v=$(head -n 1 .nvmrc); src=.nvmrc; fi
+    if [ -f .node-version ]; then v=$(head -n 1 .node-version); src=.node-version; fi
+    need node "${v:-any}" "$src (image ships node 24)"
+    if [ -f pnpm-lock.yaml ] || [[ $pm == pnpm@* ]]; then
+      need pnpm "${pm#pnpm@}" "pnpm-lock.yaml/packageManager"; echo "DEPS pnpm install --frozen-lockfile"
+    elif [ -f yarn.lock ] || [[ $pm == yarn@* ]]; then
+      need yarn "${pm#yarn@}" "yarn.lock/packageManager"; echo "DEPS yarn install --frozen-lockfile (yarn berry: yarn install --immutable)"
+    elif [ -f bun.lockb ] || [ -f bun.lock ]; then
+      need bun - "bun.lock"; echo "DEPS bun install --frozen-lockfile"
+    elif [ -f package-lock.json ]; then
+      echo "DEPS npm ci"
+    else
+      echo "DEPS npm install (no lockfile)"
+    fi
+    if git ls-files -- '*binding.gyp' | grep -q .; then need make - "binding.gyp"; need g++ - "binding.gyp"; fi
+    if [ -f .npmrc ] && grep -qE '(_auth|registry[[:space:]]*=|@[^:]+:registry)' .npmrc; then
+      echo "RISK .npmrc configures a registry or auth; the sandbox has no host credentials"
+    fi
+    if [ -f package-lock.json ]; then
+      hosts=$(grep -oE '"resolved": "https?://[^/"]+' package-lock.json | sed 's/.*:\/\///' | sort -u | grep -vxE 'registry\.npmjs\.org|registry\.yarnpkg\.com' || true)
+      [ -z "$hosts" ] || echo "RISK package-lock.json resolves packages from non-public hosts: $(echo $hosts)"
+    fi
+  fi
+
+  src=""
+  for f in pyproject.toml setup.py setup.cfg Pipfile requirements.txt; do
+    [ -f "$f" ] && { src=$f; break; }
+  done
+  if [ -n "$src" ]; then
+    v=""
+    [ ! -f pyproject.toml ] || v=$(sed -n 's/^[[:space:]]*requires-python[[:space:]]*=[[:space:]]*["'"'"']\([^"'"'"']*\).*/\1/p' pyproject.toml | head -n 1)
+    [ ! -f .python-version ] || v=$(head -n 1 .python-version)
+    need python3 "${v:-any}" "$src"
+    if [ -f uv.lock ]; then need uv - uv.lock; echo "DEPS uv sync --frozen"
+    elif [ -f poetry.lock ]; then need poetry - poetry.lock; echo "DEPS poetry install"
+    elif [ -f Pipfile.lock ]; then need pipenv - Pipfile.lock; echo "DEPS pipenv install --dev"
+    else echo "DEPS python3 -m venv .venv && .venv/bin/pip install -r <requirements file> (or -e .[dev])"
+    fi
+    if git grep -qlE '(--(extra-)?index-url|git\+ssh|git@|\[\[tool\.(uv\.index|poetry\.source)\]\])' -- 'requirements*.txt' pyproject.toml 2>/dev/null; then
+      echo "RISK Python deps use a private index or SSH git; the sandbox has no host credentials"
+    fi
+    if git grep -qlE '^-e[[:space:]]+\.\.|file://|path[[:space:]]*=[[:space:]]*"\.\.' -- 'requirements*.txt' pyproject.toml 2>/dev/null; then
+      echo "RISK Python deps reference a path outside the repo"
+    fi
+  fi
+
+  if [ -f Cargo.toml ]; then
+    v=""
+    [ ! -f rust-toolchain ] || v=$(head -n 1 rust-toolchain)
+    [ ! -f rust-toolchain.toml ] || v=$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n 1)
+    need cargo "${v:-stable}" Cargo.toml
+    need gcc - "rust linker"
+    if git grep -qE 'path[[:space:]]*=[[:space:]]*"\.\./' -- '*Cargo.toml' 2>/dev/null; then
+      echo "RISK Cargo path dependency outside the repo"
+    fi
+    echo "DEPS cargo fetch"
+  fi
+
+  if [ -f Gemfile ]; then
+    v=""; [ ! -f .ruby-version ] || v=$(head -n 1 .ruby-version)
+    need ruby "${v:-any}" Gemfile; need bundle - Gemfile; echo "DEPS bundle install"
+  fi
+
+  if [ -f pom.xml ]; then
+    need java - pom.xml
+    if [ -x mvnw ]; then echo "HINT use ./mvnw (wrapper downloads maven)"; else need mvn - pom.xml; fi
+  fi
+  if [ -f build.gradle ] || [ -f build.gradle.kts ]; then
+    need java - build.gradle
+    if [ -x gradlew ]; then echo "HINT use ./gradlew (wrapper downloads gradle)"; else need gradle - build.gradle; fi
+  fi
+
+  if git ls-files -- '*.tf' | grep -q .; then
+    v=""; [ ! -f .terraform-version ] || v=$(head -n 1 .terraform-version)
+    need terraform "${v:-any}" "*.tf"
+    if git grep -qE '^[[:space:]]*backend[[:space:]]+"' -- '*.tf' 2>/dev/null || git ls-files -- '*terragrunt.hcl' | grep -q .; then
+      echo "RISK remote state backend: init/plan need cloud credentials the sandbox does not have; use terraform init -backend=false, validate, fmt -check"
+    fi
+  fi
+  if git ls-files -- '*terragrunt.hcl' | grep -q .; then
+    v=""; [ ! -f .terragrunt-version ] || v=$(head -n 1 .terragrunt-version)
+    need terragrunt "${v:-any}" terragrunt.hcl
+  fi
+
+  [ ! -f Makefile ] || need make - Makefile
+  for f in .tool-versions mise.toml .mise.toml; do
+    [ -f "$f" ] && { sed -n 's/^\(.*\)$/HINT '"$f"': \1/p' "$f" | grep -v '^HINT [^:]*: *\(#.*\)\{0,1\}$' | head -n 20 || true; }
+  done
+
+  if [ -f .gitattributes ] && grep -q 'filter=lfs' .gitattributes; then
+    echo "RISK Git LFS files: the sandbox gets pointer files only (no git-lfs, no credentials)"
+  fi
+  [ ! -f .gitmodules ] || echo "HINT .gitmodules present; submodule contents are synced only if checked out on the host"
+
+  for f in docker-compose.yml docker-compose.yaml compose.yml compose.yaml docker-compose.test.yml docker-compose.test.yaml; do
+    [ -f "$f" ] && echo "SERVICE $f: services are not running unless the user starts them with 'bubble compose up' (runs join the compose network)"
+  done
+  for f in .env.example .env.sample .env.template .env.dist .env.test; do
+    if [ -f "$f" ] && tracked "$f"; then
+      v=$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$f" | awk 'NR <= 15 { printf "%s ", $0 } END { if (NR > 15) printf "(+%d more)", NR - 15 }')
+      [ -z "$v" ] || echo "ENV $f names: $v"
+    fi
+  done
+  if ls .github/workflows/*.y*ml >/dev/null 2>&1; then
+    grep -hoE '(go|node|python|java|ruby|terraform)-version(-file)?:[[:space:]]*[^#[:space:]]+' .github/workflows/*.y*ml 2>/dev/null | sort -u | sed 's/^/HINT CI /' || true
+    if grep -qE '^[[:space:]]+services:' .github/workflows/*.y*ml 2>/dev/null; then
+      echo "SERVICE CI workflows start service containers; tests that need them fail in the sandbox unless the user provides them via compose"
+    fi
+  fi
+  return 0
+}
+
+scan_checks() {
+  local t cat pm body
+  if [ -f Makefile ]; then
+    { grep -E '^[A-Za-z0-9][A-Za-z0-9_.-]*:([^=]|$)' Makefile || true; } | sed 's/:.*//' | sort -u | while IFS= read -r t; do
+      cat=$(categorize "$t")
+      [ -z "$cat" ] || check "$cat" "make $t" Makefile
+    done
+  fi
+
+  if [ -f package.json ] && command -v jq >/dev/null 2>&1; then
+    pm=npm
+    if [ -f pnpm-lock.yaml ]; then pm=pnpm; elif [ -f yarn.lock ]; then pm=yarn; elif [ -f bun.lockb ] || [ -f bun.lock ]; then pm=bun; fi
+    jq -r '(.scripts // {}) | to_entries[] | "\(.key)\t\(.value)"' package.json 2>/dev/null | while IFS=$'\t' read -r t body; do
+      cat=$(categorize "$t")
+      case "$t" in pre*|post*) cat="" ;; esac
+      case "$body" in *--watch*|*nodemon*|*" serve"*|*" dev"*) body="WATCH/SERVER MODE, hangs in a non-interactive run: $body" ;; esac
+      [ -z "$cat" ] || check "$cat" "$pm run $t" "package.json: $(printf '%s' "$body" | cut -c1-110)"
+    done || echo "HINT package.json scripts could not be parsed"
+    exists_any eslint.config.* .eslintrc* && check lint "npx eslint ." "eslint config"
+    exists_any .prettierrc* prettier.config.* && check format "npx prettier --check ." "prettier config"
+    [ ! -f tsconfig.json ] || check typecheck "npx tsc --noEmit" tsconfig.json
+    exists_any playwright.config.* && check e2e "npx playwright test" "playwright config (needs browsers)"
+    exists_any cypress.config.* && check e2e "npx cypress run" "cypress config (needs browsers)"
+  fi
+
+  if [ -f go.mod ]; then
+    check unit "go test ./..." go.mod
+    check lint "go vet ./..." go.mod
+    check format 'test -z "$(gofmt -l .)"' go.mod
+    check build "go build ./..." go.mod
+    for t in integration e2e smoke; do
+      if git grep -qlE "^//go:build .*\\b$t\\b" -- '*.go' 2>/dev/null; then
+        check "$t" "go test -tags $t ./..." "//go:build $t"
+      fi
+    done
+    git grep -qlE '^func Benchmark' -- '*_test.go' 2>/dev/null && check perf "go test -run '^\$' -bench . ./..." "Benchmark funcs"
+    exists_any .golangci.* && { check lint "golangci-lint run" ".golangci config"; need golangci-lint - ".golangci config" >>"$NEEDS_FILE"; }
+  fi
+
+  if [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.cfg ] || [ -f tox.ini ]; then
+    if [ -f pytest.ini ] || [ -f conftest.py ] || grep -qs '\[tool.pytest' pyproject.toml || [ -d tests ]; then
+      check unit "pytest" "pytest config/tests dir"
+      grep -qsE '^[[:space:]]*"?integration' pyproject.toml pytest.ini setup.cfg && check integration "pytest -m integration" "pytest marker"
+    fi
+    grep -qs '\[tool.ruff' pyproject.toml || [ -f ruff.toml ] && { check lint "ruff check ." ruff; check format "ruff format --check ." ruff; }
+    grep -qs '\[tool.black' pyproject.toml && check format "black --check ." black
+    grep -qs '\[tool.mypy' pyproject.toml || [ -f mypy.ini ] && check typecheck "mypy ." mypy
+    [ ! -f tox.ini ] || check unit "tox" tox.ini
+  fi
+
+  if [ -f Cargo.toml ]; then
+    check unit "cargo test" Cargo.toml
+    check lint "cargo clippy --all-targets" Cargo.toml
+    check format "cargo fmt --check" Cargo.toml
+    check build "cargo build" Cargo.toml
+    [ ! -d benches ] || check perf "cargo bench" benches/
+  fi
+
+  if [ -f Gemfile ]; then
+    [ ! -d spec ] || check unit "bundle exec rspec" spec/
+    [ ! -f .rubocop.yml ] || check lint "bundle exec rubocop" .rubocop.yml
+  fi
+  [ ! -f pom.xml ] || check unit "$([ -x mvnw ] && echo ./mvnw || echo mvn) test" pom.xml
+  if [ -f build.gradle ] || [ -f build.gradle.kts ]; then check unit "$([ -x gradlew ] && echo ./gradlew || echo gradle) test" build.gradle; fi
+
+  if git ls-files -- '*.tf' | grep -q .; then
+    check format "terraform fmt -check -recursive" "*.tf"
+    check lint "terraform init -backend=false && terraform validate (per root module)" "*.tf"
+    if [ -f .tflint.hcl ]; then check lint "tflint --recursive" .tflint.hcl; need tflint - .tflint.hcl >>"$NEEDS_FILE"; fi
+  fi
+
+  for t in tests/integration test/integration __tests__/integration integration tests/e2e test/e2e e2e __tests__/e2e tests/smoke test/smoke __tests__/smoke smoke benchmarks bench perf load tests/load tests/perf; do
+    [ -d "$t" ] || continue
+    cat=$(categorize "$t")
+    [ -n "$cat" ] && echo "HINT $cat tests live in $t/"
+  done
+
+  if ls .github/workflows/*.y*ml >/dev/null 2>&1; then
+    grep -hE '^[[:space:]]*(- )?run:[[:space:]]*[^|>[:space:]]' .github/workflows/*.y*ml 2>/dev/null |
+      sed -E 's/^[[:space:]]*(- )?run:[[:space:]]*//' | sort -u | head -n 30 | sed 's/^/CI_RUN /' || true
+  fi
+  return 0
+}
+
+preset_tools() {
+  local f=$1 t re out=""
+  for t in $PROBE_TOOLS; do
+    case "$t" in git|node|npm|npx) continue ;; esac
+    re=$(printf '%s' "$t" | sed 's/[+.]/\\&/g')
+    if grep -qE "(^|[^A-Za-z0-9_.-])$re([^A-Za-z0-9_+-]|$)" "$f"; then out="$out$t,"; fi
+  done
+  printf '%s' "${out%,}"
+}
+
+scan_presets() {
+  local scope dir depth f name selected=$1 sel
+  for spec in "project:.:1" "project:.bubble:4" "user:$HOME/.bubble:4" "user:$HOME/.config/bubble/presets:2"; do
+    scope=${spec%%:*}
+    dir=${spec#*:}; depth=${dir##*:}; dir=${dir%:*}
+    [ -d "$dir" ] || continue
+    find "$dir" -maxdepth "$depth" -type f \( -name '*.yaml' -o -name '*.yml' \) -not -path '*/node_modules/*' -not -path '*/.git/*' 2>/dev/null | sort |
+      while IFS= read -r f; do
+        grep -qE '^name:[[:space:]]*[a-z0-9]' "$f" || continue
+        grep -qE '^(install|mounts):' "$f" || continue
+        f="$(cd "$(dirname "$f")" && pwd -P)/$(basename "$f")"
+        name=$(sed -n 's/^name:[[:space:]]*["'"'"']\{0,1\}\([a-z0-9][a-z0-9-]*\).*/\1/p' "$f" | head -n 1)
+        sel=""
+        case ", $selected, " in *", $f, "*|*", $name, "*) sel=selected ;; esac
+        printf '%s\t%s\t%s\t%s\t%s\n' "$scope" "$name" "$f" "$(preset_tools "$f")" "$sel"
+      done
+  done
+  return 0
+}
+
+cmd_status() {
+  "$B" status
+}
+
+cmd_preflight() {
+  root_check
+  local s blockers=0 status state mode presets vm outdir live marker started f archive
+  s=$(scratch_dir "${1:-}")
+  started=""
+  for f in "$s"/handoff-run-*.log "$s"/handoff-*.patch "$s"/handoff-export-*.log; do
+    [ -e "$f" ] && started=1
+  done
+  if [ -n "$started" ]; then
+    [ "${2:-}" = "--new-task" ] || die "$s already holds a started handoff; finish it, or pass --new-task to archive it and start over"
+    archive="$s/archive-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$archive"
+    for f in "$s"/handoff-*; do
+      [ -e "$f" ] && mv "$f" "$archive/"
+    done
+    echo "archived the previous handoff to $archive"
+  fi
+
+  if ! "$B" --help | grep -qE '^[[:space:]]+run[[:space:]]'; then
+    echo "BLOCKER: bubble --help does not list run; rebuild bubble"
+    blockers=$((blockers + 1))
+  fi
+  if [ ! -d .git ]; then
+    echo "BLOCKER: .git is not a directory (worktree or submodule); use a regular clone"
+    blockers=$((blockers + 1))
+  fi
+
+  status=$("$B" status)
+  echo "== bubble status"
+  printf '%s\n' "$status"
+  state=$(field 'State' <<<"$status")
+  mode=$(field 'Mode' <<<"$status")
+  presets=$(field 'Presets' <<<"$status")
+  vm=$(field 'VM name' <<<"$status")
+  outdir=$(field 'Output/export dir' <<<"$status")
+  live=$(field 'Own session live' <<<"$status")
+  marker=$(field 'Image marker' <<<"$status")
+
+  local setup="bubble shell --shared --preset claude-code"
+  echo
+  echo "== checks"
+  if [ "$mode" = "shared" ]; then
+    echo "mode: shared (VM $vm)"
+  elif [ "$state" = "nonexistent" ]; then
+    echo "mode: none yet; handoffs default to the shared VM"
+  else
+    setup="bubble shell --preset claude-code"
+    echo "mode: per-project (VM $vm exists, so it stays per-project; 'bubble shell --shared' would move it to the shared VM and leave this VM's workspace behind)"
+  fi
+  case "$state" in
+    nonexistent)
+      echo "BLOCKER: no sandbox for this project; the user must run '$setup' and 'claude login' inside it"
+      blockers=$((blockers + 1)) ;;
+    running|stopped) echo "ok: state $state" ;;
+    *) echo "WARN: unexpected state '$state'" ;;
+  esac
+  if [ "$state" = "nonexistent" ]; then
+    :
+  elif [ "$presets" = "none" ] || [ -z "$presets" ]; then
+    echo "BLOCKER: this project has no image or login yet; the user must run '$setup' and 'claude login' inside it"
+    blockers=$((blockers + 1))
+  elif ! grep -qE '(^|, )claude-code(,|$)' <<<"$presets"; then
+    echo "BLOCKER: presets '$presets' do not include claude-code"
+    blockers=$((blockers + 1))
+  else
+    echo "ok: presets $presets"
+  fi
+  if [ -n "$marker" ] && [ -f "$marker" ] && [ -n "$(sed -n 4p "$marker")" ]; then
+    echo "custom Dockerfile: $(sed -n 4p "$marker") (passed automatically)"
+  fi
+  if [ "$live" = "yes" ]; then
+    echo "BLOCKER: a shell or run is open for this project; ask the user to close it"
+    blockers=$((blockers + 1))
+  fi
+
+  if [ "$state" = "running" ] || [ "$state" = "stopped" ]; then
+    if command -v jq >/dev/null 2>&1; then
+      local mounts exposed=0 parent m exp
+      parent=$(dirname "$outdir")
+      mounts=$(limactl list "$vm" --json 2>/dev/null | jq -r '.config.mounts[]? | select(.writable == true) | .location' || true)
+      while IFS= read -r m; do
+        [ -n "$m" ] || continue
+        exp=${m/#\~/$HOME}
+        exp=${exp%/}
+        if [ "$exp" = "$parent" ] || [ "$exp" = "$outdir" ]; then exposed=1; fi
+      done <<<"$mounts"
+      if [ "$exposed" = 1 ]; then
+        echo "WARN: VM $vm mounts the export output directory writable (older bubble); tell the user and recommend recreating the VM later"
+      else
+        echo "ok: no writable export-dir mount"
+      fi
+    else
+      echo "WARN: jq not found; check 'limactl list $vm --json' config.mounts manually"
+    fi
+  fi
+
+  echo
+  echo "== .bubbleignore"
+  if [ ! -f .bubbleignore ]; then
+    echo "BLOCKER: no .bubbleignore; the whole working tree would be synced"
+    blockers=$((blockers + 1))
+    : >"$s/handoff-excludes.txt"
+  else
+    cat .bubbleignore
+    if git ls-files --error-unmatch .bubbleignore >/dev/null 2>&1 && git diff --quiet HEAD -- .bubbleignore; then
+      echo "ok: .bubbleignore committed"
+    elif git check-ignore -q .bubbleignore; then
+      echo "ok: .bubbleignore is git-ignored"
+    elif grep -qxF '.bubbleignore' .git/info/exclude 2>/dev/null; then
+      echo "ok: .bubbleignore listed in .git/info/exclude"
+    else
+      echo "BLOCKER: .bubbleignore is neither committed, git-ignored nor in .git/info/exclude"
+      blockers=$((blockers + 1))
+    fi
+    git -c core.quotePath=false ls-files -c -i --exclude-from=.bubbleignore >"$s/handoff-excludes.txt"
+    echo
+    echo "== tracked files the sync deletes in the sandbox ($s/handoff-excludes.txt)"
+    cat "$s/handoff-excludes.txt"
+  fi
+
+  echo
+  echo "== git-ignored files still synced unless .bubbleignore excludes them (names only)"
+  git ls-files --others --ignored --exclude-standard --directory
+
+  mkdir -p .git/info
+  if ! grep -qxF '.handoff/' .git/info/exclude 2>/dev/null; then
+    echo '.handoff/' >>.git/info/exclude
+    echo
+    echo "added .handoff/ to .git/info/exclude"
+  fi
+
+  echo
+  echo "== what the repo needs to run inside the sandbox ($s/handoff-needs.txt)"
+  NEEDS_FILE="$s/handoff-needs.txt"
+  scan_needs >"$NEEDS_FILE"
+  scan_checks >"$s/handoff-checks.txt"
+  cat "$NEEDS_FILE"
+  echo
+  echo "== checks the agent could run ($s/handoff-checks.txt)"
+  cat "$s/handoff-checks.txt"
+
+  scan_presets "$presets" | awk '!seen[$3]++' >"$s/handoff-presets.txt"
+  echo
+  echo "== presets found in the project and in ~/.bubble, ~/.config/bubble/presets ($s/handoff-presets.txt)"
+  if [ -s "$s/handoff-presets.txt" ]; then
+    awk -F'\t' '{ printf "PRESET %s %s %s provides: %s%s\n", $1, $2, $3, ($4 == "" ? "?" : $4), ($5 == "" ? "" : " (in the sandbox already)") }' "$s/handoff-presets.txt"
+  else
+    echo "none"
+  fi
+
+  echo
+  echo "== working tree"
+  local dirty
+  dirty=$(git status --porcelain)
+  if [ -n "$dirty" ]; then
+    printf '%s\n' "$dirty"
+    echo "BLOCKER: working tree is not clean"
+    blockers=$((blockers + 1))
+  else
+    echo "ok: clean"
+  fi
+
+  git rev-parse HEAD >"$s/handoff-head"
+  echo "HEAD=$(cat "$s/handoff-head") (recorded in $s/handoff-head)"
+  echo
+  if [ "$blockers" -gt 0 ]; then
+    echo "RESULT: blocked ($blockers)"
+    exit 1
+  fi
+  echo "RESULT: ok"
+}
+
+fix_for() {
+  local s=$2 found
+  if [ -f "$s/handoff-presets.txt" ]; then
+    found=$(awk -F'\t' -v t="$1" '$5 == "" { n = split($4, a, ","); for (i = 1; i <= n; i++) if (a[i] == t) { print $1 " preset " $2 ": " $3; exit } }' "$s/handoff-presets.txt")
+    if [ -n "$found" ]; then
+      echo "$found"
+      return
+    fi
+  fi
+  local tpl
+  tpl=$(fix_template "$1")
+  [ -z "$tpl" ] || echo "bundled template $tpl"
+}
+
+fix_template() {
+  case "$1" in
+    go|gofmt) echo "$PRESET_DIR/go.yaml" ;;
+    golangci-lint) echo "$PRESET_DIR/golangci-lint.yaml" ;;
+    python3|pip3|uv|poetry|pipenv) echo "$PRESET_DIR/python.yaml" ;;
+    cargo|rustc) echo "$PRESET_DIR/rust.yaml" ;;
+    make|gcc|g++|jq) echo "$PRESET_DIR/build-tools.yaml" ;;
+    terraform|terragrunt|tflint) echo "$PRESET_DIR/terraform.yaml" ;;
+    java|mvn) echo "$PRESET_DIR/java.yaml" ;;
+    ruby|bundle) echo "$PRESET_DIR/ruby.yaml" ;;
+    pnpm|yarn) echo "$PRESET_DIR/node-pm.yaml" ;;
+    *) echo "" ;;
+  esac
+}
+
+probe_script() {
+  cat <<EOF
+cd /tmp
+export GOTOOLCHAIN=local COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+for t in $PROBE_TOOLS; do
+  if command -v "\$t" >/dev/null 2>&1; then
+    case "\$t" in
+      go) v=\$(go version 2>&1) ;;
+      gofmt) v=present ;;
+      java) v=\$(java -version 2>&1) ;;
+      *) v=\$("\$t" --version 2>&1) ;;
+    esac
+    printf 'BUBBLE_PROBE HAVE %s %s\n' "\$t" "\$(printf '%s' "\$v" | head -n 1)"
+  else
+    printf 'BUBBLE_PROBE NONE %s\n' "\$t"
+  fi
+done
+EOF
+}
+
+do_probe() {
+  local s=$1 log rc=0 t ver line tool need_ver src rest missing=0 fix
+  shift
+  log="$s/handoff-probe.log"
+  [ -f "$s/handoff-needs.txt" ] || die "run preflight first"
+  print_cmd run --no-sync "${BUBBLE_ARGS[@]}" -- sh -c '<tool probe>'
+  "$B" run --no-sync "${BUBBLE_ARGS[@]}" -- sh -c "$(probe_script)" </dev/null >"$log" 2>&1 || rc=$?
+  echo "EXIT=$rc"
+  echo "LOG=$log (untrusted)"
+  LC_ALL=C grep -E '^BUBBLE_PROBE (HAVE|NONE) [a-z0-9+_-]+' "$log" | LC_ALL=C tr -cd '[:print:]\n' | cut -c1-140 | sed 's/^BUBBLE_PROBE //' >"$s/handoff-have.txt" || true
+  if [ "$rc" -ne 0 ] || [ ! -s "$s/handoff-have.txt" ]; then
+    echo "PROBE FAILED: the sandbox could not run the probe; check 'bubble status' and the build/setup logs"
+    "$B" status
+    exit 1
+  fi
+  echo
+  echo "== sandbox toolchain"
+  grep '^HAVE ' "$s/handoff-have.txt" | sed 's/^HAVE /have: /'
+  echo
+  echo "== needs vs sandbox"
+  while IFS= read -r line; do
+    case "$line" in
+      NEED\ *) ;;
+      *) continue ;;
+    esac
+    rest=${line#NEED }
+    tool=${rest%% *}; rest=${rest#* }
+    need_ver=${rest%% *}; src=${rest#* }
+    if grep -q "^HAVE $tool " "$s/handoff-have.txt"; then
+      ver=$(grep "^HAVE $tool " "$s/handoff-have.txt" | head -n 1 | cut -d' ' -f3-)
+      echo "ok: $tool (need $need_ver from $src; sandbox: $ver)"
+    else
+      missing=$((missing + 1))
+      fix=$(fix_for "$tool" "$s")
+      if [ -n "$fix" ]; then
+        echo "MISSING: $tool (need $need_ver from $src) -> $fix"
+      else
+        echo "MISSING: $tool (need $need_ver from $src) -> no template; write a preset or install it in the brief"
+      fi
+    fi
+  done <"$s/handoff-needs.txt"
+  echo
+  echo "RESULT: $missing missing"
+}
+
+cmd_probe() {
+  root_check
+  local s
+  s=$(scratch_dir "${1:-}")
+  image_ready || die "the sandbox image is missing or stale for this project, so a probe would build it; use 'handoff rebuild <scratchpad>' (asks for approval)"
+  sandbox_args
+  do_probe "$s"
+}
+
+cmd_rebuild() {
+  root_check
+  local s p extra=()
+  s=$(scratch_dir "${1:-}")
+  shift || true
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --add-preset)
+        [ $# -ge 2 ] || usage
+        p=$2
+        [ -f "$p" ] || die "preset file not found: $p"
+        case "$p" in /*) ;; *) die "preset path must be absolute: $p" ;; esac
+        case "$p" in *,*) die "preset path may not contain a comma: $p" ;; esac
+        extra+=(--preset "$p")
+        shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  sandbox_args
+  [ ${#extra[@]} -eq 0 ] || BUBBLE_ARGS+=("${extra[@]}")
+  echo "building the sandbox image if needed (preset install scripts run); this can take minutes"
+  do_probe "$s"
+}
+
+cmd_run() {
+  root_check
+  local s n nosync=""
+  s=$(scratch_dir "${1:-}")
+  n=${2:-}
+  posint "$n"
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-sync) nosync=1; shift ;;
+      *) usage ;;
+    esac
+  done
+
+  local prompt="$s/handoff-prompt-$n.md" log="$s/handoff-run-$n.log"
+  [ -s "$prompt" ] || die "missing prompt file $prompt"
+  [ ! -e "$log" ] || die "$log already exists; use the next run number"
+  [ -f .handoff/TASK.md ] || die "missing .handoff/TASK.md"
+  head_check "$s"
+  [ -n "$nosync" ] || clean_check
+  image_ready || die "the sandbox image is missing or stale, so this run would rebuild it; use 'handoff rebuild <scratchpad>' first (approval 0)"
+
+  sandbox_args
+  local args=(run)
+  [ -z "$nosync" ] || args+=(--no-sync)
+  args+=("${BUBBLE_ARGS[@]}" -- claude -p --dangerously-skip-permissions)
+
+  print_cmd "${args[@]}"
+  printf '  stdin %s, log %s\n' "$prompt" "$log"
+
+  local rc=0
+  "$B" "${args[@]}" <"$prompt" >"$log" 2>&1 || rc=$?
+  echo "EXIT=$rc"
+  echo "LOG=$log"
+  echo "== bubble status after run"
+  "$B" status
+  exit "$rc"
+}
+
+cmd_export() {
+  root_check
+  local s i=1 p rc=0 sha size
+  s=$(scratch_dir "${1:-}")
+  head_check "$s"
+  image_ready || die "the sandbox image is missing or stale, so export would build it; nothing to export from"
+  while [ -e "$s/handoff-$i.patch" ] || [ -e "$s/handoff-export-$i.log" ]; do i=$((i + 1)); done
+  p="$s/handoff-$i.patch"
+
+  "$B" export -o "$p" >"$s/handoff-export-$i.log" 2>&1 || rc=$?
+  echo "EXPORT_EXIT=$rc"
+  echo "EXPORT_LOG=$s/handoff-export-$i.log (untrusted)"
+  [ "$rc" -eq 0 ] || exit "$rc"
+
+  if [ ! -s "$p" ]; then
+    echo "PATCH=none (no changes)"
+    exit 0
+  fi
+  sha=$(shasum -a 256 "$p" | awk '{print $1}')
+  size=$(wc -c <"$p" | tr -d ' ')
+  echo "PATCH=$p"
+  echo "PATCH_NUMBER=$i"
+  echo "SHA256=$sha"
+  echo "BYTES=$size"
+  if [ "$size" -gt 2097152 ]; then
+    echo "LARGE: over 2 MB; ask the user before reading the patch"
+  fi
+  echo
+  echo "== git apply --stat --summary (paths are sandbox-controlled data)"
+  git apply --stat --summary "$p"
+  if [ -s "$s/handoff-excludes.txt" ]; then
+    echo
+    echo "== expected deletions ($s/handoff-excludes.txt)"
+    cat "$s/handoff-excludes.txt"
+  fi
+}
+
+cmd_apply() {
+  root_check
+  local s n sha p actual
+  s=$(scratch_dir "${1:-}")
+  n=${2:-}
+  sha=${3:-}
+  posint "$n"
+  [[ $sha =~ ^[0-9a-f]{64}$ ]] || die "expected a sha256 hex digest"
+  p="$s/handoff-$n.patch"
+  [ -s "$p" ] || die "missing patch $p"
+
+  head_check "$s"
+  clean_check
+  actual=$(shasum -a 256 "$p" | awk '{print $1}')
+  [ "$actual" = "$sha" ] || die "patch hash $actual does not match approved $sha"
+
+  local flags=(--exclude=HANDOFF-RESULT.md '--exclude=.handoff/*') path esc
+  if [ -f "$s/handoff-excludes.txt" ]; then
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      tracked "$path" || die "excluded path is not tracked on the host: $path"
+      esc=$(printf '%s' "$path" | sed 's/[][*?\\]/\\&/g')
+      flags+=("--exclude=$esc")
+    done <"$s/handoff-excludes.txt"
+  fi
+
+  git apply --check "${flags[@]}" "$p"
+  git apply "${flags[@]}" "$p"
+  echo "applied $p ($sha)"
+  echo
+  git status --short
+  echo
+  git diff --stat
+}
+
+NEEDS_FILE=/dev/null
+sub=${1:-}
+[ -n "$sub" ] || usage
+shift
+case "$sub" in
+  status) cmd_status ;;
+  preflight) cmd_preflight "$@" ;;
+  probe) cmd_probe "$@" ;;
+  rebuild) cmd_rebuild "$@" ;;
+  run) cmd_run "$@" ;;
+  export) cmd_export "$@" ;;
+  apply) cmd_apply "$@" ;;
+  *) usage ;;
+esac

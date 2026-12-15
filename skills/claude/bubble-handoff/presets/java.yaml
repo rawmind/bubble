@@ -1,0 +1,9 @@
+name: java
+
+install: |
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends openjdk-17-jdk-headless maven
+  sudo rm -rf /var/lib/apt/lists/*
+
+verify: |
+  java -version && mvn --version

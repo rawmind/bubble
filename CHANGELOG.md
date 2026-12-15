@@ -6,6 +6,21 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `skills/claude/bubble-handoff`: a Claude Code skill that hands a task to a sandboxed
+  `claude -p` agent and brings it back as a reviewed patch, with an installer
+  (`skills/claude/install.sh`), permission rules for its helper, repo and sandbox
+  toolchain checks, preset discovery in the project and `.bubble/` folders, and
+  version-pinned, checksum-verified toolchain preset templates.
+
+### Fixed
+
+- Preset `path:` entries other than `.local/bin` never reached `PATH` in `bubble shell` or
+  `bubble run`: both start a login shell, and Debian's `/etc/profile` replaces `PATH` for
+  non-root users. Images now restore the entries from `/etc/profile.d`. Existing sandboxes
+  with preset path entries rebuild their image once on the next launch.
+
 ## [0.1.0] - 2026-12-15
 
 First public release.

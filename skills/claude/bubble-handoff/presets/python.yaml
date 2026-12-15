@@ -1,0 +1,27 @@
+name: python
+
+path:
+  - .local/bin
+
+install: |
+  v=0.13.15
+  arch=$(dpkg --print-architecture)
+  case "$arch" in
+    amd64) triple=x86_64-unknown-linux-gnu; sum=0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab ;;
+    arm64) triple=aarch64-unknown-linux-gnu; sum=9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767 ;;
+    *) echo "unsupported architecture $arch" >&2; exit 1 ;;
+  esac
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends python3 python3-venv python3-pip pipx
+  sudo rm -rf /var/lib/apt/lists/*
+  curl -fsSL "https://github.com/astral-sh/uv/releases/download/${v}/uv-${triple}.tar.gz" -o /tmp/uv.tgz
+  echo "$sum  /tmp/uv.tgz" | sha256sum -c -
+  tar -C /tmp -xzf /tmp/uv.tgz
+  mkdir -p "$HOME/.local/bin"
+  install -m 0755 "/tmp/uv-${triple}/uv" "/tmp/uv-${triple}/uvx" "$HOME/.local/bin/"
+  rm -rf /tmp/uv.tgz "/tmp/uv-${triple}"
+  pipx install poetry==2.5.3
+  pipx install pipenv==2026.13.1
+
+verify: |
+  python3 --version && "$HOME/.local/bin/uv" --version && "$HOME/.local/bin/poetry" --version && "$HOME/.local/bin/pipenv" --version

@@ -1,0 +1,9 @@
+name: build-tools
+
+install: |
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends build-essential pkg-config jq python3
+  sudo rm -rf /var/lib/apt/lists/*
+
+verify: |
+  make --version && gcc --version && jq --version

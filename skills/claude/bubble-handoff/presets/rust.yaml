@@ -1,0 +1,24 @@
+name: rust
+
+path:
+  - .cargo/bin
+
+install: |
+  v=1.29.3
+  arch=$(dpkg --print-architecture)
+  case "$arch" in
+    amd64) triple=x86_64-unknown-linux-gnu; sum=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;;
+    arm64) triple=aarch64-unknown-linux-gnu; sum=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;;
+    *) echo "unsupported architecture $arch" >&2; exit 1 ;;
+  esac
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends build-essential pkg-config
+  sudo rm -rf /var/lib/apt/lists/*
+  curl -fsSL "https://static.rust-lang.org/rustup/archive/${v}/${triple}/rustup-init" -o /tmp/rustup-init
+  echo "$sum  /tmp/rustup-init" | sha256sum -c -
+  chmod 0755 /tmp/rustup-init
+  /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain stable --component clippy,rustfmt
+  rm -f /tmp/rustup-init
+
+verify: |
+  "$HOME/.cargo/bin/cargo" --version && "$HOME/.cargo/bin/cargo" clippy --version

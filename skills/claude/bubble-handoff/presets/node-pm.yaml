@@ -1,0 +1,8 @@
+name: node-pm
+
+install: |
+  sudo corepack enable
+  COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack install --global pnpm@12.29.0 yarn@4.19.0
+
+verify: |
+  COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 yarn --version
