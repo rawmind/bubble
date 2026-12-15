@@ -292,8 +292,8 @@ echo input | bubble run --no-sync -- cat
 `skills/claude/bubble-handoff` is a Claude Code skill that drives this flow for you: your
 host Claude session writes a task brief, runs a `claude -p --dangerously-skip-permissions`
 agent inside the sandbox with `bubble run`, exports its work with `bubble export -o`, reviews
-the patch, and applies it. Patches that touch only plain source and docs are applied without
-a prompt; anything else needs your approval of that exact file by hash.
+the patch, and applies it. Some low-risk patches are applied without a prompt; for anything
+else Claude explains its concerns and asks you to approve that exact file by hash.
 
 ```
 skills/claude/install.sh                 # installs to ~/.claude/skills/bubble-handoff
@@ -309,13 +309,15 @@ commands:
   never prompt, while `rebuild`, `run` and `apply` always do: that prompt is your
   approval. It also denies edits to the installed skill, so a prompt-injected session
   cannot rewrite the auto-allowed helper.
-- **Low-risk patches apply themselves.** After the review, `auto-apply` applies a patch
-  only if every change is a text edit to a regular, non-executable file with a known source
-  or doc extension. Config, manifests, lockfiles, build files, scripts, agent instructions,
-  dotfiles, renames, symlinks, binaries and mode changes are refused and go through the
-  prompting `apply`. Nothing is committed, and running the code still needs your approval.
-  To be asked every time, remove the `auto-apply` rule from `permissions.allow`, add it to
-  `permissions.ask`, and remove it from `allowed-tools` in the skill.
+- **Low-risk patches apply themselves; the rest come with reasons.** After the review,
+  `auto-apply` accepts only text changes to non-executable files of a few types (Markdown,
+  reST, Go, C/C++, CSS, SQL, GraphQL, protobuf), and only a patch that `export` recorded. It
+  refuses config, dependencies, build files, scripts, agent instructions, dotfiles,
+  git-ignored files, symlinks and binaries, and languages that editors and test runners
+  execute by themselves, such as JavaScript, TypeScript and Python. For each refusal Claude
+  tells you which file, why it matters and what it recommends. This lowers the risk but does
+  not prove the code is safe: stop dev servers and test watchers first. Nothing is committed.
+  To be asked every time, install with `--no-auto-apply`.
 - **It checks what the repo needs in the sandbox.** Preflight scans the repo for
   toolchains, dependency installs, things that cannot work in the sandbox (paths outside
   the repo, private registries, SSH git dependencies, LFS, remote Terraform state) and

@@ -8,7 +8,7 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X bubble/internal/version.version=$(VERSION) -X bubble/internal/version.commit=$(COMMIT) -X bubble/internal/version.date=$(DATE)
 
-.PHONY: help build run test test-race test-integration fmt vet tidy clean
+.PHONY: help build run test test-race test-integration test-skill fmt vet tidy clean
 
 help:
 	@echo "Available targets:"
@@ -17,6 +17,7 @@ help:
 	@echo "  make test       - Run unit tests"
 	@echo "  make test-race  - Run tests with the race detector"
 	@echo "  make test-integration - Run integration tests only"
+	@echo "  make test-skill - Run the bubble-handoff patch safety tests"
 	@echo "  make fmt        - Format Go code"
 	@echo "  make vet        - Run go vet"
 	@echo "  make tidy       - Tidy Go module dependencies"
@@ -37,6 +38,9 @@ test-race:
 
 test-integration:
 	BUBBLE_TEST_REAL_VM=1 $(GO) test -tags integration ./tests/integration -run TestIntegration_ -v -timeout 30m
+
+test-skill:
+	bash skills/claude/tests/auto-apply.sh
 
 fmt:
 	$(GO) fmt ./...
