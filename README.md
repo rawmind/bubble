@@ -78,7 +78,7 @@ bubble is installed **from source** today. (A Homebrew formula is planned — se
 ### Clone and build
 
 ```
-git clone https://github.com/akovrov/bubble.git
+git clone https://github.com/rawmind/bubble.git
 cd bubble
 make build
 ```
@@ -631,3 +631,37 @@ which is macOS-native.
   stale CNI bridge can block recreating the project network. bubble tells you exactly
   how to clear it (run `bubble compose down` for the project, or
   `sudo nerdctl network rm <net>` inside the shared VM, then retry).
+
+---
+
+## License
+
+bubble is **source-available**, not open source. Starting with the first release that
+includes the current [`LICENSE`](LICENSE) file, it is licensed under the **Bubble Small
+Business License 1.0.0**. Earlier versions keep the terms they were published under.
+
+| Who you are | Cost |
+| --- | --- |
+| Personal use: study, hobby projects, experiments, with no commercial application planned | Free |
+| Any noncommercial purpose | Free |
+| Schools, universities, public research organizations, charities, government institutions | Free |
+| A company with **fewer than 250 people** (employees plus independent contractors) **and less than 10,000,000 USD revenue** in the prior tax year | Free, including commercial use |
+| A company that outgrows either limit | Free for 90 more days, then needs a paid commercial license |
+| Any larger company | Needs a paid commercial license |
+
+Both limits must be met, and both are counted across the whole corporate group: parent
+companies, subsidiaries, branches and any other organization under common control are
+added together. A small subsidiary of a large group counts as the large group.
+Investment does not count as revenue, and there is no limit on how much a company may raise.
+
+Within those limits you may use, change and redistribute bubble, as long as everyone who
+gets a copy from you also gets the license text and its `Required Notice:` lines. This
+table is a summary; the [`LICENSE`](LICENSE) file is what binds.
+
+### Commercial licenses
+
+If your company is already over either limit, ask for a commercial license before using
+bubble at work. If it outgrows a limit while using bubble, you have 90 days from that day to
+get one.
+
+To ask for one, write to a(at)devs.team.
