@@ -6,10 +6,15 @@ mounts:
     mode: "0755"
 
 install: |
-  set -eu
+  v=go1.27.5
   arch=$(dpkg --print-architecture)
-  v=$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n 1)
+  case "$arch" in
+    amd64) sum=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+    arm64) sum=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+    *) echo "unsupported architecture $arch" >&2; exit 1 ;;
+  esac
   curl -fsSL "https://go.dev/dl/${v}.linux-${arch}.tar.gz" -o /tmp/go.tgz
+  echo "$sum  /tmp/go.tgz" | sha256sum -c -
   sudo tar -C /usr/local -xzf /tmp/go.tgz
   rm -f /tmp/go.tgz
   sudo ln -sf /usr/local/go/bin/go /usr/local/bin/go

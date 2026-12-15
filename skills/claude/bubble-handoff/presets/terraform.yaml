@@ -1,19 +1,33 @@
 name: terraform
 
 install: |
-  set -eu
+  tf=1.17.3
+  tg=1.2.4
+  tfl=0.66.0
   arch=$(dpkg --print-architecture)
-  v=$(curl -fsSL https://checkpoint-api.hashicorp.com/v1/check/terraform | sed -n 's/.*"current_version":"\([^"]*\)".*/\1/p')
-  curl -fsSL "https://releases.hashicorp.com/terraform/${v}/terraform_${v}_linux_${arch}.zip" -o /tmp/terraform.zip
-  unzip -o /tmp/terraform.zip terraform -d /tmp
+  case "$arch" in
+    amd64)
+      tf_sum=c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+      tg_sum=333353b0cf5de257062f8794028f6dafe3c321782776b3ae8462954afa740bf7
+      tfl_sum=22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e ;;
+    arm64)
+      tf_sum=f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db
+      tg_sum=4dcd248653a7570030e2c8ef9df81473ed0fb22854cc792a39710a43567d5539
+      tfl_sum=1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c4686001067e ;;
+    *) echo "unsupported architecture $arch" >&2; exit 1 ;;
+  esac
+  curl -fsSL "https://releases.hashicorp.com/terraform/${tf}/terraform_${tf}_linux_${arch}.zip" -o /tmp/terraform.zip
+  echo "$tf_sum  /tmp/terraform.zip" | sha256sum -c -
+  unzip -o -q /tmp/terraform.zip terraform -d /tmp
   sudo install -m 0755 /tmp/terraform /usr/local/bin/terraform
-  rm -f /tmp/terraform.zip /tmp/terraform
-  curl -fsSL "https://github.com/gruntwork-io/terragrunt/releases/latest/download/terragrunt_linux_${arch}" -o /tmp/terragrunt
+  curl -fsSL "https://github.com/gruntwork-io/terragrunt/releases/download/v${tg}/terragrunt_linux_${arch}" -o /tmp/terragrunt
+  echo "$tg_sum  /tmp/terragrunt" | sha256sum -c -
   sudo install -m 0755 /tmp/terragrunt /usr/local/bin/terragrunt
-  rm -f /tmp/terragrunt
-  curl -fsSL https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh -o /tmp/tflint-install.sh
-  sudo bash /tmp/tflint-install.sh
-  rm -f /tmp/tflint-install.sh
+  curl -fsSL "https://github.com/terraform-linters/tflint/releases/download/v${tfl}/tflint_linux_${arch}.zip" -o /tmp/tflint.zip
+  echo "$tfl_sum  /tmp/tflint.zip" | sha256sum -c -
+  unzip -o -q /tmp/tflint.zip tflint -d /tmp
+  sudo install -m 0755 /tmp/tflint /usr/local/bin/tflint
+  rm -f /tmp/terraform.zip /tmp/terraform /tmp/terragrunt /tmp/tflint.zip /tmp/tflint
 
 verify: |
   terraform version && terragrunt --version && tflint --version

@@ -1,7 +1,6 @@
 name: ruby
 
 install: |
-  set -eu
   sudo apt-get update
   sudo apt-get install -y --no-install-recommends ruby-full ruby-bundler build-essential
   sudo rm -rf /var/lib/apt/lists/*

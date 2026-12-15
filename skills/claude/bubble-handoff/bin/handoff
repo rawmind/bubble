@@ -373,6 +373,36 @@ scan_checks() {
   return 0
 }
 
+preset_tools() {
+  local f=$1 t re out=""
+  for t in $PROBE_TOOLS; do
+    case "$t" in git|node|npm|npx) continue ;; esac
+    re=$(printf '%s' "$t" | sed 's/[+.]/\\&/g')
+    if grep -qE "(^|[^A-Za-z0-9_.-])$re([^A-Za-z0-9_+-]|$)" "$f"; then out="$out$t,"; fi
+  done
+  printf '%s' "${out%,}"
+}
+
+scan_presets() {
+  local scope dir depth f name selected=$1 sel
+  for spec in "project:.:1" "project:.bubble:4" "user:$HOME/.bubble:4" "user:$HOME/.config/bubble/presets:2"; do
+    scope=${spec%%:*}
+    dir=${spec#*:}; depth=${dir##*:}; dir=${dir%:*}
+    [ -d "$dir" ] || continue
+    find "$dir" -maxdepth "$depth" -type f \( -name '*.yaml' -o -name '*.yml' \) -not -path '*/node_modules/*' -not -path '*/.git/*' 2>/dev/null | sort |
+      while IFS= read -r f; do
+        grep -qE '^name:[[:space:]]*[a-z0-9]' "$f" || continue
+        grep -qE '^(install|mounts):' "$f" || continue
+        f="$(cd "$(dirname "$f")" && pwd -P)/$(basename "$f")"
+        name=$(sed -n 's/^name:[[:space:]]*["'"'"']\{0,1\}\([a-z0-9][a-z0-9-]*\).*/\1/p' "$f" | head -n 1)
+        sel=""
+        case ", $selected, " in *", $f, "*|*", $name, "*) sel=selected ;; esac
+        printf '%s\t%s\t%s\t%s\t%s\n' "$scope" "$name" "$f" "$(preset_tools "$f")" "$sel"
+      done
+  done
+  return 0
+}
+
 cmd_status() {
   "$B" status
 }
@@ -508,6 +538,15 @@ cmd_preflight() {
   echo "== checks the agent could run ($s/handoff-checks.txt)"
   cat "$s/handoff-checks.txt"
 
+  scan_presets "$presets" | awk '!seen[$3]++' >"$s/handoff-presets.txt"
+  echo
+  echo "== presets found in the project and in ~/.bubble, ~/.config/bubble/presets ($s/handoff-presets.txt)"
+  if [ -s "$s/handoff-presets.txt" ]; then
+    awk -F'\t' '{ printf "PRESET %s %s %s provides: %s%s\n", $1, $2, $3, ($4 == "" ? "?" : $4), ($5 == "" ? "" : " (in the sandbox already)") }' "$s/handoff-presets.txt"
+  else
+    echo "none"
+  fi
+
   echo
   echo "== working tree"
   local dirty
@@ -531,6 +570,20 @@ cmd_preflight() {
 }
 
 fix_for() {
+  local s=$2 found
+  if [ -f "$s/handoff-presets.txt" ]; then
+    found=$(awk -F'\t' -v t="$1" '$5 == "" { n = split($4, a, ","); for (i = 1; i <= n; i++) if (a[i] == t) { print $1 " preset " $2 ": " $3; exit } }' "$s/handoff-presets.txt")
+    if [ -n "$found" ]; then
+      echo "$found"
+      return
+    fi
+  fi
+  local tpl
+  tpl=$(fix_template "$1")
+  [ -z "$tpl" ] || echo "bundled template $tpl"
+}
+
+fix_template() {
   case "$1" in
     go|gofmt) echo "$PRESET_DIR/go.yaml" ;;
     golangci-lint) echo "$PRESET_DIR/golangci-lint.yaml" ;;
@@ -598,9 +651,9 @@ do_probe() {
       echo "ok: $tool (need $need_ver from $src; sandbox: $ver)"
     else
       missing=$((missing + 1))
-      fix=$(fix_for "$tool")
+      fix=$(fix_for "$tool" "$s")
       if [ -n "$fix" ]; then
-        echo "MISSING: $tool (need $need_ver from $src) -> preset $fix"
+        echo "MISSING: $tool (need $need_ver from $src) -> $fix"
       else
         echo "MISSING: $tool (need $need_ver from $src) -> no template; write a preset or install it in the brief"
       fi

@@ -11,7 +11,8 @@ All notable changes to bubble are documented here. The format follows
 - `skills/claude/bubble-handoff`: a Claude Code skill that hands a task to a sandboxed
   `claude -p` agent and brings it back as a reviewed patch, with an installer
   (`skills/claude/install.sh`), permission rules for its helper, repo and sandbox
-  toolchain checks, and toolchain preset templates.
+  toolchain checks, preset discovery in the project and `.bubble/` folders, and
+  version-pinned, checksum-verified toolchain preset templates.
 
 ### Fixed
 

@@ -1,10 +1,18 @@
 name: golangci-lint
 
 install: |
-  set -eu
-  curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh -o /tmp/golangci-install.sh
-  sudo sh /tmp/golangci-install.sh -b /usr/local/bin
-  rm -f /tmp/golangci-install.sh
+  v=2.16.0
+  arch=$(dpkg --print-architecture)
+  case "$arch" in
+    amd64) sum=9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758 ;;
+    arm64) sum=528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066 ;;
+    *) echo "unsupported architecture $arch" >&2; exit 1 ;;
+  esac
+  curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v${v}/golangci-lint-${v}-linux-${arch}.tar.gz" -o /tmp/golangci-lint.tgz
+  echo "$sum  /tmp/golangci-lint.tgz" | sha256sum -c -
+  tar -C /tmp -xzf /tmp/golangci-lint.tgz
+  sudo install -m 0755 "/tmp/golangci-lint-${v}-linux-${arch}/golangci-lint" /usr/local/bin/golangci-lint
+  rm -rf /tmp/golangci-lint.tgz "/tmp/golangci-lint-${v}-linux-${arch}"
 
 verify: |
   golangci-lint --version

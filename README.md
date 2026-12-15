@@ -312,7 +312,9 @@ commands:
   toolchains, dependency installs, things that cannot work in the sandbox (paths outside
   the repo, private registries, SSH git dependencies, LFS, remote Terraform state) and
   services the tests expect. `probe` runs a fixed tool check inside the sandbox and names
-  a preset from `skills/claude/bubble-handoff/presets/` for each missing tool; adding one
+  a preset for each missing tool: one from the project root or its `.bubble/` folder
+  first, then `~/.bubble/` or `~/.config/bubble/presets/`, then the bundled templates in
+  `skills/claude/bubble-handoff/presets/` (pinned versions, SHA-256 verified). Adding one
   is a `rebuild`. Containers are recreated per run, so toolchains must come from presets.
 - **You choose what the agent runs.** It lists the repo's unit, integration, e2e, smoke and
   perf tests and its lint, format, typecheck and build commands, and asks which ones go
