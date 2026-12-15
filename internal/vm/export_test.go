@@ -619,6 +619,79 @@ func TestExportChanges_OutputPath(t *testing.T) {
 	require.Equal(t, patchContent, got, "an empty -o must leave the patch at the default path")
 }
 
+func TestExportChanges_OutputPointingAtDefaultPatchKeepsIt(t *testing.T) {
+	patchContent := []byte("diff --git a/foo b/foo\n+bar\n")
+	cases := map[string]func(t *testing.T, cfg config.Config) string{
+		"exact path": func(t *testing.T, cfg config.Config) string { return cfg.PatchFilePath() },
+		"output directory does not exist yet": func(t *testing.T, cfg config.Config) string {
+			require.NoError(t, os.RemoveAll(cfg.OutputDir()))
+			return cfg.PatchFilePath()
+		},
+		"relative path": func(t *testing.T, cfg config.Config) string {
+			t.Chdir(cfg.OutputDir())
+			return "./" + filepath.Base(cfg.PatchFilePath())
+		},
+		"through a symlinked directory": func(t *testing.T, cfg config.Config) string {
+			link := filepath.Join(t.TempDir(), "out")
+			require.NoError(t, os.Symlink(cfg.OutputDir(), link))
+			return filepath.Join(link, filepath.Base(cfg.PatchFilePath()))
+		},
+		"symlink to the file": func(t *testing.T, cfg config.Config) string {
+			link := filepath.Join(t.TempDir(), "chosen.patch")
+			require.NoError(t, os.Symlink(cfg.PatchFilePath(), link))
+			return link
+		},
+	}
+	for name, outputFor := range cases {
+		t.Run(name, func(t *testing.T) {
+			restoreExportChangesVars(t)
+			cfg := exportTestConfig(t)
+			lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+			runHostGitRevParse = func(projectDir string) ([]byte, error) {
+				return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+			}
+			ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+			var calls [][]string
+			stubExportRun(t, patchContent, []byte(untrackedMarker+"\n"), nil, &calls)
+
+			target := outputFor(t, cfg)
+			var buf bytes.Buffer
+			require.NoError(t, ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Output: target, InfoWriter: &buf}))
+
+			got, err := os.ReadFile(target)
+			require.NoError(t, err, "a successful export must leave the patch at the -o path")
+			require.Equal(t, patchContent, got)
+		})
+	}
+}
+
+func TestExportChanges_OutputPointingAtDefaultPatchReplacesPlantedSymlink(t *testing.T) {
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+	patchContent := []byte("diff --git a/foo b/foo\n+bar\n")
+	var calls [][]string
+	stubExportRun(t, patchContent, []byte(untrackedMarker+"\n"), nil, &calls)
+
+	victim := filepath.Join(t.TempDir(), "victim")
+	require.NoError(t, os.WriteFile(victim, []byte("keep me"), 0o644))
+	require.NoError(t, os.Symlink(victim, cfg.PatchFilePath()))
+
+	var buf bytes.Buffer
+	require.NoError(t, ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Output: cfg.PatchFilePath(), InfoWriter: &buf}))
+
+	kept, err := os.ReadFile(victim)
+	require.NoError(t, err)
+	require.Equal(t, "keep me", string(kept), "the export must not write through a symlink at the default patch path")
+	got, err := os.ReadFile(cfg.PatchFilePath())
+	require.NoError(t, err)
+	require.Equal(t, patchContent, got)
+}
+
 func TestExportChanges_StdoutClean(t *testing.T) {
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)

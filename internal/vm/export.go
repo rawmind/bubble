@@ -253,6 +253,10 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 		return err
 	}
 
+	if opts.Output != "" && opts.Output != "-" && isDefaultPatchPath(cfg.PatchFilePath(), opts.Output) {
+		opts.Output = ""
+	}
+
 	hostHEAD, err := hostGitHEAD(projectDir)
 	if err != nil {
 		return err
@@ -350,6 +354,28 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	return nil
 }
 
+func isDefaultPatchPath(defaultPath, destPath string) bool {
+	if abs, err := filepath.Abs(destPath); err == nil && abs == filepath.Clean(defaultPath) {
+		return true
+	}
+	if filepath.Base(destPath) != filepath.Base(defaultPath) {
+		return false
+	}
+	return sameFile(filepath.Dir(destPath), filepath.Dir(defaultPath))
+}
+
+func sameFile(a, b string) bool {
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Lstat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(aInfo, bInfo)
+}
+
 func writePatchToOutput(defaultPath, destPath string, data []byte) error {
 	defaultDir := filepath.Dir(defaultPath)
 	for _, d := range []string{filepath.Dir(defaultDir), defaultDir} {
@@ -359,6 +385,9 @@ func writePatchToOutput(defaultPath, destPath string, data []byte) error {
 	}
 	if err := os.WriteFile(destPath, data, patchFilePerm); err != nil {
 		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", destPath, err)
+	}
+	if sameFile(destPath, defaultPath) {
+		return nil
 	}
 	if err := os.Remove(defaultPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("bubble: error: failed to remove the stale default patch file: %w", err)
