@@ -78,7 +78,7 @@ bubble is installed **from source** today. (A Homebrew formula is planned — se
 ### Clone and build
 
 ```
-git clone https://github.com/akovrov/bubble.git
+git clone https://github.com/rawmind/bubble.git
 cd bubble
 make build
 ```
@@ -631,3 +631,58 @@ which is macOS-native.
   stale CNI bridge can block recreating the project network. bubble tells you exactly
   how to clear it (run `bubble compose down` for the project, or
   `sudo nerdctl network rm <net>` inside the shared VM, then retry).
+
+---
+
+## License
+
+bubble is **source-available**, not open source. It is licensed under the **Bubble Small
+Business License 1.0.0**. This section is a summary; the [`LICENSE`](LICENSE) file is what
+binds.
+
+| Who you are | Cost |
+| --- | --- |
+| Personal use: study, hobby projects, experiments, with no commercial application anticipated | Free |
+| Other noncommercial use, outside business and paid work | Free |
+| Schools, universities, public research organizations, charities, government institutions and similar bodies that are not run for profit | Free at any size |
+| A company with **fewer than 250 people** (employees plus independent contractors) **and less than 10,000,000 USD revenue** in the prior tax year | Free, including commercial use |
+| A company that passes either limit while already using bubble | Free for 90 more days, then needs a paid commercial license |
+| Any larger company | Free to evaluate for 30 days, once per company, then needs a paid commercial license |
+
+Both limits must be met, and both are counted across the whole corporate group: parent
+companies, subsidiaries, branches and any other organization under common control are
+added together. A small subsidiary of a large group counts as the large group.
+Investment does not count as revenue, and there is no limit on how much a company may raise.
+
+You may change bubble for any use that is allowed above. You may redistribute it, as long as
+everyone who gets a copy from you also gets the license text and its `Required Notice:`
+lines; they need their own right to use it. The code and patches you make with bubble are
+yours, and you can copy its preset files into your projects freely.
+
+### Contractors and agencies
+
+If you use bubble for work done specifically for a client, both you and the client must
+qualify for free use. If either of you does not, that work needs a commercial license.
+Either of you can get it, and one license that covers the work is enough.
+
+| Example | Cost |
+| --- | --- |
+| An agency uses bubble to develop or operate a solution for a company over the limits | Paid |
+| An agency within the limits uses bubble for its own internal work, and has a company over the limits as a customer | Free |
+| A startup within the limits builds a general-purpose product using bubble and sells subscriptions to a company over the limits, which does not use or deploy bubble itself | Free |
+| The same startup builds a custom integration just for that company | Paid |
+| An agency within the limits builds a system for a university, charity or government body of any size that is not run for profit | Free |
+| Anyone offers bubble itself as a hosted service to companies over the limits | Paid |
+
+### Commercial licenses
+
+If your company is already over either limit, get a commercial license before using bubble
+beyond the 30-day evaluation. If it passes a limit while using bubble, you have 90 days to
+get one.
+
+To ask for one, write to a(at)devs.team.
+
+### Contributing
+
+Please write to the same address before sending code. Outside contributions need a separate
+agreement, so that they can also be included in commercial licenses.

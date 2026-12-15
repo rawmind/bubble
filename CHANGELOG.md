@@ -16,6 +16,18 @@ All notable changes to bubble are documented here. The format follows
   patches are applied without a prompt; for all others the skill explains its concerns and
   asks for approval.
 
+### Changed
+
+- **License.** bubble is source-available under the Bubble Small Business License 1.0.0
+  (see `LICENSE`). Personal and other noncommercial use is free, and so is use by schools,
+  universities, public research organizations, charities and government institutions that
+  are not run for profit. Commercial use is free for companies with fewer than 250 people
+  and less than 10,000,000 USD revenue in the prior tax year, counted across the whole
+  corporate group; larger companies can evaluate bubble for 30 days and then need a paid
+  commercial license. Investment raised does not count toward the limits, and a company
+  that passes them while using bubble has 90 days to get a commercial license. Work done
+  for a specific client is free only if both sides qualify.
+
 ### Fixed
 
 - Preset `path:` entries other than `.local/bin` never reached `PATH` in `bubble shell` or
@@ -25,7 +37,7 @@ All notable changes to bubble are documented here. The format follows
 
 ## [0.1.0] - 2026-12-15
 
-First public release.
+First release.
 
 ### Added
 
