@@ -658,6 +658,18 @@ Within those limits you may use, change and redistribute bubble, as long as ever
 gets a copy from you also gets the license text and its `Required Notice:` lines. This
 table is a summary; the [`LICENSE`](LICENSE) file is what binds.
 
+### Contractors and agencies
+
+If you use bubble for work done specifically for a client, both you and the client must
+qualify for free use. If either of you does not, that work needs a commercial license.
+Either of you can get it, and one license that covers the work is enough.
+
+| Example | Cost |
+| --- | --- |
+| An agency uses bubble to develop or operate a solution for a company over the limits | Paid |
+| An agency within the limits uses bubble for its own internal work, and has a company over the limits as a customer | Free |
+| A startup within the limits builds a general-purpose product using bubble and sells subscriptions to a company over the limits, which does not use or deploy bubble itself | Free |
+
 ### Commercial licenses
 
 If your company is already over either limit, ask for a commercial license before using
