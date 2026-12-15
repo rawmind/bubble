@@ -636,27 +636,28 @@ which is macOS-native.
 
 ## License
 
-bubble is **source-available**, not open source. Starting with the first release that
-includes the current [`LICENSE`](LICENSE) file, it is licensed under the **Bubble Small
-Business License 1.0.0**. Earlier versions keep the terms they were published under.
+bubble is **source-available**, not open source. It is licensed under the **Bubble Small
+Business License 1.0.0**. This section is a summary; the [`LICENSE`](LICENSE) file is what
+binds.
 
 | Who you are | Cost |
 | --- | --- |
-| Personal use: study, hobby projects, experiments, with no commercial application planned | Free |
-| Any noncommercial purpose | Free |
-| Schools, universities, public research organizations, charities, government institutions | Free |
+| Personal use: study, hobby projects, experiments, with no commercial application anticipated | Free |
+| Other noncommercial use, outside business and paid work | Free |
+| Schools, universities, public research organizations, charities, government institutions and similar bodies that are not run for profit | Free at any size |
 | A company with **fewer than 250 people** (employees plus independent contractors) **and less than 10,000,000 USD revenue** in the prior tax year | Free, including commercial use |
-| A company that outgrows either limit | Free for 90 more days, then needs a paid commercial license |
-| Any larger company | Needs a paid commercial license |
+| A company that passes either limit while already using bubble | Free for 90 more days, then needs a paid commercial license |
+| Any larger company | Free to evaluate for 30 days, once per company, then needs a paid commercial license |
 
 Both limits must be met, and both are counted across the whole corporate group: parent
 companies, subsidiaries, branches and any other organization under common control are
 added together. A small subsidiary of a large group counts as the large group.
 Investment does not count as revenue, and there is no limit on how much a company may raise.
 
-Within those limits you may use, change and redistribute bubble, as long as everyone who
-gets a copy from you also gets the license text and its `Required Notice:` lines. This
-table is a summary; the [`LICENSE`](LICENSE) file is what binds.
+You may change bubble for any use that is allowed above. You may redistribute it, as long as
+everyone who gets a copy from you also gets the license text and its `Required Notice:`
+lines; they need their own right to use it. The code and patches you make with bubble are
+yours, and you can copy its preset files into your projects freely.
 
 ### Contractors and agencies
 
@@ -669,11 +670,19 @@ Either of you can get it, and one license that covers the work is enough.
 | An agency uses bubble to develop or operate a solution for a company over the limits | Paid |
 | An agency within the limits uses bubble for its own internal work, and has a company over the limits as a customer | Free |
 | A startup within the limits builds a general-purpose product using bubble and sells subscriptions to a company over the limits, which does not use or deploy bubble itself | Free |
+| The same startup builds a custom integration just for that company | Paid |
+| An agency within the limits builds a system for a university, charity or government body of any size that is not run for profit | Free |
+| Anyone offers bubble itself as a hosted service to companies over the limits | Paid |
 
 ### Commercial licenses
 
-If your company is already over either limit, ask for a commercial license before using
-bubble at work. If it outgrows a limit while using bubble, you have 90 days from that day to
+If your company is already over either limit, get a commercial license before using bubble
+beyond the 30-day evaluation. If it passes a limit while using bubble, you have 90 days to
 get one.
 
 To ask for one, write to a(at)devs.team.
+
+### Contributing
+
+Please write to the same address before sending code. Outside contributions need a separate
+agreement, so that they can also be included in commercial licenses.
