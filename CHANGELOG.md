@@ -25,7 +25,8 @@ All notable changes to bubble are documented here. The format follows
   10,000,000 USD revenue in the prior tax year, counted across the whole corporate group;
   larger companies need a paid commercial license. Investment raised does not count toward
   the limits, and a company that outgrows them has 90 days to get a commercial license.
-  Work done for a specific client is free only if both sides qualify. The change is not retroactive: earlier versions keep the terms they were published under.
+  Work done for a specific client is free only if both sides qualify. The change is not
+  retroactive: earlier versions keep the terms they were published under.
 
 ### Fixed
 
