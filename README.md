@@ -634,6 +634,12 @@ which is macOS-native.
 
 ---
 
+## Security
+
+Please report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
+
+---
+
 ## License
 
 bubble is **source-available**, not open source. It is licensed under the **Bubble Small

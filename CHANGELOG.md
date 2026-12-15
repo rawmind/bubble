@@ -6,6 +6,10 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+First public release.
+
 ### Added
 
 - `skills/claude/bubble-handoff`: a Claude Code skill that hands a task to a sandboxed
@@ -15,6 +19,7 @@ All notable changes to bubble are documented here. The format follows
   version-pinned, checksum-verified toolchain preset templates. Low-risk reviewed
   patches are applied without a prompt; for all others the skill explains its concerns and
   asks for approval.
+- `SECURITY.md`: how to report a vulnerability, and what counts as one.
 
 ### Changed
 
@@ -30,14 +35,17 @@ All notable changes to bubble are documented here. The format follows
 
 ### Fixed
 
+- `bubble export -o` pointed at the default patch path deleted the patch it had just written
+  and still reported success. The patch now stays, however the path is spelled, and a symlink
+  planted at that path is replaced instead of written through.
 - Preset `path:` entries other than `.local/bin` never reached `PATH` in `bubble shell` or
   `bubble run`: both start a login shell, and Debian's `/etc/profile` replaces `PATH` for
   non-root users. Images now restore the entries from `/etc/profile.d`. Existing sandboxes
   with preset path entries rebuild their image once on the next launch.
 
-## [0.1.0] - 2026-12-15
+## 0.1.0 - 2026-12-15
 
-First release.
+Internal version, never published.
 
 ### Added
 
@@ -78,5 +86,5 @@ First release.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/rawmind/bubble/releases/tag/v0.1.0
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/rawmind/bubble/releases/tag/v0.2.0
