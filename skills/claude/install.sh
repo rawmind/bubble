@@ -66,7 +66,7 @@ trap - EXIT
 echo "installed $dest"
 
 h="$dest/bin/handoff"
-allow=("Bash($h status)" "Bash($h preflight *)" "Bash($h probe *)" "Bash($h export *)")
+allow=("Bash($h status)" "Bash($h preflight *)" "Bash($h probe *)" "Bash($h export *)" "Bash($h auto-apply *)")
 ask=("Bash($h rebuild *)" "Bash($h run *)" "Bash($h apply *)")
 deny=("Edit(/$dest/**)")
 

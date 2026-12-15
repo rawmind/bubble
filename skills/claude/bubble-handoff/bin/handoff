@@ -13,6 +13,7 @@ usage:
   handoff run <scratchpad> <n> [--no-sync]
   handoff export <scratchpad>
   handoff apply <scratchpad> <patch-number> <sha256>
+  handoff auto-apply <scratchpad> <patch-number> <sha256>
 EOF
   exit 2
 }
@@ -782,39 +783,151 @@ cmd_export() {
   fi
 }
 
-cmd_apply() {
+APPLY_S=""
+APPLY_P=""
+APPLY_SHA=""
+EXCLUDES=()
+
+apply_prepare() {
   root_check
-  local s n sha p actual
-  s=$(scratch_dir "${1:-}")
+  local n path esc actual
+  APPLY_S=$(scratch_dir "${1:-}")
   n=${2:-}
-  sha=${3:-}
+  APPLY_SHA=${3:-}
   posint "$n"
-  [[ $sha =~ ^[0-9a-f]{64}$ ]] || die "expected a sha256 hex digest"
-  p="$s/handoff-$n.patch"
-  [ -s "$p" ] || die "missing patch $p"
+  [[ $APPLY_SHA =~ ^[0-9a-f]{64}$ ]] || die "expected a sha256 hex digest"
+  APPLY_P="$APPLY_S/handoff-$n.patch"
+  [ -s "$APPLY_P" ] || die "missing patch $APPLY_P"
 
-  head_check "$s"
+  head_check "$APPLY_S"
   clean_check
-  actual=$(shasum -a 256 "$p" | awk '{print $1}')
-  [ "$actual" = "$sha" ] || die "patch hash $actual does not match approved $sha"
+  actual=$(shasum -a 256 "$APPLY_P" | awk '{print $1}')
+  [ "$actual" = "$APPLY_SHA" ] || die "patch hash $actual does not match approved $APPLY_SHA"
 
-  local flags=(--exclude=HANDOFF-RESULT.md '--exclude=.handoff/*') path esc
-  if [ -f "$s/handoff-excludes.txt" ]; then
+  EXCLUDES=(--exclude=HANDOFF-RESULT.md '--exclude=.handoff/*')
+  if [ -f "$APPLY_S/handoff-excludes.txt" ]; then
     while IFS= read -r path; do
       [ -n "$path" ] || continue
       tracked "$path" || die "excluded path is not tracked on the host: $path"
       esc=$(printf '%s' "$path" | sed 's/[][*?\\]/\\&/g')
-      flags+=("--exclude=$esc")
-    done <"$s/handoff-excludes.txt"
+      EXCLUDES+=("--exclude=$esc")
+    done <"$APPLY_S/handoff-excludes.txt"
   fi
 
-  git apply --check "${flags[@]}" "$p"
-  git apply "${flags[@]}" "$p"
-  echo "applied $p ($sha)"
+  git apply --check "${EXCLUDES[@]}" "$APPLY_P"
+}
+
+apply_now() {
+  git apply "${EXCLUDES[@]}" "$APPLY_P"
+  echo "applied $APPLY_P ($APPLY_SHA)"
   echo
   git status --short
   echo
   git diff --stat
+}
+
+cmd_apply() {
+  apply_prepare "$@"
+  apply_now
+}
+
+printable() { printf '%s' "$1" | LC_ALL=C tr -c '[:print:]' '?'; }
+
+sensitive_reason() {
+  local p base
+  p=$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  base=${p##*/}
+  if [ "$(printable "$1")" != "$1" ]; then
+    echo "non-ASCII or control character in path"
+    return 0
+  fi
+  case "/$p" in
+    */.git/*|*/.claude/*|*/.cursor/*|*/.gemini/*|*/.codex/*|*/.windsurf/*|*/.vscode/*|*/.idea/*|*/.devcontainer/*|*/.husky/*|*/.githooks/*|*/.github/*|*/.gitlab/*|*/.circleci/*|*/.buildkite/*|*/.bubble/*|*/.handoff/*|*/.cargo/*|*/.yarn/*|*/.mvn/*|*/.mise/*|*/gradle/*)
+      echo "agent, editor, hook, CI, sandbox or toolchain config directory"
+      return 0 ;;
+  esac
+  case "$base" in
+    claude.md|claude.local.md|agents.md|gemini.md|skill.md|copilot-instructions.md|.cursorrules|.windsurfrules|.mcp.json)
+      echo "agent instructions or MCP config" ;;
+    .gitattributes|.gitmodules|.gitignore|.pre-commit-config.yaml|lefthook.yml|lefthook.yaml|.lefthook.yml|.lefthook.yaml|lefthook-local.yml|.lintstagedrc*|lint-staged.config.*|.bubbleignore)
+      echo "git, hook or sync config" ;;
+    *.code-workspace)
+      echo "editor workspace config" ;;
+    .envrc|.env|.env.*|.tool-versions|mise.toml|.mise.toml|.nvmrc|.node-version|.python-version|.ruby-version|.npmrc|.yarnrc|.yarnrc.yml|.pnpmfile.cjs|pip.conf|.pypirc|rust-toolchain|rust-toolchain.toml)
+      echo "environment, toolchain or registry config" ;;
+    .gitlab-ci.yml|jenkinsfile|azure-pipelines.yml|bitbucket-pipelines.yml|.travis.yml)
+      echo "CI config" ;;
+    makefile|gnumakefile|*.mk|justfile|.justfile|taskfile.yml|taskfile.yaml|rakefile|build.rs|setup.py|setup.cfg|conftest.py|sitecustomize.py|usercustomize.py|noxfile.py|gulpfile.*|gruntfile.*|gradlew|gradlew.bat|mvnw|mvnw.cmd|build.gradle|build.gradle.kts|settings.gradle|settings.gradle.kts|dockerfile|dockerfile.*|*.dockerfile|containerfile|docker-compose*|compose.yml|compose.yaml)
+      echo "build or container entry point" ;;
+    package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml|pnpm-workspace.yaml|bun.lock|bun.lockb|go.mod|go.sum|go.work|go.work.sum|cargo.toml|cargo.lock|pyproject.toml|requirements*.txt|requirements*.in|pipfile|pipfile.lock|poetry.lock|uv.lock|gemfile|gemfile.lock|*.gemspec|pom.xml|.terraform.lock.hcl)
+      echo "dependency manifest or lockfile" ;;
+    *.config.*|*.conf.js|*.setup.*)
+      echo "tool config that runs as code" ;;
+    *)
+      case "/$p" in
+        */.*)
+          echo "dotfile or dot directory"
+          return 0 ;;
+      esac
+      case "$base" in
+        *.go|*.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts|*.vue|*.svelte|*.py|*.pyi|*.rs|*.rb|*.java|*.kt|*.scala|*.swift|*.c|*.h|*.cc|*.cpp|*.hpp|*.cs|*.php|*.ex|*.exs|*.css|*.scss|*.less|*.html|*.sql|*.graphql|*.proto|*.md|*.mdx|*.rst|*.txt) ;;
+        *) echo "not a known source or doc file type" ;;
+      esac ;;
+  esac
+  return 0
+}
+
+cmd_auto_apply() {
+  apply_prepare "$@"
+  local rec added rest path reason line files=0 refused=0 size mode numstat summary
+
+  flag() { refused=$((refused + 1)); printf 'REVIEW %s\t%s\n' "$1" "$(printable "$2")"; }
+
+  size=$(wc -c <"$APPLY_P" | tr -d ' ')
+  if [ "$size" -gt 2097152 ]; then
+    flag "patch over 2 MB" "$APPLY_P"
+  fi
+
+  numstat=$(mktemp "$APPLY_S/auto-apply.XXXXXX")
+  summary=$(mktemp "$APPLY_S/auto-apply.XXXXXX")
+  git apply --numstat -z "${EXCLUDES[@]}" "$APPLY_P" >"$numstat" || die "cannot list the paths in $APPLY_P"
+  git apply --summary "${EXCLUDES[@]}" "$APPLY_P" >"$summary" || die "cannot summarize $APPLY_P"
+
+  while IFS= read -r -d '' rec; do
+    added=${rec%%$'\t'*}
+    rest=${rec#*$'\t'}
+    path=${rest#*$'\t'}
+    files=$((files + 1))
+    [ "$added" != "-" ] || flag "binary content" "$path"
+    reason=$(sensitive_reason "$path")
+    [ -z "$reason" ] || flag "$reason" "$path"
+    mode=$(git --literal-pathspecs ls-files -s -- "$path" | awk 'NR == 1 { print $1 }')
+    case "$mode" in
+      ""|100644) ;;
+      *) flag "existing executable, symlink or submodule" "$path" ;;
+    esac
+  done <"$numstat"
+
+  while IFS= read -r line; do
+    flag "executable bit, symlink or submodule" "${line# }"
+  done < <(grep -E ' (100755|120000|160000)( |$)' "$summary" || true)
+  rm -f "$numstat" "$summary"
+
+  while IFS= read -r line; do
+    flag "rename or copy" "$line"
+  done < <(LC_ALL=C grep -aE '^(rename|copy) (from|to|old|new) ' "$APPLY_P" || true)
+  if LC_ALL=C grep -aEq '^\+[[:space:]]*//go:generate' "$APPLY_P"; then
+    flag "adds a go:generate command" "$APPLY_P"
+  fi
+  [ "$files" -gt 0 ] || flag "no applicable files found" "$APPLY_P"
+
+  if [ "$refused" -gt 0 ]; then
+    echo "AUTO_APPLY=refused ($refused finding(s) across $files file(s); nothing applied)"
+    echo "next: review, get approval for each REVIEW path in chat, then apply with the prompting apply command"
+    exit 3
+  fi
+  echo "AUTO_APPLY=ok ($files file(s), all inert)"
+  apply_now
 }
 
 NEEDS_FILE=/dev/null
@@ -829,5 +942,6 @@ case "$sub" in
   run) cmd_run "$@" ;;
   export) cmd_export "$@" ;;
   apply) cmd_apply "$@" ;;
+  auto-apply) cmd_auto_apply "$@" ;;
   *) usage ;;
 esac
