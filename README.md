@@ -644,7 +644,7 @@ binds.
 | --- | --- |
 | Personal use: study, hobby projects, experiments, with no commercial application anticipated | Free |
 | Other noncommercial use, outside business and paid work | Free |
-| Schools, universities, public research organizations, charities, government institutions and similar bodies that are not run for profit | Free at any size |
+| Schools, universities, public research organizations, charities, government institutions and the other organizations listed in the license, if not run for profit or controlled by a for-profit business | Free at any size |
 | A company with **fewer than 250 people** (employees plus independent contractors) **and less than 10,000,000 USD revenue** in the prior tax year | Free, including commercial use |
 | A company that passes either limit while already using bubble | Free for 90 more days, then needs a paid commercial license |
 | Any larger company | Free to evaluate for 30 days, once per company, then needs a paid commercial license |
@@ -657,7 +657,7 @@ Investment does not count as revenue, and there is no limit on how much a compan
 You may change bubble for any use that is allowed above. You may redistribute it, as long as
 everyone who gets a copy from you also gets the license text and its `Required Notice:`
 lines; they need their own right to use it. The code and patches you make with bubble are
-yours, and you can copy its preset files into your projects freely.
+yours, and you can copy its YAML preset files into any project freely.
 
 ### Contractors and agencies
 
@@ -672,7 +672,9 @@ Either of you can get it, and one license that covers the work is enough.
 | A startup within the limits builds a general-purpose product using bubble and sells subscriptions to a company over the limits, which does not use or deploy bubble itself | Free |
 | The same startup builds a custom integration just for that company | Paid |
 | An agency within the limits builds a system for a university, charity or government body of any size that is not run for profit | Free |
-| Anyone offers bubble itself as a hosted service to companies over the limits | Paid |
+| A university or charity does paid work for a company over the limits | Paid |
+| A company over the limits only sponsors a university's research, and the results are made public | Free |
+| Anyone offers bubble, or a service whose main purpose is running customers' code or agents in its sandboxes, to companies over the limits | Paid |
 
 ### Commercial licenses
 
