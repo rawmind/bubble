@@ -672,6 +672,8 @@ Either of you can get it, and one license that covers the work is enough.
 | A startup within the limits builds a general-purpose product using bubble and sells subscriptions to a company over the limits, which does not use or deploy bubble itself | Free |
 | The same startup builds a custom integration just for that company | Paid |
 | An agency within the limits builds a system for a university, charity or government body of any size that is not run for profit | Free |
+| A university or charity does paid work for a company over the limits | Paid |
+| A company over the limits only sponsors a university's research, and the results are made public | Free |
 | Anyone offers bubble, or a service whose main purpose is running customers' code or agents in its sandboxes, to companies over the limits | Paid |
 
 ### Commercial licenses
