@@ -73,7 +73,8 @@ Invocation rules, or the permission rules stop matching and the user is prompted
 
 Run `$H preflight <S>` from the project root. It ends with `RESULT: ok` or `RESULT: blocked (n)`; handle every `BLOCKER:` and `WARN:` line:
 
-- **No sandbox** (`State: nonexistent`) or **no presets**: the first launch and `claude login` are interactive and only the user can do them (`bubble shell --preset claude-code`, then `claude login` inside). Stop and ask.
+- **Mode**: handoffs use the shared VM by default: it mounts no host project directory and needs no VM per project. A project already bound to the shared VM, or with no sandbox yet, runs there (`--shared` is passed automatically). A project that already has its own per-project VM stays per-project, because switching would leave that VM's workspace behind; mention once that `bubble shell --shared` moves it, and let the user decide.
+- **No sandbox** or **no image/login yet**: the first launch and `claude login` are interactive and only the user can do them. Give them the exact command preflight prints (`bubble shell --shared --preset claude-code` by default), then `claude login` inside, and stop until they are done. In the shared VM each project keeps its own login, so a project new to the shared VM needs one login even if others are logged in.
 - **Custom Dockerfile**: read from bubble's image marker and passed to every probe, rebuild and run automatically. Nothing to ask.
 - **Own session live**: ask the user to close the other shell or run.
 - **Writable export-dir mount** warning: the VM was created by an older bubble. Tell the user; the handoff can continue, since the helper exports to the scratchpad, but recommend recreating the VM later, following the steps `bubble shell` prints; for a shared VM that means `bubble destroy --shared`, which deletes every project's workspace and login. Never destroy it yourself.

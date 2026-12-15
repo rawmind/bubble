@@ -104,7 +104,7 @@ sandbox_args() {
   mode=$(field 'Mode' <<<"$status")
   presets=$(field 'Presets' <<<"$status")
   marker=$(field 'Image marker' <<<"$status")
-  [ "$state" != "nonexistent" ] || die "no sandbox exists"
+  [ "$state" != "nonexistent" ] || die "no sandbox exists for this project; run preflight"
   [ -n "$presets" ] && [ "$presets" != "none" ] || die "no presets recorded"
   dockerfile=""
   if [ -n "$marker" ] && [ -f "$marker" ]; then
@@ -445,18 +445,28 @@ cmd_preflight() {
   live=$(field 'Own session live' <<<"$status")
   marker=$(field 'Image marker' <<<"$status")
 
+  local setup="bubble shell --shared --preset claude-code"
   echo
   echo "== checks"
+  if [ "$mode" = "shared" ]; then
+    echo "mode: shared (VM $vm)"
+  elif [ "$state" = "nonexistent" ]; then
+    echo "mode: none yet; handoffs default to the shared VM"
+  else
+    setup="bubble shell --preset claude-code"
+    echo "mode: per-project (VM $vm exists, so it stays per-project; 'bubble shell --shared' would move it to the shared VM and leave this VM's workspace behind)"
+  fi
   case "$state" in
     nonexistent)
-      echo "BLOCKER: no sandbox; the user must run 'bubble shell --preset claude-code' and 'claude login' inside it"
+      echo "BLOCKER: no sandbox for this project; the user must run '$setup' and 'claude login' inside it"
       blockers=$((blockers + 1)) ;;
     running|stopped) echo "ok: state $state" ;;
     *) echo "WARN: unexpected state '$state'" ;;
   esac
-  echo "mode: $mode"
-  if [ "$presets" = "none" ] || [ -z "$presets" ]; then
-    echo "BLOCKER: no presets recorded; the user must run 'bubble shell --preset claude-code' first"
+  if [ "$state" = "nonexistent" ]; then
+    :
+  elif [ "$presets" = "none" ] || [ -z "$presets" ]; then
+    echo "BLOCKER: this project has no image or login yet; the user must run '$setup' and 'claude login' inside it"
     blockers=$((blockers + 1))
   elif ! grep -qE '(^|, )claude-code(,|$)' <<<"$presets"; then
     echo "BLOCKER: presets '$presets' do not include claude-code"
