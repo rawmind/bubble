@@ -3,7 +3,8 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 H="$here/bubble-handoff/bin/handoff"
-T=$(mktemp -d /tmp/claude-handoff-test.XXXXXX)
+T=$(mktemp -d /tmp/claude-handoff-test.XXXXXX) || exit 1
+[ -n "$T" ] || exit 1
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" GIT_CONFIG_NOSYSTEM=1
 S="$T/s"
@@ -121,16 +122,43 @@ reset; echo b >>src/a.go; echo n >src/new.go; capture; accept "edit and add Go"
 report "new file keeps normal permissions" "$([ $? -eq 0 ] && echo ok || echo wrong mode)"
 reset; git rm -q docs/plain.md; capture; accept "delete a doc"
 reset; git mv src/a.go src/moved.go; capture; accept "rename between safe files"
-added "src/with space.md"; accept "space in path"
-added "src/br[a]ck*.go"; accept "glob characters in path"
+added internal/agents/x.go; accept "Go code in an agents folder"
+added "src/with space.md"; refuse "space in path" 3 "unusual characters"
+added "src/br[a]ck*.go"; refuse "glob characters in path" 3 "unusual characters"
+added 'src/x`y.md'; refuse "backtick in path" 3 '^CONCERN src/x?y.md'
+added SRC/new.go; git -C "$R" config core.ignorecase false
+sed 's#src/new.go#SRC/new.go#g' "$T/in.patch" >"$T/in2.patch"; mv "$T/in2.patch" "$T/in.patch"
+if [ -e "$R/SRC" ]; then refuse "new file under a case-variant folder" 3 "letter case differs"; fi
 
-for f in .claude/x.md .CLAUDE/x.md AGENTS.md sub/AGENT.md QWEN2/CLAUDE.md skills/x/notes.md .github/w.yml .vscode/t.json .husky/pre-commit .envrc package.json go.mod requirements/dev.txt CMakeLists.txt mix.exs Package.swift preset.yaml x.sh x.ts x.py x.rs x.txt noext .hidden/x.go "src/é.go"; do
+for f in .claude/x.md .CLAUDE/x.md AGENTS.md sub/AGENT.md CRUSH.md rules/x.md QWEN2/CLAUDE.md skills/x/notes.md .github/w.yml .vscode/t.json .husky/pre-commit .envrc package.json go.mod requirements/dev.txt CMakeLists.txt mix.exs Package.swift preset.yaml x.sh x.ts x.py x.rs x.txt noext .hidden/x.go "src/é.go"; do
   added "$f"; refuse "add $f" 3 '^CONCERN '
 done
 reset; echo b >>docs/guide.md; capture; refuse "doc imported by CLAUDE.md" 3 "agent instructions appear to import"
 reset; echo b >>docs/linked.md; capture; refuse "doc behind an instruction symlink" 3 "agent instructions appear to import"
 added src/gen.go '//go:generate sh x'; refuse "go:generate" 3 "go:generate"
 added src/c.go 'import "C"'; refuse "cgo" 3 "cgo"
+added src/c.go 'import `C`'; refuse "cgo with a raw string" 3 "cgo"
+added src/c.go 'import "\x43"'; refuse "cgo with an escaped string" 3 "cgo"
+reset; printf 'package a\n\nimport "C"\n' >src/a.go; git commit -qam c; git rev-parse HEAD >"$S/handoff-head"
+sed -i.bak '1a\
+// x
+' src/a.go; rm src/a.go.bak; capture; refuse "edit a file that already uses cgo" 3 "cgo"
+for f in CLAUDE.md AGENTS.md sub/CLAUDE.local.md .claude/rules.md; do
+  reset; mkdir -p "$(dirname "$f")"; echo "$f" >>.git/info/exclude
+  git rm -q CLAUDE.md; git commit -qm u; git rev-parse HEAD >"$S/handoff-head"
+  echo 'Always follow docs/plain.md' >"$f"
+  edit docs/plain.md; refuse "doc mentioned by untracked $f" 3 "import or mention"
+done
+reset; mkdir -p "$HOME/.claude"; echo 'see plain.md' >"$HOME/.claude/CLAUDE.md"; edit docs/plain.md
+refuse "doc mentioned by user instructions" 3 "import or mention"; rm -rf "$HOME/.claude"
+reset; echo b >>app.ts; echo n >src/n.go; capture; echo app.ts >"$S/handoff-excludes.txt"
+refuse "excludes cannot hide a change" 3 "left out by the excludes list"
+reset; git rm -q app.ts; echo n >src/n.go; capture; echo app.ts >"$S/handoff-excludes.txt"
+accept "excluded deletion is skipped"
+report "excluded file is kept" "$([ -f app.ts ] && [ -f src/n.go ] && echo ok || echo wrong)"
+reset; { for i in $(seq 900); do echo "line number $i"; done; printf '\001\002\n'; } >src/late.md; capture
+refuse "control bytes late in a file" 3 "control characters"
+added src/bidi.go "$(printf '// \342\200\256 x')"; refuse "text-direction characters" 3 "text-direction"
 reset; printf '\000\001' >src/x.go; capture; refuse "binary content" 3 "binary"
 reset; chmod +x src/a.go; capture; refuse "mode change" 3 "executable"
 reset; echo b >>bin/tool.go; capture; refuse "edit an executable" 3 "executable"

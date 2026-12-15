@@ -313,7 +313,7 @@ commands:
   `auto-apply` accepts only text changes to non-executable files of a few types (Markdown,
   reST, Go, C/C++, CSS, SQL, GraphQL, protobuf), and only a patch that `export` recorded. It
   refuses config, dependencies, build files, scripts, agent instructions, dotfiles,
-  git-ignored files, symlinks and binaries, and languages that editors and test runners
+  git-ignored files, symlinks, binary content, cgo, documents that agent instructions mention, and languages that editors and test runners
   execute by themselves, such as JavaScript, TypeScript and Python. For each refusal Claude
   tells you which file, why it matters and what it recommends. This lowers the risk but does
   not prove the code is safe: stop dev servers and test watchers first. Nothing is committed.

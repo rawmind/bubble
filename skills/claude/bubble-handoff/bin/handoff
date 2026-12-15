@@ -748,7 +748,7 @@ cmd_run() {
   exit "$rc"
 }
 
-printable() { printf '%s' "$1" | LC_ALL=C tr -c '[:print:]' '?'; }
+printable() { printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9._/@+-' '?' | cut -c1-200; }
 
 WORK=""
 
@@ -852,19 +852,30 @@ apply_prepare() {
   fi
 
   open_work
-  compute_effects
+  compute_effects "$WORK" "${EXCLUDES[@]}"
   git_quiet apply --whitespace=nowarn --check "${EXCLUDES[@]}" "$APPLY_P" || die "the patch does not apply to the working tree"
 }
 
 compute_effects() {
-  local GIT_INDEX_FILE="$WORK/index"
-  export GIT_INDEX_FILE
-  local diff=(git diff-index --cached --no-renames --no-ext-diff --no-textconv --no-color --ignore-submodules=none)
+  local out=$1 store
+  shift
+  store=$(git rev-parse --git-path objects)
+  case "$store" in /*) ;; *) store="$(pwd -P)/$store" ;; esac
+  mkdir -p "$out/objects"
+  local GIT_INDEX_FILE="$out/index" GIT_OBJECT_DIRECTORY="$out/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$store"
+  export GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+  local diff=(git diff-index --cached --no-renames --no-ext-diff --no-textconv --no-color --ignore-submodules=none) meta path
   git read-tree HEAD || die "cannot read HEAD into a temporary index"
-  git_quiet apply --cached --whitespace=nowarn "${EXCLUDES[@]}" "$APPLY_P" || die "the patch does not apply to the tracked files at HEAD"
-  "${diff[@]}" --raw -z HEAD -- >"$WORK/raw" || die "cannot list what the patch changes"
-  "${diff[@]}" --numstat -z HEAD -- >"$WORK/numstat" || die "cannot measure what the patch changes"
-  "${diff[@]}" -p --text -U0 HEAD -- >"$WORK/diff" || die "cannot diff what the patch changes"
+  git_quiet apply --cached --whitespace=nowarn "$@" "$APPLY_P" || die "the patch does not apply to the tracked files at HEAD"
+  "${diff[@]}" --raw -z HEAD -- >"$out/raw" || die "cannot list what the patch changes"
+  "${diff[@]}" --numstat -z HEAD -- >"$out/numstat" || die "cannot measure what the patch changes"
+  "${diff[@]}" -p --text -U0 HEAD -- >"$out/diff" || die "cannot diff what the patch changes"
+  : >"$out/go"
+  while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+    case "${meta:8:6} $path" in
+      100644\ *.[gG][oO]) git cat-file blob ":$path" >>"$out/go" || die "cannot read a changed Go file" ;;
+    esac
+  done <"$out/raw"
 }
 
 apply_now() {
@@ -893,18 +904,43 @@ cmd_apply() {
   apply_now
 }
 
+collect_instructions() {
+  local out="$WORK/instructions" f
+  : >"$out"
+  while IFS= read -r -d '' f; do
+    cat "$f" >>"$out" 2>/dev/null || true
+    printf '\n' >>"$out"
+    if [ -L "$f" ]; then
+      readlink "$f" >>"$out"
+    fi
+  done < <(
+    find . \( -name .git -o -name node_modules \) -prune -o \( -type f -o -type l \) \( \
+      -iname 'claude*.md' -o -iname 'agent*.md' -o -iname 'gemini*.md' -o -iname qwen.md -o -iname skill.md \
+      -o -iname '*.instructions.md' -o -iname copilot-instructions.md -o -iname '*.mdc' \
+      -o -iname .cursorrules -o -iname .windsurfrules -o -iname 'opencode.json*' -o -iname .aider.conf.yml \
+      -o -ipath '*/.claude/*.md' -o -ipath '*/.claude/settings*.json' \) -print0
+    find "$HOME/.claude/CLAUDE.md" "$HOME/.claude/rules" \( -type f -o -type l \) -print0 2>/dev/null
+  )
+  git grep -hIF -e @ -- '*.md' >>"$out" || [ $? -eq 1 ] || die "cannot search the project's documents"
+}
+
 imported_doc() {
-  local base=$1 hit blob target
-  hit=$(git grep -hiIF -e "$base" -- '*.md' || true)
-  if [ -f CLAUDE.local.md ]; then
-    hit="$hit $(grep -iF -e "$base" CLAUDE.local.md || true)"
-  fi
-  case "$hit" in *@*) return 0 ;; esac
-  while IFS= read -r blob; do
-    target=$(git cat-file blob "$blob" | LC_ALL=C tr '[:upper:]' '[:lower:]')
-    [ "${target##*/}" != "$base" ] || return 0
-  done < <(git ls-files -s | awk '$1 == "120000" { print $2 }')
-  return 1
+  LC_ALL=C grep -aqiF -e "$1" "$WORK/instructions"
+}
+
+exact_spelling() {
+  local parent=. rest=$1 name
+  while [ -n "$rest" ]; do
+    name=${rest%%/*}
+    if [ -e "$parent/$name" ] || [ -L "$parent/$name" ]; then
+      [ -n "$(find "$parent" -mindepth 1 -maxdepth 1 -print0 | tr '\n\0' '?\n' | sed 's#.*/##' | grep -Fx -e "$name" || true)" ] || return 1
+    else
+      return 0
+    fi
+    [ "$rest" != "$name" ] || return 0
+    parent="$parent/$name"
+    rest=${rest#*/}
+  done
 }
 
 concern() {
@@ -916,7 +952,7 @@ concern() {
   p=$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')
   base=${p##*/}
   case "/$p" in
-    */.claude/*|*/.cursor/*|*/.gemini/*|*/.codex/*|*/.windsurf/*|*/skills/*|*/agents/*|*/commands/*)
+    */.claude/*|*/.cursor/*|*/.gemini/*|*/.codex/*|*/.windsurf/*|*/skills/*.md|*/agents/*.md|*/commands/*.md|*/rules/*.md|*/prompts/*.md)
       echo "AI agent config: a later agent session on this machine could follow its instructions or run its hooks"
       return 0 ;;
     */.husky/*|*/.githooks/*)
@@ -933,7 +969,7 @@ concern() {
       return 0 ;;
   esac
   case "$base" in
-    claude*.md|agent.md|agents*.md|gemini*.md|qwen.md|skill.md|conventions.md|copilot-instructions.md|*.instructions.md|*.prompt.md|*.override.md|.mcp.json)
+    claude*.md|agent.md|agents*.md|gemini*.md|qwen.md|crush.md|warp.md|opencode.md|jules.md|codex.md|replit.md|memory.md|skill.md|conventions.md|copilot-instructions.md|*.instructions.md|*.prompt.md|*.override.md|.mcp.json)
       echo "AI agent instructions: a later agent session on this machine would follow them"
       return 0 ;;
     makefile|gnumakefile|*.mk|justfile|rakefile|jenkinsfile|dockerfile*|*.dockerfile|containerfile|cmakelists.txt|*.cmake|build.*|*.gradle|*.gradle.kts|magefile.go|magefiles.go|compose.y*ml|docker-compose*)
@@ -954,7 +990,7 @@ concern() {
   case "$base" in
     *.md)
       if imported_doc "$base"; then
-        echo "document that agent instructions appear to import: a later agent session would read it as instructions"
+        echo "document that agent instructions appear to import or mention: a later agent session could read it as instructions"
       fi ;;
     *.rst|*.go|*.c|*.h|*.cc|*.cpp|*.hpp|*.css|*.sql|*.graphql|*.proto) ;;
     *.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts|*.vue|*.svelte|*.mdx|*.py|*.rs|*.rb|*.java|*.kt|*.kts|*.scala|*.swift|*.php|*.ex|*.exs|*.cs|*.scss|*.less|*.html)
@@ -975,9 +1011,19 @@ cmd_auto_apply() {
 
   flag() { concerns=$((concerns + 1)); printf 'CONCERN %s\t%s\n' "$(printable "$1")" "$2"; }
 
+  collect_instructions
+  compute_effects "$WORK/full" "${EXCLUDES[@]:0:2}"
+  if [ -f "$APPLY_S/handoff-excludes.txt" ]; then
+    while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+      if [ "${meta:8:6}" != 000000 ] && grep -qFx -e "$path" "$APPLY_S/handoff-excludes.txt"; then
+        flag "$path" "left out by the excludes list although the patch changes it: only part of the patch would be applied"
+      fi
+    done <"$WORK/full/raw"
+  fi
+
   size=$(wc -c <"$APPLY_P" | tr -d ' ')
   if [ "$size" -gt 2097152 ]; then
-    flag "(whole patch)" "over 2 MB: too large to review reliably"
+    flag "whole-patch" "over 2 MB: too large to review reliably"
   fi
 
   while IFS= read -r -d '' meta; do
@@ -991,6 +1037,9 @@ cmd_auto_apply() {
       *160000*) flag "$path" "submodule: it points at code from another repository" ;;
       *) flag "$path" "executable file or mode change: it can be run directly" ;;
     esac
+    if ! exact_spelling "$path"; then
+      flag "$path" "letter case differs from the folder or file already here: it would land somewhere other than it claims"
+    fi
     if [ "$old" = 000000 ]; then
       if [ -e "$path" ] || [ -L "$path" ]; then
         flag "$path" "a file with this name already exists here, possibly with different letter case or git-ignored"
@@ -1011,10 +1060,19 @@ cmd_auto_apply() {
     esac
   done <"$WORK/numstat"
 
-  if LC_ALL=C grep -aEq '^\+.*(//go:generate|#cgo|"C")' "$WORK/diff"; then
-    flag "(added lines)" "go:generate or cgo: it makes Go tools run commands or a C compiler"
+  if LC_ALL=C grep -aEq '^\+.*//go:generate' "$WORK/diff"; then
+    flag "added-lines" "go:generate: it makes Go tools run commands"
   fi
-  [ "$files" -gt 0 ] || flag "(whole patch)" "nothing left to apply after leaving out the handoff files"
+  if LC_ALL=C grep -aEq '#cgo|["`](C|\\[xuU0-7][0-9A-Fa-f]*)[[:space:]]*["`]' "$WORK/go"; then
+    flag "changed-Go-files" "cgo: it makes Go tools run a C compiler"
+  fi
+  if [ "$(LC_ALL=C tr -d '\t\n\r\f\040-\176\200-\377' <"$WORK/diff" | wc -c | tr -d ' ')" -ne 0 ]; then
+    flag "changed-lines" "control characters: part of the content is binary or hidden from view"
+  fi
+  if LC_ALL=C grep -aEq $'\xe2\x80[\xaa-\xae]|\xe2\x81[\xa6-\xa9]' "$WORK/diff"; then
+    flag "changed-lines" "text-direction characters: the code can read differently from how it runs"
+  fi
+  [ "$files" -gt 0 ] || flag "whole-patch" "nothing left to apply after leaving out the handoff files"
 
   if [ "$concerns" -gt 0 ]; then
     echo "AUTO_APPLY=refused ($concerns concern(s), $files file(s) changed by the patch, nothing applied)"
