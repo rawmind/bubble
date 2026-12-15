@@ -107,8 +107,15 @@ func userAndPresetLayers(presets []preset.Preset, runUser string) string {
 			fmt.Fprintf(&b, "RUN sh -eu /tmp/%s\n", name)
 		}
 	}
+	if entries := hoistedPathEntries(presets, runUser); len(entries) > 0 {
+		b.WriteString("USER root\n")
+		fmt.Fprintf(&b, "RUN printf '%%s\\n' 'export PATH=\"%s:$PATH\"' > %s\n", strings.Join(entries, ":"), presetPathProfile)
+		fmt.Fprintf(&b, "USER %s\n", runUser)
+	}
 	return b.String()
 }
+
+const presetPathProfile = "/etc/profile.d/bubble-preset-path.sh"
 
 func renderDockerfile(cfg config.Config, opts renderOptions) ([]byte, error) {
 	runUser := opts.RunUser

@@ -44,6 +44,18 @@ func lineIndex(t *testing.T, content, want string) int {
 	return -1
 }
 
+func lastLineIndex(t *testing.T, content, want string) int {
+	t.Helper()
+	lines := strings.Split(content, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == want {
+			return i
+		}
+	}
+	t.Fatalf("line %q not found in:\n%s", want, content)
+	return -1
+}
+
 func TestRender_UserBeforePresetRuns(t *testing.T) {
 	p := syntheticPreset(t, "alpha", nil, "echo install-alpha", "echo verify-alpha")
 	out := renderDefault(t, p)
@@ -233,7 +245,14 @@ func TestRender_StageTwoUserBeforePresetRuns(t *testing.T) {
 	require.Less(t, userIdx, lineIndex(t, out, "RUN sh -eu /tmp/00-alpha.install.sh"))
 	require.Less(t, userIdx, lineIndex(t, out, "RUN sh -eu /tmp/01-beta.install.sh"))
 	require.Less(t, userIdx, lineIndex(t, out, "RUN sh -eu /tmp/00-alpha.verify.sh"))
-	require.Equal(t, 1, strings.Count(out, "USER "), "exactly one USER instruction")
+	for _, line := range lines[lastLineIndex(t, out, "USER wanderer")+1:] {
+		require.False(t, strings.HasPrefix(line, "USER "), "the last USER instruction must be the run user")
+	}
+	require.Equal(t, 1, strings.Count(out, "USER root\n"), "root is used only to write the preset PATH profile")
+	require.Less(t, lineIndex(t, out, "RUN sh -eu /tmp/00-alpha.verify.sh"), lineIndex(t, out, "USER root"),
+		"every install and verify layer runs before the root step")
+	require.Equal(t, lineIndex(t, out, "USER root")+2, lastLineIndex(t, out, "USER wanderer"),
+		"root covers exactly one RUN")
 
 	require.Less(t, lineIndex(t, out, "RUN sh -eu /tmp/00-alpha.install.sh"),
 		lineIndex(t, out, "RUN sh -eu /tmp/01-beta.install.sh"))
@@ -325,4 +344,21 @@ func TestSelectionDescriptor_CoversRefAndContent(t *testing.T) {
 		"a change to a preset's source ref must move the descriptor")
 	require.NotEqual(t, selectionDescriptor([]preset.Preset{a, b}), selectionDescriptor([]preset.Preset{b, a}),
 		"the descriptor must be order-sensitive")
+}
+
+func TestRender_PresetPathSurvivesLoginShell(t *testing.T) {
+	first := syntheticPreset(t, "alpha", []string{".local/bin", ".cargo/bin"}, "echo a", "")
+	out := renderDefault(t, first)
+
+	want := `RUN printf '%s\n' 'export PATH="/home/wanderer/.local/bin:/home/wanderer/.cargo/bin:$PATH"' > /etc/profile.d/bubble-preset-path.sh`
+	require.Contains(t, out, want)
+	require.Less(t, lineIndex(t, out, "USER root"), lineIndex(t, out, want))
+	require.Less(t, lineIndex(t, out, want), lastLineIndex(t, out, "USER wanderer"))
+}
+
+func TestRender_NoPresetPathProfileWithoutPathEntries(t *testing.T) {
+	out := renderDefault(t, syntheticPreset(t, "alpha", nil, "echo a", "echo va"))
+
+	require.NotContains(t, out, "profile.d")
+	require.NotContains(t, out, "USER root")
 }
