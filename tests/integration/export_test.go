@@ -149,6 +149,13 @@ func TestIntegration_ExportOverhaul(t *testing.T) {
 		require.True(t, os.IsNotExist(defErr),
 			"routing to -o must leave no stale patch at the default path %s (stat err: %v)", cfg.PatchFilePath(), defErr)
 
+		out, err = runBubble(t, bin, proj, "export", "-o", cfg.PatchFilePath())
+		require.NoError(t, err, "`bubble export -o <default path>` must succeed: %s", out)
+		routed, rerr = os.ReadFile(cfg.PatchFilePath())
+		require.NoError(t, rerr, "-o with the default path must keep the patch it wrote: %s", out)
+		require.Contains(t, string(routed), textMarker,
+			"the patch at the default path must contain the exported change: %s", string(routed))
+
 		stdout, stderr, serr := runBubbleSplit(t, bin, proj, "export", "--stdout")
 		require.NoError(t, serr, "`bubble export --stdout` must succeed; stderr:\n%s", stderr)
 		require.Contains(t, stdout, "diff --git",
