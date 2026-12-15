@@ -680,7 +680,7 @@ If your company is already over either limit, get a commercial license before us
 beyond the 30-day evaluation. If it passes a limit while using bubble, you have 90 days to
 get one.
 
-To ask for one, write to a(at)devs.team.
+To ask for one, write to bubble@devs.team.
 
 ### Contributing
 
