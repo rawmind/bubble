@@ -13,12 +13,15 @@ usage:
   handoff run <scratchpad> <n> [--no-sync]
   handoff export <scratchpad>
   handoff apply <scratchpad> <patch-number> <sha256>
+  handoff auto-apply <scratchpad> <patch-number> <sha256>
 EOF
   exit 2
 }
 
 SKILL_DIR=$(cd "$(dirname "$0")/.." && pwd -P)
 PRESET_DIR="$SKILL_DIR/presets"
+STATE_DIR="$HOME/.local/state/bubble-handoff"
+EXPORTS_DIR="$STATE_DIR/exports"
 
 if [ -n "${BUBBLE_BIN:-}" ]; then
   [ -x "$BUBBLE_BIN" ] || die "BUBBLE_BIN is not executable: $BUBBLE_BIN"
@@ -745,25 +748,52 @@ cmd_run() {
   exit "$rc"
 }
 
+printable() { printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9._/@+-' '?' | cut -c1-200; }
+
+WORK=""
+
+open_work() {
+  mkdir -p "$STATE_DIR"
+  chmod 0700 "$STATE_DIR"
+  WORK=$(mktemp -d "$STATE_DIR/work.XXXXXX")
+  trap 'rm -rf "$WORK"' EXIT
+}
+
+git_quiet() {
+  local out rc=0
+  out=$(git "$@" 2>&1) || rc=$?
+  if [ -n "$out" ]; then
+    printf '%s\n' "$out" | LC_ALL=C tr -c '[:print:]\n' '?' | sed 's/^/git: /'
+  fi
+  return "$rc"
+}
+
 cmd_export() {
   root_check
-  local s i=1 p rc=0 sha size
+  local s i=1 p rc=0 sha size raw
   s=$(scratch_dir "${1:-}")
   head_check "$s"
   image_ready || die "the sandbox image is missing or stale, so export would build it; nothing to export from"
-  while [ -e "$s/handoff-$i.patch" ] || [ -e "$s/handoff-export-$i.log" ]; do i=$((i + 1)); done
+  while [ -e "$s/handoff-$i.patch" ] || [ -L "$s/handoff-$i.patch" ] || [ -e "$s/handoff-export-$i.log" ]; do i=$((i + 1)); done
   p="$s/handoff-$i.patch"
 
-  "$B" export -o "$p" >"$s/handoff-export-$i.log" 2>&1 || rc=$?
+  open_work
+  raw="$WORK/export.patch"
+  "$B" export -o "$raw" >"$s/handoff-export-$i.log" 2>&1 || rc=$?
   echo "EXPORT_EXIT=$rc"
   echo "EXPORT_LOG=$s/handoff-export-$i.log (untrusted)"
   [ "$rc" -eq 0 ] || exit "$rc"
 
-  if [ ! -s "$p" ]; then
+  if [ ! -s "$raw" ]; then
     echo "PATCH=none (no changes)"
     exit 0
   fi
-  sha=$(shasum -a 256 "$p" | awk '{print $1}')
+  sha=$(shasum -a 256 "$raw" | awk '{print $1}')
+  cp "$raw" "$p"
+  mkdir -p "$EXPORTS_DIR"
+  find "$EXPORTS_DIR" -type f -mtime +14 -delete
+  printf '%s\n%s\n' "$(git rev-parse HEAD)" "$(pwd -P)" >"$EXPORTS_DIR/$sha.meta"
+  mv -f "$raw" "$EXPORTS_DIR/$sha.patch"
   size=$(wc -c <"$p" | tr -d ' ')
   echo "PATCH=$p"
   echo "PATCH_NUMBER=$i"
@@ -774,7 +804,7 @@ cmd_export() {
   fi
   echo
   echo "== git apply --stat --summary (paths are sandbox-controlled data)"
-  git apply --stat --summary "$p"
+  git_quiet apply --stat --summary "$p" || true
   if [ -s "$s/handoff-excludes.txt" ]; then
     echo
     echo "== expected deletions ($s/handoff-excludes.txt)"
@@ -782,39 +812,276 @@ cmd_export() {
   fi
 }
 
-cmd_apply() {
+APPLY_S=""
+APPLY_P=""
+APPLY_SHA=""
+EXCLUDES=()
+
+apply_prepare() {
+  local from=$1 n path esc actual
+  shift
   root_check
-  local s n sha p actual
-  s=$(scratch_dir "${1:-}")
+  APPLY_S=$(scratch_dir "${1:-}")
   n=${2:-}
-  sha=${3:-}
+  APPLY_SHA=${3:-}
   posint "$n"
-  [[ $sha =~ ^[0-9a-f]{64}$ ]] || die "expected a sha256 hex digest"
-  p="$s/handoff-$n.patch"
-  [ -s "$p" ] || die "missing patch $p"
+  [[ $APPLY_SHA =~ ^[0-9a-f]{64}$ ]] || die "expected a sha256 hex digest"
 
-  head_check "$s"
+  if [ "$from" = recorded ]; then
+    APPLY_P="$EXPORTS_DIR/$APPLY_SHA.patch"
+    [ -s "$APPLY_P" ] && [ -s "$EXPORTS_DIR/$APPLY_SHA.meta" ] || die "cannot auto-apply: export never recorded a patch with this hash, so it may not have come from the sandbox; run export again"
+    [ "$(cat "$EXPORTS_DIR/$APPLY_SHA.meta")" = "$(printf '%s\n%s' "$(git rev-parse HEAD)" "$(pwd -P)")" ] || die "cannot auto-apply: this patch was exported for another project or another HEAD"
+  else
+    APPLY_P="$APPLY_S/handoff-$n.patch"
+    [ -s "$APPLY_P" ] || die "missing patch $APPLY_P"
+  fi
+
+  head_check "$APPLY_S"
   clean_check
-  actual=$(shasum -a 256 "$p" | awk '{print $1}')
-  [ "$actual" = "$sha" ] || die "patch hash $actual does not match approved $sha"
+  actual=$(shasum -a 256 "$APPLY_P" | awk '{print $1}')
+  [ "$actual" = "$APPLY_SHA" ] || die "the patch does not match the given hash; it changed after export or the hash is wrong"
 
-  local flags=(--exclude=HANDOFF-RESULT.md '--exclude=.handoff/*') path esc
-  if [ -f "$s/handoff-excludes.txt" ]; then
+  EXCLUDES=(--exclude=HANDOFF-RESULT.md '--exclude=.handoff/*')
+  if [ -f "$APPLY_S/handoff-excludes.txt" ]; then
     while IFS= read -r path; do
       [ -n "$path" ] || continue
       tracked "$path" || die "excluded path is not tracked on the host: $path"
       esc=$(printf '%s' "$path" | sed 's/[][*?\\]/\\&/g')
-      flags+=("--exclude=$esc")
-    done <"$s/handoff-excludes.txt"
+      EXCLUDES+=("--exclude=$esc")
+    done <"$APPLY_S/handoff-excludes.txt"
   fi
 
-  git apply --check "${flags[@]}" "$p"
-  git apply "${flags[@]}" "$p"
-  echo "applied $p ($sha)"
+  open_work
+  compute_effects "$WORK" "${EXCLUDES[@]}"
+  git_quiet apply --whitespace=nowarn --check "${EXCLUDES[@]}" "$APPLY_P" || die "the patch does not apply to the working tree"
+}
+
+compute_effects() {
+  local out=$1 store
+  shift
+  store=$(git rev-parse --git-path objects)
+  case "$store" in /*) ;; *) store="$(pwd -P)/$store" ;; esac
+  mkdir -p "$out/objects"
+  local GIT_INDEX_FILE="$out/index" GIT_OBJECT_DIRECTORY="$out/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$store"
+  export GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+  local diff=(git diff-index --cached --no-renames --no-ext-diff --no-textconv --no-color --ignore-submodules=none) meta path
+  git read-tree HEAD || die "cannot read HEAD into a temporary index"
+  git_quiet apply --cached --whitespace=nowarn "$@" "$APPLY_P" || die "the patch does not apply to the tracked files at HEAD"
+  "${diff[@]}" --raw -z HEAD -- >"$out/raw" || die "cannot list what the patch changes"
+  "${diff[@]}" --numstat -z HEAD -- >"$out/numstat" || die "cannot measure what the patch changes"
+  "${diff[@]}" -p --text -U0 HEAD -- >"$out/diff" || die "cannot diff what the patch changes"
+  : >"$out/go"
+  while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+    case "${meta:8:6} $path" in
+      100644\ *.[gG][oO]) git cat-file blob ":$path" >>"$out/go" || die "cannot read a changed Go file" ;;
+    esac
+  done <"$out/raw"
+}
+
+apply_now() {
+  git_quiet apply --whitespace=nowarn "${EXCLUDES[@]}" "$APPLY_P" || die "git apply failed; check git status"
+  echo "applied patch $APPLY_SHA"
   echo
   git status --short
   echo
   git diff --stat
+}
+
+is_ignored() {
+  local rc=0
+  git check-ignore -q -- "$1" 2>/dev/null || rc=$?
+  [ "$rc" -ne 1 ]
+}
+
+cmd_apply() {
+  apply_prepare scratch "$@"
+  local meta path
+  while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+    if [ "${meta:1:6}" = 000000 ] && is_ignored "$path"; then
+      printf 'NOTE git-ignored, so git status will not show it: %s\n' "$(printable "$path")"
+    fi
+  done <"$WORK/raw"
+  apply_now
+}
+
+collect_instructions() {
+  local out="$WORK/instructions" f
+  : >"$out"
+  while IFS= read -r -d '' f; do
+    cat "$f" >>"$out" 2>/dev/null || true
+    printf '\n' >>"$out"
+    if [ -L "$f" ]; then
+      readlink "$f" >>"$out"
+    fi
+  done < <(
+    find . \( -name .git -o -name node_modules \) -prune -o \( -type f -o -type l \) \( \
+      -iname 'claude*.md' -o -iname 'agent*.md' -o -iname 'gemini*.md' -o -iname qwen.md -o -iname skill.md \
+      -o -iname '*.instructions.md' -o -iname copilot-instructions.md -o -iname '*.mdc' \
+      -o -iname .cursorrules -o -iname .windsurfrules -o -iname 'opencode.json*' -o -iname .aider.conf.yml \
+      -o -ipath '*/.claude/*.md' -o -ipath '*/.claude/settings*.json' \) -print0
+    find "$HOME/.claude/CLAUDE.md" "$HOME/.claude/rules" \( -type f -o -type l \) -print0 2>/dev/null
+  )
+  git grep -hIF -e @ -- '*.md' >>"$out" || [ $? -eq 1 ] || die "cannot search the project's documents"
+}
+
+imported_doc() {
+  LC_ALL=C grep -aqiF -e "$1" "$WORK/instructions"
+}
+
+exact_spelling() {
+  local parent=. rest=$1 name
+  while [ -n "$rest" ]; do
+    name=${rest%%/*}
+    if [ -e "$parent/$name" ] || [ -L "$parent/$name" ]; then
+      [ -n "$(find "$parent" -mindepth 1 -maxdepth 1 -print0 | tr '\n\0' '?\n' | sed 's#.*/##' | grep -Fx -e "$name" || true)" ] || return 1
+    else
+      return 0
+    fi
+    [ "$rest" != "$name" ] || return 0
+    parent="$parent/$name"
+    rest=${rest#*/}
+  done
+}
+
+concern() {
+  local p base
+  if [ "$(printable "$1")" != "$1" ]; then
+    echo "unusual characters in the path: the name may not be what it looks like"
+    return 0
+  fi
+  p=$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  base=${p##*/}
+  case "/$p" in
+    */.claude/*|*/.cursor/*|*/.gemini/*|*/.codex/*|*/.windsurf/*|*/skills/*.md|*/agents/*.md|*/commands/*.md|*/rules/*.md|*/prompts/*.md)
+      echo "AI agent config: a later agent session on this machine could follow its instructions or run its hooks"
+      return 0 ;;
+    */.husky/*|*/.githooks/*)
+      echo "git hook: it would run on your next git command"
+      return 0 ;;
+    */.github/*|*/.gitlab/*|*/.circleci/*|*/.buildkite/*)
+      echo "CI config: it would run with CI credentials once pushed"
+      return 0 ;;
+    */.vscode/*|*/.idea/*|*/.devcontainer/*)
+      echo "editor config: the editor can run its tasks or change its settings on open"
+      return 0 ;;
+    */.bubble/*|*/.handoff/*)
+      echo "sandbox config: it changes what the next handoff builds or is told to do"
+      return 0 ;;
+  esac
+  case "$base" in
+    claude*.md|agent.md|agents*.md|gemini*.md|qwen.md|crush.md|warp.md|opencode.md|jules.md|codex.md|replit.md|memory.md|skill.md|conventions.md|copilot-instructions.md|*.instructions.md|*.prompt.md|*.override.md|.mcp.json)
+      echo "AI agent instructions: a later agent session on this machine would follow them"
+      return 0 ;;
+    makefile|gnumakefile|*.mk|justfile|rakefile|jenkinsfile|dockerfile*|*.dockerfile|containerfile|cmakelists.txt|*.cmake|build.*|*.gradle|*.gradle.kts|magefile.go|magefiles.go|compose.y*ml|docker-compose*)
+      echo "build file: it runs commands the next time someone builds, or when an editor reloads the project"
+      return 0 ;;
+    package.json|*lock.json|*.lock|*.lockb|pnpm-*.yaml|npm-shrinkwrap.json|go.mod|go.sum|go.work|go.work.sum|cargo.toml|pyproject.toml|*requirements*.txt|*constraints*.txt|pipfile|gemfile|*.gemspec|pom.xml|package.swift|mix.exs)
+      echo "dependencies: it can pull in third-party code or install scripts"
+      return 0 ;;
+  esac
+  case "/$p" in
+    */.*)
+      echo "dotfile: tools often load these automatically"
+      return 0 ;;
+    */magefiles/*)
+      echo "build file: it runs commands the next time someone builds"
+      return 0 ;;
+  esac
+  case "$base" in
+    *.md)
+      if imported_doc "$base"; then
+        echo "document that agent instructions appear to import or mention: a later agent session could read it as instructions"
+      fi ;;
+    *.rst|*.go|*.c|*.h|*.cc|*.cpp|*.hpp|*.css|*.sql|*.graphql|*.proto) ;;
+    *.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts|*.vue|*.svelte|*.mdx|*.py|*.rs|*.rb|*.java|*.kt|*.kts|*.scala|*.swift|*.php|*.ex|*.exs|*.cs|*.scss|*.less|*.html)
+      echo "source that local tools may run by themselves: editor plugins, test discovery, compilers or dev servers can execute it as soon as it lands" ;;
+    *.sh|*.bash|*.zsh|*.fish|*.ps1|*.bat|*.cmd)
+      echo "script: it runs commands on this machine when called" ;;
+    *.json|*.yml|*.yaml|*.toml|*.ini|*.cfg|*.conf|*.xml)
+      echo "config or data file: it can change how tools on this machine behave" ;;
+    *)
+      echo "file type the helper does not recognise as safe" ;;
+  esac
+  return 0
+}
+
+cmd_auto_apply() {
+  apply_prepare recorded "$@"
+  local meta path reason line old new files=0 concerns=0 size
+
+  flag() { concerns=$((concerns + 1)); printf 'CONCERN %s\t%s\n' "$(printable "$1")" "$2"; }
+
+  collect_instructions
+  compute_effects "$WORK/full" "${EXCLUDES[@]:0:2}"
+  if [ -f "$APPLY_S/handoff-excludes.txt" ]; then
+    while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+      if [ "${meta:8:6}" != 000000 ] && grep -qFx -e "$path" "$APPLY_S/handoff-excludes.txt"; then
+        flag "$path" "left out by the excludes list although the patch changes it: only part of the patch would be applied"
+      fi
+    done <"$WORK/full/raw"
+  fi
+
+  size=$(wc -c <"$APPLY_P" | tr -d ' ')
+  if [ "$size" -gt 2097152 ]; then
+    flag "whole-patch" "over 2 MB: too large to review reliably"
+  fi
+
+  while IFS= read -r -d '' meta; do
+    IFS= read -r -d '' path || die "cannot parse what the patch changes"
+    files=$((files + 1))
+    old=${meta:1:6}
+    new=${meta:8:6}
+    case "$old $new" in
+      "100644 100644"|"000000 100644"|"100644 000000") ;;
+      *120000*) flag "$path" "symlink: it can redirect reads and writes to another place, even outside the project" ;;
+      *160000*) flag "$path" "submodule: it points at code from another repository" ;;
+      *) flag "$path" "executable file or mode change: it can be run directly" ;;
+    esac
+    if ! exact_spelling "$path"; then
+      flag "$path" "letter case differs from the folder or file already here: it would land somewhere other than it claims"
+    fi
+    if [ "$old" = 000000 ]; then
+      if [ -e "$path" ] || [ -L "$path" ]; then
+        flag "$path" "a file with this name already exists here, possibly with different letter case or git-ignored"
+      fi
+      if is_ignored "$path"; then
+        flag "$path" "git-ignored: git status and git diff would not show the change"
+      fi
+    elif [ ! -f "$path" ] || [ -L "$path" ] || [ -x "$path" ]; then
+      flag "$path" "on this machine it is missing, a symlink or executable, unlike in HEAD"
+    fi
+    reason=$(concern "$path")
+    [ -z "$reason" ] || flag "$path" "$reason"
+  done <"$WORK/raw"
+
+  while IFS= read -r -d '' line; do
+    case "$line" in
+      -*) flag "${line##*$'\t'}" "binary content: it cannot be reviewed as text" ;;
+    esac
+  done <"$WORK/numstat"
+
+  if LC_ALL=C grep -aEq '^\+.*//go:generate' "$WORK/diff"; then
+    flag "added-lines" "go:generate: it makes Go tools run commands"
+  fi
+  if LC_ALL=C grep -aEq '#cgo|["`](C|\\[xuU0-7][0-9A-Fa-f]*)[[:space:]]*["`]' "$WORK/go"; then
+    flag "changed-Go-files" "cgo: it makes Go tools run a C compiler"
+  fi
+  if [ "$(LC_ALL=C tr -d '\t\n\r\f\040-\176\200-\377' <"$WORK/diff" | wc -c | tr -d ' ')" -ne 0 ]; then
+    flag "changed-lines" "control characters: part of the content is binary or hidden from view"
+  fi
+  if LC_ALL=C grep -aEq $'\xe2\x80[\xaa-\xae]|\xe2\x81[\xa6-\xa9]' "$WORK/diff"; then
+    flag "changed-lines" "text-direction characters: the code can read differently from how it runs"
+  fi
+  [ "$files" -gt 0 ] || flag "whole-patch" "nothing left to apply after leaving out the handoff files"
+
+  if [ "$concerns" -gt 0 ]; then
+    echo "AUTO_APPLY=refused ($concerns concern(s), $files file(s) changed by the patch, nothing applied)"
+    echo "next: explain each CONCERN to the user, then use the prompting apply command if they still want the patch"
+    exit 3
+  fi
+  apply_now
+  echo
+  echo "AUTO_APPLY=ok ($files file(s), no concerns)"
 }
 
 NEEDS_FILE=/dev/null
@@ -829,5 +1096,6 @@ case "$sub" in
   run) cmd_run "$@" ;;
   export) cmd_export "$@" ;;
   apply) cmd_apply "$@" ;;
+  auto-apply) cmd_auto_apply "$@" ;;
   *) usage ;;
 esac

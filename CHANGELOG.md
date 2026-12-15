@@ -12,7 +12,9 @@ All notable changes to bubble are documented here. The format follows
   `claude -p` agent and brings it back as a reviewed patch, with an installer
   (`skills/claude/install.sh`), permission rules for its helper, repo and sandbox
   toolchain checks, preset discovery in the project and `.bubble/` folders, and
-  version-pinned, checksum-verified toolchain preset templates.
+  version-pinned, checksum-verified toolchain preset templates. Low-risk reviewed
+  patches are applied without a prompt; for all others the skill explains its concerns and
+  asks for approval.
 
 ### Fixed
 
