@@ -16,7 +16,7 @@ help:
 	@echo "  make run        - Run bubble from source"
 	@echo "  make test       - Run unit tests"
 	@echo "  make test-race  - Run tests with the race detector"
-	@echo "  make test-integration - Run integration tests only"
+	@echo "  make test-integration - Run the real-VM tests in their own VMs"
 	@echo "  make test-skill - Run the bubble-handoff patch safety tests"
 	@echo "  make fmt        - Format Go code"
 	@echo "  make vet        - Run go vet"
@@ -37,7 +37,7 @@ test-race:
 	$(GO) test -race ./...
 
 test-integration:
-	BUBBLE_TEST_REAL_VM=1 $(GO) test -tags integration ./tests/integration -run TestIntegration_ -v -timeout 30m
+	bash tests/integration/run-isolated.sh
 
 test-skill:
 	bash skills/claude/tests/auto-apply.sh

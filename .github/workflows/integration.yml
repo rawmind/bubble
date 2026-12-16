@@ -18,7 +18,7 @@ jobs:
   integration:
     name: Integration tests (real Lima VM)
     runs-on: [self-hosted]
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -30,23 +30,14 @@ jobs:
           cache: true
 
       - name: Install Lima
-        run: brew install lima || brew upgrade lima
+        run: command -v limactl || brew install lima
 
       - name: Report Lima version
         run: limactl --version
 
-      - name: Delete Lima instances left by earlier runs
-        run: |
-          for instance in $(limactl list -q 2>/dev/null); do
-            limactl delete --force "$instance"
-          done
-
       - name: Integration tests
         run: make test-integration
 
-      - name: Delete Lima instances created by this run
+      - name: Delete test VMs left by an interrupted run
         if: always()
-        run: |
-          for instance in $(limactl list -q 2>/dev/null); do
-            limactl delete --force "$instance"
-          done
+        run: bash tests/integration/run-isolated.sh --clean
