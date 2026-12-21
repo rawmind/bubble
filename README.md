@@ -258,7 +258,10 @@ run [`bubble reset`](#bubble-reset), which discards unexported sandbox changes.
 ### `bubble run`
 
 Runs one command inside the project sandbox without a terminal and exits with that
-command's exit code. It prepares the sandbox exactly like `bubble shell` (same flags:
+command's exit code. If bubble itself fails or refuses, it exits with 125, as `docker run`
+does. If it is interrupted, it exits with 130 for Ctrl-C, 143 for `SIGTERM` and 129 when the
+terminal closes. `bubble shell` exits the same way, with the code of the shell's last
+command. It prepares the sandbox exactly like `bubble shell` (same flags:
 `--preset`, `-f`, `--shared`, `--network`), so scripts and host-side agents can drive the
 sandbox without a pty.
 

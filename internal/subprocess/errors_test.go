@@ -70,3 +70,15 @@ func TestSilentExitError_ImplementsError(t *testing.T) {
 	var err error = &SilentExitError{Code: 1}
 	require.Error(t, err)
 }
+
+func TestExitCodeOf_ACommandKilledByASignal(t *testing.T) {
+	err := exec.Command("sh", "-c", "kill -TERM $$").Run()
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	require.True(t, ok)
+	require.Equal(t, 143, ExitCodeOf(exitErr))
+
+	err = exec.Command("sh", "-c", "exit 7").Run()
+	exitErr, ok = errors.AsType[*exec.ExitError](err)
+	require.True(t, ok)
+	require.Equal(t, 7, ExitCodeOf(exitErr))
+}

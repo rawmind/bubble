@@ -141,11 +141,18 @@ func TestIntegration_Run(t *testing.T) {
 			t.Fatalf("bubble run did not exit after SIGTERM; stderr: %s", errBuf.String())
 		}
 		require.Contains(t, errBuf.String(), "interrupted")
+		require.Equal(t, 143, cmd.ProcessState.ExitCode(), "a run stopped by SIGTERM must exit like a shell does")
+
+		_, stderr, code := runBubbleRun(t, bin, proj, "", "--no-sync", "--", "sh", "-c", "kill -KILL $$")
+		require.Equal(t, 137, code, "a command killed by a signal must report it; stderr: %s", stderr)
+
+		_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "-f", "missing.yaml", "--", "true")
+		require.Equal(t, 125, code, "a failure of bubble itself must not look like the command's exit code; stderr: %s", stderr)
 
 		require.Empty(t, liveRunContainers(t, name, name),
 			"killing bubble run must not leave a container (and its agent) running in the VM")
 
-		_, stderr, code := runBubbleRun(t, bin, proj, "", "--no-sync", "--", "true")
+		_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "true")
 		require.Equal(t, 0, code, "the next run must not be blocked by an orphan; stderr: %s", stderr)
 	})
 

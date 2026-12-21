@@ -372,7 +372,7 @@ func classifyComposeExit(context string, err error) error {
 		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGINT {
 			return nil
 		}
-		return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
+		return &subprocess.SilentExitError{Code: subprocess.ExitCodeOf(exitErr)}
 	}
 	return subprocess.WrapExitError(context, nil, err)
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"bubble/internal/subprocess"
 )
 
 const stoppedRunsDir = "/run/bubble/stopped"
@@ -148,9 +150,9 @@ func waitForRun(client containerClient, sigs <-chan os.Signal, vmName, container
 	}
 	switch {
 	case interrupt != nil && cleanupErr != nil:
-		return fmt.Errorf("bubble: error: interrupted by %s; %s", interrupt, leftoverRunContainer(vmName, containerName, cleanupErr))
+		return &subprocess.InterruptedError{Signal: interrupt, Err: fmt.Errorf("bubble: error: interrupted by %s; %s", interrupt, leftoverRunContainer(vmName, containerName, cleanupErr))}
 	case interrupt != nil:
-		return fmt.Errorf("bubble: error: interrupted by %s; the sandbox container %s was removed", interrupt, containerName)
+		return &subprocess.InterruptedError{Signal: interrupt, Err: fmt.Errorf("bubble: error: interrupted by %s; the sandbox container %s was removed", interrupt, containerName)}
 	case cleanupErr != nil:
 		fmt.Fprintf(stderr, "bubble: warning: %s\n", leftoverRunContainer(vmName, containerName, cleanupErr))
 	}

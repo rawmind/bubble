@@ -14,6 +14,10 @@ All notable changes to bubble are documented here. The format follows
 
 ### Changed
 
+- bubble's exit codes now tell its own failures apart from the command it runs. `bubble run` and
+  `bubble shell` still exit with the command's code. A failure or refusal of bubble itself exits with
+  125, as `docker run` does, instead of 1. Interrupted by Ctrl-C it exits with 130, by `SIGTERM` with
+  143, and when the terminal closes with 129.
 - **The sandbox workspace persists between sessions.** `bubble shell`, `bubble run`
   and `bubble compose up` copy the host project in on first use only, then resume the
   workspace. A sandbox created by an older bubble gets one more copy on its next entry, announced on stderr.

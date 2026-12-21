@@ -188,7 +188,7 @@ var runContainerCommand = func(vmName string, cfg config.Config, networkName str
 
 	select {
 	case sig := <-sigs:
-		return fmt.Errorf("bubble: error: interrupted by %s before the command started", sig)
+		return &subprocess.InterruptedError{Signal: sig, Err: fmt.Errorf("bubble: error: interrupted by %s before the command started", sig)}
 	default:
 	}
 	if err := cmd.Start(); err != nil {
@@ -249,7 +249,7 @@ var runContainerShell = func(vmName string, cfg config.Config, networkName strin
 
 	select {
 	case sig := <-sigs:
-		return fmt.Errorf("bubble: error: interrupted by %s before the session started", sig)
+		return &subprocess.InterruptedError{Signal: sig, Err: fmt.Errorf("bubble: error: interrupted by %s before the session started", sig)}
 	default:
 	}
 
@@ -852,7 +852,10 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 func containerExitError(err error, context string) error {
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return &subprocess.SilentExitError{Code: exitErr.ExitCode()}
+		return &subprocess.SilentExitError{Code: subprocess.ExitCodeOf(exitErr)}
+	}
+	if _, ok := errors.AsType[*subprocess.InterruptedError](err); ok {
+		return err
 	}
 	if strings.HasPrefix(err.Error(), "bubble: error:") {
 		return err
