@@ -166,10 +166,14 @@ func TestMountSetFor_ReproducesClaudeCodeCredentialPaths(t *testing.T) {
 	require.Equal(t, "/home/wanderer/.claude", ms.Directories[0].ContainerEntry.Path)
 	require.Equal(t, 0o700, ms.Directories[0].ContainerEntry.Permission)
 
-	require.Len(t, ms.Files, 1)
+	require.Len(t, ms.Files, 2)
 	require.Equal(t, "/home/wanderer/.claude.json", ms.Files[0].ContainerEntry.Path)
 	require.Equal(t, 0o600, ms.Files[0].ContainerEntry.Permission)
 	require.Equal(t, []byte("{}"), ms.Files[0].InitContent)
+
+	require.Equal(t, "/home/wanderer/.claude/settings.json", ms.Files[1].ContainerEntry.Path)
+	require.Equal(t, 0o600, ms.Files[1].ContainerEntry.Permission)
+	require.JSONEq(t, `{"tui": "default"}`, string(ms.Files[1].InitContent))
 }
 
 func TestMountSetFor_RejectsUnknownKindAndBadMode(t *testing.T) {

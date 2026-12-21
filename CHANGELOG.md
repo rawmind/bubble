@@ -41,6 +41,8 @@ All notable changes to bubble are documented here. The format follows
 - `bubble compose up` refuses to start when the sandbox's compose file differs from the
   host's. Its `--no-sync` flag, which would have skipped that check, is gone.
 - `bubble status` shows the workspace state, and `--log` covers every live session.
+- The `claude-code` preset creates `~/.claude/settings.json` with `"tui": "default"`, so Claude
+  Code uses its classic view instead of fullscreen. An existing settings file is left as it is.
 - **New sandbox VMs no longer mount the host project folder.** It was mounted read-only, so files
   excluded by `.bubbleignore` were still visible in the VM, outside the agent's container. A VM
   created by an older bubble keeps the mount until you recreate it with `bubble destroy` and

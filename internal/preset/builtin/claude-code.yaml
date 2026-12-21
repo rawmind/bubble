@@ -16,6 +16,11 @@ mounts:
     kind: file
     mode: "0600"
     init: "{}"
+  - path: .claude/settings.json
+    kind: file
+    mode: "0600"
+    init: |
+      {"tui": "default"}
 
 install: |
   npm install -g @anthropic-ai/claude-code

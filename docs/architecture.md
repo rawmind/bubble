@@ -130,10 +130,11 @@ end of this section).
 
 - The agent's credential files exist **only inside the Lima VM**.
 - **Which** files those are is declared by the selected presets, not hardcoded. The
-  `claude-code` preset declares `.claude` (dir) and `.claude.json` (file); the
-  `cursor-agent` preset declares `.cursor` and `.config/cursor`. A sandbox with no
-  `--preset` declares none.
-- They are **created empty** when the sandbox launches (`ensureCredentialPaths` in
+  `claude-code` preset declares `.claude` (dir), `.claude.json` (file) and
+  `.claude/settings.json` (file); the `cursor-agent` preset declares `.cursor` and
+  `.config/cursor`. A sandbox with no `--preset` declares none.
+- They are **created without credentials** (empty, or with the content the preset gives)
+  when the sandbox launches (`ensureCredentialPaths` in
   `internal/vm/vm.go` runs a generated `sudo sh -c` script in the VM) — bubble does not
   copy anything from your host into them.
 - They are **never synced from, and never mounted from, your host.** Your host's own
