@@ -19,9 +19,9 @@ const (
 	composeMaxNodes = 100000
 )
 
-var composeVolumeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+var composeVolumeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`)
 
-var composeShortVolume = regexp.MustCompile(`^(?:([^:]+):(/[^:]*)(?::[a-zA-Z,]+)?|/[^:]*)$`)
+var composeShortVolume = regexp.MustCompile(`^(?:([^:\x00-\x1f]+):(/[^:\x00-\x1f]*)(?::[a-zA-Z,]+)?|/[^:\x00-\x1f]*)$`)
 
 var allowedComposeKeys = stringSet("name", "networks", "services", "version", "volumes")
 
@@ -220,12 +220,15 @@ func checkComposePath(baseDir, path string, checkExists bool) string {
 		return variableRefusal(path)
 	case strings.ContainsAny(path, "\x00\r\n"):
 		return fmt.Sprintf("%q → contains a line break", path)
-	case strings.Contains(path, ":"):
-		return path + " → contains a colon, which nerdctl reads as a separator"
 	case strings.HasPrefix(path, "/"):
 		return path + " → absolute path is not inside the synced workspace"
 	case strings.HasPrefix(path, "~"):
 		return path + " → home-relative path is not inside the synced workspace"
+	}
+	for _, part := range strings.Split(path, "/") {
+		if part == ".." {
+			return path + " → contains .., which can lead outside the project directory"
+		}
 	}
 	abs := filepath.Join(baseDir, path)
 	if !withinDir(baseDir, abs) {
@@ -234,6 +237,18 @@ func checkComposePath(baseDir, path string, checkExists bool) string {
 	if checkExists {
 		if _, err := os.Stat(abs); err != nil {
 			return path + " → not found in the project"
+		}
+	}
+	return ""
+}
+
+func nodeVariable(node *yaml.Node) string {
+	if node.Kind == yaml.ScalarNode && hasVariable(node.Value) {
+		return node.Value
+	}
+	for _, child := range node.Content {
+		if value := nodeVariable(child); value != "" {
+			return value
 		}
 	}
 	return ""
@@ -252,7 +267,7 @@ func composeVolumeMount(node yaml.Node) (bindSource, problem string) {
 		source := parts[1]
 		switch {
 		case len(source) == 1 && source != "." && source != "/" && source != "~":
-			return "", fmt.Sprintf("%q → nerdctl reads a one-letter source as a path; use a longer volume name", node.Value)
+			return "", fmt.Sprintf("%q → a one-letter source is read as a path; use a longer volume name", node.Value)
 		case source == "" || composeVolumeName.MatchString(source):
 			return "", ""
 		case strings.HasPrefix(source, ".") || strings.HasPrefix(source, "/") || strings.HasPrefix(source, "~"):
@@ -268,10 +283,8 @@ func composeVolumeMount(node yaml.Node) (bindSource, problem string) {
 		if err := node.Decode(&m); err != nil {
 			return "", "has an entry that could not be read"
 		}
-		for _, value := range []string{m.Type, m.Source, m.Target} {
-			if hasVariable(value) {
-				return "", variableRefusal(value)
-			}
+		if value := nodeVariable(&node); value != "" {
+			return "", variableRefusal(value)
 		}
 		if !strings.HasPrefix(m.Target, "/") || strings.Contains(m.Target, ":") {
 			return "", fmt.Sprintf("target %q → is not an absolute path without a colon", m.Target)
@@ -283,13 +296,13 @@ func composeVolumeMount(node yaml.Node) (bindSource, problem string) {
 			if m.Source == "" {
 				return "", "has a bind mount without a source"
 			}
+			if strings.Contains(m.Source, ":") {
+				return "", fmt.Sprintf("%q → contains a colon, which nerdctl reads as a separator", m.Source)
+			}
 			return m.Source, ""
-		case "", "volume":
+		case "volume":
 			if m.Source == "" || composeVolumeName.MatchString(m.Source) {
 				return "", ""
-			}
-			if m.Type == "" {
-				return m.Source, ""
 			}
 			return "", fmt.Sprintf("%q → is not a volume name", m.Source)
 		}
@@ -540,6 +553,9 @@ func checkComposeDocument(data []byte, baseDir string, checkExists bool, artifac
 		}
 	}
 	for _, name := range sortedKeys(doc.Volumes) {
+		if !composeVolumeName.MatchString(name) {
+			offenders = append(offenders, fmt.Sprintf("volume %q → use a name with at least two letters, digits, dots, dashes or underscores", name))
+		}
 		if problem := checkComposeVolume(doc.Volumes[name]); problem != "" {
 			offenders = append(offenders, fmt.Sprintf("volume %q %s", name, problem))
 		}

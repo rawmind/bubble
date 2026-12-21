@@ -37,8 +37,10 @@ those bytes, so the sandboxed agent cannot change the file in between. It refuse
 - **Variables (`${VAR}`)** in volumes, `env_file` and `ports`. Compose fills them from a
   `.env` file the agent can write. Variables still work elsewhere, for example in `image`
   and `environment`.
-- **Volume entries that can be read two ways:** one-letter volume names in the short form
-  (`x:/data`), a colon inside a path, and variables in a volume's `target`.
+- **Volume entries that can be read two ways:** one-letter volume names, a colon inside a
+  path, control characters, and variables anywhere in an entry.
+- **`..` in a path**, even when the result stays inside the project. A symlink before it can
+  change where it leads.
 - **Explicit YAML tags** such as `!!str`. bubble runs a plain rewritten copy of the file, with
   anchors and merges written out, so nerdctl reads exactly what was checked.
 - **Labels reserved for the container runtime** and for bubble, such as `containerd.io/...` and
