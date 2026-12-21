@@ -145,7 +145,7 @@ func prepareSandbox() (sandboxTarget, error) {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	if err := ensureVM(vmName, cfg, cwd); err != nil {
+	if err := ensureVM(vmName, cfg); err != nil {
 		return sandboxTarget{}, err
 	}
 

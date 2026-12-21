@@ -50,7 +50,7 @@ func TestComposeDown_VolumesFlagThreaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 
 	var capturedRel string
 	var capturedDrop bool
@@ -93,7 +93,7 @@ func TestComposeLogs_FollowTailServiceThreaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 
 	var capturedRel, capturedSvc string
 	var capturedFollow bool
@@ -131,7 +131,7 @@ func TestComposeLogs_DashFMeansFollowNotFile(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 
 	var capturedFollow bool
 	composeLogs = func(vmName string, cfg config.Config, vmRelComposeFile, service string, follow bool, tail int) error {
@@ -174,7 +174,7 @@ func TestComposeRestart_ServiceThreaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 
 	var capturedRel, capturedSvc string
 	composeRestart = func(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
@@ -204,7 +204,7 @@ func TestComposeRestart_NoServiceThreadsEmpty(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 
 	var capturedSvc string
 	sentinel := "unset"
@@ -234,7 +234,7 @@ func TestComposePs_Threaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 
 	var capturedRel string
 	composePs = func(vmName string, cfg config.Config, vmRelComposeFile string) error {
@@ -262,7 +262,7 @@ func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 
 	var capturedRel string
 	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
@@ -290,7 +290,7 @@ func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 	composeValidateServices = func(composeFilePath string, requested []string) error { return nil }
 
 	var capturedServices []string
@@ -319,7 +319,7 @@ func TestComposeUp_NoServicesThreadsEmpty(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVMObserving = func(name string, cfg config.Config) error { return nil }
 	composeValidateServices = func(composeFilePath string, requested []string) error { return nil }
 
 	var capturedServices []string
@@ -351,7 +351,7 @@ func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
 	composeValidateServices = func(composeFilePath string, requested []string) error {
 		return fmt.Errorf("bubble: error: no such service nope (available: api)")
 	}
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
+	ensureVMObserving = func(name string, cfg config.Config) error {
 		t.Fatal("ensureVMObserving must not be called when a service name fails validation")
 		return nil
 	}
@@ -380,7 +380,7 @@ func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
+	ensureVMObserving = func(name string, cfg config.Config) error {
 		t.Fatal("ensureVMObserving must not be called when the compose preflight fails")
 		return nil
 	}
@@ -431,7 +431,7 @@ func TestCompose_SharedBindingRoutesEverySubcommand(t *testing.T) {
 			newConfig = config.New
 
 			var ensureVMName, seamVMName string
-			ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
+			ensureVMObserving = func(name string, cfg config.Config) error {
 				ensureVMName = name
 				return nil
 			}
@@ -489,7 +489,7 @@ func TestCompose_PerProjectBindingReachesSeam(t *testing.T) {
 	newConfig = config.New
 
 	var ensureVMName string
-	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error {
+	ensureVMObserving = func(name string, cfg config.Config) error {
 		ensureVMName = name
 		return nil
 	}

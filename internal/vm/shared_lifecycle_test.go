@@ -32,7 +32,7 @@ func TestSharedProvisionOnce(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := sharedTestConfig(t, "bubble-firstproj-1111111111111111")
-	require.NoError(t, Ensure(SharedVMName, cfg, testProjectDir))
+	require.NoError(t, Ensure(SharedVMName, cfg))
 	require.Equal(t, 1, createCalls, "first --shared with a nonexistent shared VM must create exactly once")
 
 	startCalls := 0
@@ -44,7 +44,7 @@ func TestSharedProvisionOnce(t *testing.T) {
 
 	cfg2, err := config.New("bubble-secondproj-2222222222222222")
 	require.NoError(t, err)
-	require.NoError(t, Ensure(SharedVMName, cfg2, testProjectDir))
+	require.NoError(t, Ensure(SharedVMName, cfg2))
 	require.Equal(t, 1, createCalls, "a second project finding the shared VM Running must not create again (R2/R5)")
 	require.Equal(t, 0, startCalls, "a second project finding the shared VM Running must not start it (non-disruptive)")
 }
@@ -67,7 +67,7 @@ func TestSharedStoppedResumed(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := sharedTestConfig(t, "bubble-stoppedproj-3333333333333333")
-	require.NoError(t, Ensure(SharedVMName, cfg, testProjectDir))
+	require.NoError(t, Ensure(SharedVMName, cfg))
 	require.Equal(t, 1, startCalls, "a stopped shared VM must be resumed exactly once")
 }
 
@@ -132,8 +132,8 @@ func TestSharedCreateRaceSingleVM(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	wg.Add(2)
-	go func() { defer wg.Done(); errs[0] = Ensure(SharedVMName, cfgA, testProjectDir) }()
-	go func() { defer wg.Done(); errs[1] = Ensure(SharedVMName, cfgB, testProjectDir) }()
+	go func() { defer wg.Done(); errs[0] = Ensure(SharedVMName, cfgA) }()
+	go func() { defer wg.Done(); errs[1] = Ensure(SharedVMName, cfgB) }()
 	wg.Wait()
 
 	require.NoError(t, errs[0])
