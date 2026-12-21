@@ -357,13 +357,15 @@ Per-subcommand flags:
 
 - `up`: `-f, --file <compose file>` (override auto-detection), `--no-sync` (do not
   populate an empty workspace, and do not compare the sandbox's compose file with the host's).
-- `down`: `-f, --file <compose file>`, `-v, --volumes` (also remove named volumes). In the
-  shared VM, `-v` refuses a file with `external:` volumes or volumes that set `name:`,
-  because those can belong to another project.
+- `down`: `-f, --file <compose file>`, `-v, --volumes` (also remove the named volumes this
+  stack created, including those of services you have since removed from the file).
 - `logs`: `--file <compose file>`, `-f, --follow` (stream until interrupted),
   `--tail <n>` (trailing lines per service; `0` shows all).
 - `ps`: `--file <compose file>`.
 - `restart`: `--file <compose file>`.
+
+`down`, `logs`, `ps` and `restart` act on the stack's containers and do not read the
+sandbox's compose file, so they keep working if it is changed or broken.
 
 > **`-f` gotcha — read carefully.** On `up` and `down`, `-f` means `--file`
 > (the compose file). On `logs`, `-f` means `--follow`, and `--file` has **no** short

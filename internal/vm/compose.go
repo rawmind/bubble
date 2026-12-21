@@ -524,34 +524,25 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	return nil
 }
 
-func ComposeDown(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, dropVolumes bool) error {
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+func ComposeDown(vmName string, cfg config.Config, _, _ string, dropVolumes bool) error {
+	proj := composeProjectNameFor(cfg.Name)
+	services, err := composeStackServices(vmName, proj)
 	if err != nil {
 		return err
 	}
-
-	if dropVolumes && cfg.IsShared(vmName) {
-		data, err := loadComposeFile(vmName, cfg, projectDir, vmRelComposeFile, false)
-		if err != nil {
+	var volumes []string
+	if dropVolumes {
+		if volumes, err = composeStackVolumes(vmName, proj); err != nil {
 			return err
 		}
-		data, err = rewriteCompose(data, vmFile)
-		if err != nil {
-			return err
-		}
-		if err := refuseForeignVolumeRemoval(data, vmFile); err != nil {
-			return err
-		}
-		staged, _, cleanup, err := stageComposeFiles(vmName, proj, data, nil)
-		if err != nil {
-			return err
-		}
-		defer cleanup()
-		vmFile = staged
 	}
+	argv, cleanup, err := stageComposeStack(vmName, cfg, services, volumes, true)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 
-	argv := []string{"sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "down"}
+	argv = append(argv, "down")
 	if dropVolumes {
 		argv = append(argv, "-v")
 	}
@@ -569,14 +560,21 @@ func ComposeDown(vmName string, cfg config.Config, projectDir, vmRelComposeFile 
 	return nil
 }
 
-func ComposeLogs(vmName string, cfg config.Config, vmRelComposeFile, service string, follow bool, tail int) error {
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+func ComposeLogs(vmName string, cfg config.Config, _, service string, follow bool, tail int) error {
+	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
 	if err != nil {
 		return err
 	}
+	if err := requireComposeService(services, service); err != nil {
+		return err
+	}
+	argv, cleanup, err := stageComposeStack(vmName, cfg, services, nil, false)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 
-	argv := []string{"sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "logs"}
+	argv = append(argv, "logs")
 	if follow {
 		argv = append(argv, "-f")
 	}
@@ -596,26 +594,37 @@ func ComposeLogs(vmName string, cfg config.Config, vmRelComposeFile, service str
 	return classifyComposeExit("Failed to read compose logs", cerr)
 }
 
-func ComposePs(vmName string, cfg config.Config, vmRelComposeFile string) error {
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+func ComposePs(vmName string, cfg config.Config, _ string) error {
+	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
 	if err != nil {
 		return err
 	}
+	argv, cleanup, err := stageComposeStack(vmName, cfg, services, nil, false)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 
-	out, cerr := runShellExec(vmName, "sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "ps")
+	out, cerr := runShellExec(vmName, append(argv, "ps")...)
 	_, _ = os.Stdout.Write(out)
 	return classifyComposeExit("Failed to list compose services", cerr)
 }
 
-func ComposeRestart(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+func ComposeRestart(vmName string, cfg config.Config, _, service string) error {
+	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
 	if err != nil {
 		return err
 	}
+	if err := requireComposeService(services, service); err != nil {
+		return err
+	}
+	argv, cleanup, err := stageComposeStack(vmName, cfg, services, nil, service == "")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 
-	argv := []string{"sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "restart"}
+	argv = append(argv, "restart")
 	if service != "" {
 		argv = append(argv, service)
 	}

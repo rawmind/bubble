@@ -537,6 +537,22 @@ func TestIsStaleBridgeError_Classifier(t *testing.T) {
 	require.False(t, isStaleBridgeError(""))
 }
 
+func stubComposeStack(t *testing.T, services, volumes []string) *string {
+	t.Helper()
+	origServices, origVolumes, origStage := composeStackServices, composeStackVolumes, stageComposeFiles
+	t.Cleanup(func() {
+		composeStackServices, composeStackVolumes, stageComposeFiles = origServices, origVolumes, origStage
+	})
+	var staged string
+	composeStackServices = func(string, string) ([]string, error) { return services, nil }
+	composeStackVolumes = func(string, string) ([]string, error) { return volumes, nil }
+	stageComposeFiles = func(_, _ string, compose, _ []byte) (string, string, func(), error) {
+		staged = string(compose)
+		return "/s/compose.yaml", "", func() {}, nil
+	}
+	return &staged
+}
+
 func composeDownFakeExec(t *testing.T, captured *[]string, out []byte, cerr error) func(string, ...string) ([]byte, error) {
 	t.Helper()
 	return func(name string, args ...string) ([]byte, error) {
@@ -555,7 +571,7 @@ func composeDownFakeExec(t *testing.T, captured *[]string, out []byte, cerr erro
 }
 
 func TestComposeDown_DefaultArgvOmitsVolumes(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -569,8 +585,8 @@ func TestComposeDown_DefaultArgvOmitsVolumes(t *testing.T) {
 	expected := []string{
 		"sudo", "nerdctl", "compose",
 		"-p", composeProjectNameFor(cfg.Name),
-		"-f", "/home/testuser/workspace/compose.yaml",
-		"--project-directory", "/home/testuser/workspace",
+		"-f", "/s/compose.yaml",
+		"--project-directory", "/s",
 		"down",
 	}
 	require.Equal(t, expected, captured,
@@ -579,7 +595,7 @@ func TestComposeDown_DefaultArgvOmitsVolumes(t *testing.T) {
 }
 
 func TestComposeDown_VolumesFlagAppendsV(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -595,7 +611,7 @@ func TestComposeDown_VolumesFlagAppendsV(t *testing.T) {
 }
 
 func TestComposeDown_WritesComposeLogOnSuccess(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -613,7 +629,7 @@ func TestComposeDown_WritesComposeLogOnSuccess(t *testing.T) {
 }
 
 func TestComposeDown_FailureNamesComposeLogPath(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -639,7 +655,7 @@ func composeGuestHomeExec(t *testing.T) func(string, ...string) ([]byte, error) 
 }
 
 func TestComposeLogs_FollowRoutesThroughStreamSeam(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -657,8 +673,8 @@ func TestComposeLogs_FollowRoutesThroughStreamSeam(t *testing.T) {
 	expected := []string{
 		"sudo", "nerdctl", "compose",
 		"-p", composeProjectNameFor(cfg.Name),
-		"-f", "/home/testuser/workspace/compose.yaml",
-		"--project-directory", "/home/testuser/workspace",
+		"-f", "/s/compose.yaml",
+		"--project-directory", "/s",
 		"logs", "-f", "api",
 	}
 	require.Equal(t, expected, streamArgs,
@@ -666,7 +682,7 @@ func TestComposeLogs_FollowRoutesThroughStreamSeam(t *testing.T) {
 }
 
 func TestComposeLogs_TailRoutesThroughBufferedExec(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -690,8 +706,8 @@ func TestComposeLogs_TailRoutesThroughBufferedExec(t *testing.T) {
 	expected := []string{
 		"sudo", "nerdctl", "compose",
 		"-p", composeProjectNameFor(cfg.Name),
-		"-f", "/home/testuser/workspace/compose.yaml",
-		"--project-directory", "/home/testuser/workspace",
+		"-f", "/s/compose.yaml",
+		"--project-directory", "/s",
 		"logs", "--tail", "100",
 	}
 	require.Equal(t, expected, captured,
@@ -699,7 +715,7 @@ func TestComposeLogs_TailRoutesThroughBufferedExec(t *testing.T) {
 }
 
 func TestComposeLogs_SurfacesExecErrorHostSide(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -718,7 +734,7 @@ func TestComposeLogs_SurfacesExecErrorHostSide(t *testing.T) {
 }
 
 func TestComposeLogs_FollowSigintExitsClean(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -732,7 +748,7 @@ func TestComposeLogs_FollowSigintExitsClean(t *testing.T) {
 }
 
 func TestComposeLogs_FollowFailureIsSilentExitError(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -749,7 +765,7 @@ func TestComposeLogs_FollowFailureIsSilentExitError(t *testing.T) {
 }
 
 func TestComposePs_ExecErrorIsSilentAfterStreamingOutput(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -766,7 +782,7 @@ func TestComposePs_ExecErrorIsSilentAfterStreamingOutput(t *testing.T) {
 }
 
 func TestComposeRestart_ExecErrorIsSilentAfterStreamingOutput(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -800,7 +816,7 @@ func composeSubcommandExec(t *testing.T, keyword string, captured *[]string, out
 }
 
 func TestComposePs_ArgvPinsProjectAndFileNoExtraFlags(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -814,8 +830,8 @@ func TestComposePs_ArgvPinsProjectAndFileNoExtraFlags(t *testing.T) {
 	expected := []string{
 		"sudo", "nerdctl", "compose",
 		"-p", composeProjectNameFor(cfg.Name),
-		"-f", "/home/testuser/workspace/compose.yaml",
-		"--project-directory", "/home/testuser/workspace",
+		"-f", "/s/compose.yaml",
+		"--project-directory", "/s",
 		"ps",
 	}
 	require.Equal(t, expected, captured,
@@ -823,7 +839,7 @@ func TestComposePs_ArgvPinsProjectAndFileNoExtraFlags(t *testing.T) {
 }
 
 func TestComposePs_SurfacesExecErrorHostSide(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -837,7 +853,7 @@ func TestComposePs_SurfacesExecErrorHostSide(t *testing.T) {
 }
 
 func TestComposeRestart_EmptyServiceRestartsAll(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -851,8 +867,8 @@ func TestComposeRestart_EmptyServiceRestartsAll(t *testing.T) {
 	expected := []string{
 		"sudo", "nerdctl", "compose",
 		"-p", composeProjectNameFor(cfg.Name),
-		"-f", "/home/testuser/workspace/compose.yaml",
-		"--project-directory", "/home/testuser/workspace",
+		"-f", "/s/compose.yaml",
+		"--project-directory", "/s",
 		"restart",
 	}
 	require.Equal(t, expected, captured,
@@ -861,7 +877,7 @@ func TestComposeRestart_EmptyServiceRestartsAll(t *testing.T) {
 }
 
 func TestComposeRestart_NamedServiceAppendsPositional(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -877,7 +893,7 @@ func TestComposeRestart_NamedServiceAppendsPositional(t *testing.T) {
 }
 
 func TestComposeRestart_SurfacesExecErrorHostSide(t *testing.T) {
-	routeShellOutputToShellExec(t)
+	stubComposeStack(t, []string{"db", "api"}, []string{"data"})
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 

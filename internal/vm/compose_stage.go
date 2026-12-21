@@ -4,10 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"os/signal"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -47,7 +48,10 @@ func writeStagedComposeFiles(vmName, proj string, compose, override []byte) (com
 	}
 	dir := "/run/bubble/compose-" + proj + "-" + hex.EncodeToString(random[:])
 	composePath, overridePath = dir+"/compose.yaml", dir+"/override.yaml"
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
 	cleanup = func() {
+		defer signal.Stop(interrupts)
 		if out, err := runShellExec(vmName, "sudo", "rm", "-rf", dir); err != nil {
 			slog.Debug("could not remove staged compose files", "dir", dir, "err", err, "output", string(out))
 		}
@@ -60,6 +64,10 @@ func writeStagedComposeFiles(vmName, proj string, compose, override []byte) (com
 		}
 	}
 	return composePath, overridePath, cleanup, nil
+}
+
+func stagedComposeDir(composePath string) string {
+	return strings.TrimSuffix(composePath, "/compose.yaml")
 }
 
 var refuseEscapingPaths = checkWorkspacePaths
@@ -89,58 +97,12 @@ func checkWorkspacePaths(vmName, vmWorkspace, artifact string, paths []string) e
 	return nil
 }
 
-func refuseForeignVolumeRemoval(data []byte, artifact string) error {
-	doc, err := parseCompose(data, artifact)
-	if err != nil {
-		return err
-	}
-	var offenders []string
-	for _, key := range sortedKeys(doc.Volumes) {
-		volume, _, err := decodeComposeVolume(doc.Volumes[key])
-		switch {
-		case err != nil:
-			offenders = append(offenders, fmt.Sprintf("volume %q could not be read", key))
-		case volume.Name != "":
-			offenders = append(offenders, fmt.Sprintf("volume %q sets name: %s", key, volume.Name))
-		case volume.External.Kind != 0 && volume.External.Value != "false":
-			offenders = append(offenders, fmt.Sprintf("volume %q is external", key))
-		}
-	}
-	if len(offenders) == 0 {
-		return nil
-	}
-	return fmt.Errorf("bubble: error: `bubble compose down -v` could delete volumes that belong to another project in the shared VM (%s):\n  • %s\n→ run `bubble compose down` without -v to stop the stack and keep its volumes", artifact, strings.Join(offenders, "\n  • "))
-}
-
 var verifyServicesSandboxed = checkServicesSandboxed
 
 func checkServicesSandboxed(vmName, proj string) error {
-	stdout, stderr, err := runShellOutput(vmName, "sudo", "nerdctl", "ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project="+proj)
+	containers, err := composeContainers(vmName, proj, false)
 	if err != nil {
-		return subprocess.WrapExitError("Failed to list the compose stack's containers", stderr, err)
-	}
-	ids := strings.Fields(string(stdout))
-	if len(ids) == 0 {
-		return nil
-	}
-	stdout, stderr, err = runShellOutput(vmName, append([]string{"sudo", "nerdctl", "inspect", "--mode=native"}, ids...)...)
-	if err != nil {
-		return subprocess.WrapExitError("Failed to check which runtime the compose services use", stderr, err)
-	}
-	var containers []struct {
-		ID      string
-		Labels  map[string]string
-		Runtime struct {
-			Options struct {
-				Value string `json:"value"`
-			}
-		}
-	}
-	if err := json.Unmarshal(stdout, &containers); err != nil {
-		return fmt.Errorf("bubble: error: could not read which runtime the compose services use: %w", err)
-	}
-	if len(containers) != len(ids) {
-		return errors.New("bubble: error: could not check which runtime every compose service uses — run `bubble compose down`, then `bubble compose up`")
+		return err
 	}
 	var unsandboxed []string
 	for _, c := range containers {

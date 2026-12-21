@@ -299,7 +299,7 @@ func TestCheckServicesSandboxed(t *testing.T) {
 		"none running":  {},
 		"all sandboxed": {ids: "a\nb\n", containers: []map[string]any{container("web", gvisor), container("db", gvisor)}},
 		"one is not":    {ids: "a\nb\n", containers: []map[string]any{container("web", gvisor), container("db", plain)}, want: "outside gVisor: db"},
-		"one missing":   {ids: "a\nb\n", containers: []map[string]any{container("web", gvisor)}, want: "could not check"},
+		"one missing":   {ids: "a\nb\n", containers: []map[string]any{container("web", gvisor)}, want: "changed while"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			runShellOutput = func(_ string, args ...string) ([]byte, []byte, error) {
@@ -319,46 +319,62 @@ func TestCheckServicesSandboxed(t *testing.T) {
 	}
 }
 
-func TestComposeDown_VolumesOfAnotherProjectAreKept(t *testing.T) {
-	origLoad, origStage, origExec := loadComposeFile, stageComposeFiles, runShellExec
-	t.Cleanup(func() { loadComposeFile, stageComposeFiles, runShellExec = origLoad, origStage, origExec })
+func TestComposeStack_ComesFromLabelsNotTheWorkspace(t *testing.T) {
 	routeShellOutputToShellExec(t)
-	const head = "services: {web: {image: nginx}}\n"
-	for name, tc := range map[string]struct {
-		body, vm string
-		volumes  bool
-		want     string
-		file     string
-	}{
-		"own volume":            {body: head + "volumes: {data: }\n", vm: SharedVMName, volumes: true, file: "/s/compose.yaml"},
-		"explicit name":         {body: head + "volumes: {data: {name: other}}\n", vm: SharedVMName, volumes: true, want: "name: other"},
-		"name through an alias": {body: "x-v: &v {name: other}\n" + head + "volumes: {data: *v}\n", vm: SharedVMName, volumes: true, want: "name: other"},
-		"name hidden by a tag":  {body: head + "volumes: {data: {!!merge x: {name: other}}}\n", vm: SharedVMName, volumes: true, want: "YAML tag"},
-		"external":              {body: head + "volumes: {data: {external: true}}\n", vm: SharedVMName, volumes: true, want: "external"},
-		"without -v":            {body: head + "volumes: {data: {name: other}}\n", vm: SharedVMName},
-		"own VM":                {body: head + "volumes: {data: {name: other}}\n", vm: "bubble-compose-0000000000000000", volumes: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
-			loadComposeFile = func(string, config.Config, string, string, bool) ([]byte, error) { return []byte(tc.body), nil }
-			stageComposeFiles = func(string, string, []byte, []byte) (string, string, func(), error) {
-				return "/s/compose.yaml", "", func() {}, nil
-			}
-			var args []string
-			runShellExec = composeDownFakeExec(t, &args, nil, nil)
-			err := ComposeDown(tc.vm, cfg, t.TempDir(), "compose.yaml", tc.volumes)
-			if tc.want != "" {
-				require.ErrorContains(t, err, tc.want)
-				require.Nil(t, args)
-				return
-			}
-			require.NoError(t, err)
-			require.Contains(t, args, "down")
-			if tc.file != "" {
-				require.Contains(t, args, tc.file)
-			}
-		})
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	runShellExec = func(_ string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "nerdctl ps -q --no-trunc --filter label=com.docker.compose.project=proj -a"):
+			return []byte("a\nb\nc\n"), nil
+		case strings.Contains(joined, "inspect --mode=native a b c"):
+			return []byte(`[
+				{"ID":"a","CreatedAt":"2026-01-02T00:00:02Z","Labels":{"com.docker.compose.service":"web"}},
+				{"ID":"b","CreatedAt":"2026-01-02T00:00:01Z","Labels":{"com.docker.compose.service":"db"}},
+				{"ID":"c","CreatedAt":"2026-01-02T00:00:03Z","Labels":{"com.docker.compose.service":"web"}}]`), nil
+		case strings.Contains(joined, "nerdctl volume ls -q --filter label=com.docker.compose.project=proj"):
+			return []byte("proj_data\ncustom\n"), nil
+		}
+		t.Fatalf("unexpected command: %v", args)
+		return nil, nil
 	}
+	services, err := readComposeStackServices("vm", "proj")
+	require.NoError(t, err)
+	require.Equal(t, []string{"db", "web"}, services)
+	volumes, err := readComposeStackVolumes("vm", "proj")
+	require.NoError(t, err)
+	require.Equal(t, []string{"proj_data", "custom"}, volumes)
+
+	ordered, err := composeStackFile(services, volumes, "net", true)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"services": {"db": {"image": "unused"}, "web": {"image": "unused", "depends_on": ["db"]}},
+		"networks": {"default": {"name": "net"}},
+		"volumes": {"v0": {"name": "proj_data"}, "v1": {"name": "custom"}}}`, string(ordered))
+	empty, err := composeStackFile(nil, nil, "net", false)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"services": {"none": {"image": "unused"}}, "networks": {"default": {"name": "net"}}}`, string(empty))
+}
+
+func TestComposeStack_NamesTheMissingService(t *testing.T) {
+	require.ErrorContains(t, requireComposeService(nil, ""), "bubble compose up")
+	require.ErrorContains(t, requireComposeService([]string{"db", "web"}, "api"), "it has: db, web")
+	require.NoError(t, requireComposeService([]string{"db"}, "db"))
+}
+
+func TestComposeDown_DeletesOnlyTheStacksVolumes(t *testing.T) {
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	var args []string
+	runShellExec = composeDownFakeExec(t, &args, nil, nil)
+	staged := stubComposeStack(t, []string{"web"}, []string{"mine"})
+
+	require.NoError(t, ComposeDown(SharedVMName, cfg, t.TempDir(), "compose.yaml", false))
+	require.NotContains(t, *staged, "mine")
+	require.NoError(t, ComposeDown(SharedVMName, cfg, t.TempDir(), "compose.yaml", true))
+	require.Contains(t, *staged, `"volumes":{"v0":{"name":"mine"}}`)
 }
 
 func TestRunShellInput_PassesStdin(t *testing.T) {

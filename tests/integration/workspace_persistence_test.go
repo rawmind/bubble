@@ -473,6 +473,21 @@ func TestIntegration_ComposeServicesAreConfined(t *testing.T) {
 	require.NotContains(t, inWeb("cat /proc/version"), "gvisor")
 	up("")
 	require.Contains(t, inWeb("cat /proc/version"), "gvisor", "a container an older bubble started must be replaced")
+
+	out, err = vmExec(t, name, "sudo nerdctl volume create --label com.docker.compose.project=other other_data")
+	require.NoError(t, err, out)
+	writeWorkspaceFile(t, name, "compose.yaml", "broken: [\n")
+	for _, args := range [][]string{{"ps"}, {"logs", "web"}, {"restart", "web"}} {
+		out, err = runBubble(t, bin, proj, append([]string{"compose"}, args...)...)
+		require.NoError(t, err, "compose %v must not depend on the workspace file: %s", args, out)
+	}
+	out, err = runBubble(t, bin, proj, "compose", "down", "-v")
+	require.NoError(t, err, out)
+	left, err = vmExec(t, name, "sudo nerdctl ps -aq; sudo nerdctl volume ls -q; sudo ls -A /run/bubble")
+	require.NoError(t, err, left)
+	require.NotContains(t, left, "webcache")
+	require.NotContains(t, left, "compose-")
+	require.Contains(t, left, "other_data", "another project's volume must survive")
 }
 
 func TestIntegration_SharedWorkspacePersistence(t *testing.T) {
