@@ -422,6 +422,9 @@ shared VM, for every project). Saved workspace files stay, but files written in 
 be lost. A step that gets stuck later, such as a build or a copy, ends after 8 minutes. If a session that is already open freezes,
 close its terminal first. Do not use `bubble destroy` for this: it deletes the workspace.
 
+If Lima gets stuck while it starts a VM that is in fact ready, bubble notices after about two minutes
+and goes on by itself.
+
 **Concurrent shells.** Several `bubble shell` sessions can share one workspace. Nothing
 locks files between them; the last writer wins. Copies into one workspace never overlap.
 

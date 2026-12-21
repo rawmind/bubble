@@ -45,6 +45,9 @@ All notable changes to bubble are documented here. The format follows
   not answer at the start of a command, bubble says so after 15 seconds, gives up after a minute, and
   prints how to restart the VM and keep the workspace. Later steps end after 8 minutes. Waiting for another command that sets up the shared VM is announced
   and ends after an hour.
+- When Lima gets stuck while it starts a VM, bubble no longer waits for up to an hour. If Lima reports
+  nothing for a minute, bubble asks the VM itself, and goes on once the VM has been ready for 30
+  seconds.
 - Two `bubble run` commands started at almost the same time no longer both use the workspace, and
   `bubble reset` or `bubble run --sync` no longer replaces the files of a session that is still
   opening. A shell opened during such a copy waits for it.

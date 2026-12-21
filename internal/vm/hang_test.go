@@ -2,8 +2,10 @@ package vm
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -60,7 +62,6 @@ func TestLimaCalls_EndWhenLimaHangs(t *testing.T) {
 		"shell input":  func() error { _, err := runShellInput("vm0", []byte("x"), "true"); return err },
 		"copy":         func() error { _, err := runCopy("a", "vm0:b"); return err },
 		"create":       func() error { _, err := runCreate("vm0", []byte("x")); return err },
-		"start":        func() error { _, err := runStart("vm0", "0s"); return err },
 		"stop":         func() error { _, err := runStop("vm0"); return err },
 		"delete":       func() error { _, err := runDestroy("vm0"); return err },
 		"list":         func() error { _, err := runList("vm0"); return err },
@@ -143,4 +144,65 @@ func TestAcquireSharedLock_SaysItWaitsAndGivesUp(t *testing.T) {
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(base, "sandboxes", "shared", lockFileName))
 	require.NoError(t, err)
+}
+
+const stuckStartLimactl = `case "$1" in
+start) echo "step 4 of 8"; sleep 20 & wait ;;
+shell) %s ;;
+esac`
+
+func shrinkStartTiming(t *testing.T) *syncedBuffer {
+	t.Helper()
+	notices := shrinkLimaTimeouts(t)
+	limits := map[*time.Duration]time.Duration{
+		&startQuietPeriod:  200 * time.Millisecond,
+		&startCheckEvery:   50 * time.Millisecond,
+		&startCheckTimeout: 3 * time.Second,
+		&startReadyGrace:   200 * time.Millisecond,
+		&limaStartGrace:    10 * time.Second,
+	}
+	for limit, short := range limits {
+		orig := *limit
+		t.Cleanup(func() { *limit = orig })
+		*limit = short
+	}
+	return notices
+}
+
+func TestRunStart_GoesOnWhenLimaIsStuckButTheVMIsReady(t *testing.T) {
+	notices := shrinkStartTiming(t)
+	stageFakeLimactl(t, fmt.Sprintf(stuckStartLimactl, "echo ready"))
+	started := time.Now()
+	out, err := runStart("vm0", "0s")
+	require.NoError(t, err)
+	require.Contains(t, string(out), "step 4 of 8")
+	require.Less(t, time.Since(started), 8*time.Second)
+	require.Contains(t, notices.String(), "the VM is ready, so bubble goes on")
+}
+
+func TestRunStart_KeepsWaitingForAVMThatIsNotReady(t *testing.T) {
+	for name, answer := range map[string]string{"unreachable": "exit 255", "not set up yet": "true"} {
+		t.Run(name, func(t *testing.T) {
+			notices := shrinkStartTiming(t)
+			limaStartGrace = 2 * time.Second
+			stageFakeLimactl(t, fmt.Sprintf(stuckStartLimactl, answer))
+			_, err := runStart("vm0", "0s")
+			require.ErrorContains(t, err, "did not start within 2s")
+			require.ErrorContains(t, err, "limactl stop --force vm0")
+			require.Equal(t, 1, strings.Count(notices.String(), "still waiting for sandbox VM vm0"))
+			require.NotContains(t, notices.String(), "bubble goes on")
+		})
+	}
+}
+
+func TestRunStart_AFailedStartIsNotHidden(t *testing.T) {
+	shrinkStartTiming(t)
+	stageFakeLimactl(t, `case "$1" in
+start) sleep 0.3; echo broken; exit 1 ;;
+shell) echo ready ;;
+esac`)
+	startReadyGrace = 5 * time.Second
+	out, err := runStart("vm0", "0s")
+	require.Error(t, err)
+	require.Contains(t, string(out), "broken")
 }
