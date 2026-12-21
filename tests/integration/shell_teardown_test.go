@@ -136,11 +136,12 @@ func TestIntegration_ShellTeardown(t *testing.T) {
 	cases := []struct {
 		name, script string
 		end          func(*testing.T, *liveShell)
+		code         int
 	}{
-		{"closing the terminal at the prompt", "echo RE''ADY", func(t *testing.T, s *liveShell) { s.closeTerminal(t) }},
-		{"closing the terminal over a stubborn command", stubborn, func(t *testing.T, s *liveShell) { s.closeTerminal(t) }},
-		{"SIGHUP", "echo RE''ADY; sleep 900", func(t *testing.T, s *liveShell) { require.NoError(t, s.cmd.Process.Signal(syscall.SIGHUP)) }},
-		{"SIGTERM", stubborn, func(t *testing.T, s *liveShell) { require.NoError(t, s.cmd.Process.Signal(syscall.SIGTERM)) }},
+		{"closing the terminal at the prompt", "echo RE''ADY", func(t *testing.T, s *liveShell) { s.closeTerminal(t) }, -1},
+		{"closing the terminal over a stubborn command", stubborn, func(t *testing.T, s *liveShell) { s.closeTerminal(t) }, -1},
+		{"SIGHUP", "echo RE''ADY; sleep 900", func(t *testing.T, s *liveShell) { require.NoError(t, s.cmd.Process.Signal(syscall.SIGHUP)) }, 129},
+		{"SIGTERM", stubborn, func(t *testing.T, s *liveShell) { require.NoError(t, s.cmd.Process.Signal(syscall.SIGTERM)) }, 143},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+" leaves no container", func(t *testing.T) {
@@ -156,6 +157,9 @@ func TestIntegration_ShellTeardown(t *testing.T) {
 			tc.end(t, s)
 			code := s.wait(t)
 			t.Logf("exit %d after %s", code, time.Since(start).Round(10*time.Millisecond))
+			if tc.code >= 0 {
+				require.Equal(t, tc.code, code, s.out.String())
+			}
 			time.Sleep(3 * time.Second)
 			require.Empty(t, liveRunContainers(t, name, name), "the session's container is still running in the VM")
 		})

@@ -17,12 +17,15 @@ func exitCodeForError(err error) int {
 	if silentErr, ok := errors.AsType[*subprocess.SilentExitError](err); ok {
 		if silentErr.Code < 0 {
 			fmt.Fprintln(os.Stderr, "bubble: warning: container session was terminated by a signal")
-			return 1
+			return subprocess.BubbleFailureCode
 		}
 		return silentErr.Code
 	}
 	fmt.Fprintln(os.Stderr, err)
-	return 1
+	if interrupted, ok := errors.AsType[*subprocess.InterruptedError](err); ok {
+		return subprocess.SignalExitCode(interrupted.Signal)
+	}
+	return subprocess.BubbleFailureCode
 }
 
 func main() {
