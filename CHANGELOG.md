@@ -56,7 +56,8 @@ All notable changes to bubble are documented here. The format follows
   problem repairs itself: the next `bubble shell` or `bubble run` rebuilds its image.
 - Two `bubble run` commands started at almost the same time no longer both use the workspace, and
   `bubble reset` or `bubble run --sync` no longer replaces the files of a session that is still
-  opening. A shell opened during such a copy waits for it.
+  opening, or of a compose stack that is still starting. A `bubble run` started while
+  `bubble compose up` is still starting the stack is refused. A shell opened during such a copy waits for it.
 - Closing the terminal of a `bubble shell` session, or stopping it with `SIGTERM` or `SIGHUP`, no
   longer leaves its container running in the VM. bubble removes it and checks that it is gone.
   Ctrl-P Ctrl-Q no longer detaches a session, which also left its container running.

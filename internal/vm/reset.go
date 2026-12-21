@@ -6,7 +6,7 @@ import (
 	"bubble/internal/config"
 )
 
-const resetBusyRefusal = "bubble: error: refusing to reset the sandbox workspace while another bubble session, run or reset is using it or just starting — wait for it to finish or exit it first, then re-run"
+const resetBusyRefusal = "bubble: error: refusing to reset the sandbox workspace while another bubble session, run, reset or compose start is using it or just starting — wait for it to finish or exit it first, then re-run"
 
 var ErrResetNeedsConfirmation = errors.New("bubble: error: resetting the sandbox workspace requires confirmation")
 

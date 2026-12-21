@@ -432,6 +432,12 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 		return err
 	}
 
+	session, err := joinSession(cfg, workspaceNoticeWriter)
+	if err != nil {
+		return err
+	}
+	defer session.release()
+
 	if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
 		return err
 	}
@@ -595,6 +601,12 @@ func ComposePs(vmName string, cfg config.Config, _ string) error {
 }
 
 func ComposeRestart(vmName string, cfg config.Config, _, service string) error {
+	session, err := joinSession(cfg, workspaceNoticeWriter)
+	if err != nil {
+		return err
+	}
+	defer session.release()
+
 	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
 	if err != nil {
 		return err

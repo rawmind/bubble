@@ -154,3 +154,60 @@ func TestEnterShell_HoldsTheWorkspaceUntilTheSessionEnds(t *testing.T) {
 	require.NoError(t, err)
 	after.release()
 }
+
+func TestComposeUp_HoldsTheWorkspaceWhileTheStackStarts(t *testing.T) {
+	routeShellOutputToShellExec(t)
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	var order, composeArgs []string
+	fake := composeFakeExec(t, &order, &composeArgs, []byte("Creating container foo\n"), nil)
+	started := false
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if len(args) > 2 && args[2] == "compose" {
+			started = true
+			requireInUse(t, cfg)
+			requireCanJoin(t, cfg)
+		}
+		return fake(name, args...)
+	}
+	runCopy = func(string, string) ([]byte, error) { return nil, nil }
+	stubComposeRsyncPush(t, cfg.Name, &order)
+	require.NoError(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", nil))
+	require.True(t, started)
+	after, err := acquireExclusiveSession(cfg)
+	require.NoError(t, err, "a started stack must not keep the lock")
+	after.release()
+}
+
+func TestComposeRestart_HoldsTheWorkspace(t *testing.T) {
+	stubComposeStack(t, []string{"db"}, nil)
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	restarted := false
+	runShellExec = func(string, ...string) ([]byte, error) {
+		restarted = true
+		requireInUse(t, cfg)
+		return nil, nil
+	}
+	require.NoError(t, ComposeRestart(cfg.Name, cfg, "compose.yaml", ""))
+	require.True(t, restarted)
+}
+
+func TestCompose_WaitsForAResetInsteadOfStarting(t *testing.T) {
+	shrinkWorkspaceLockTiming(t)
+	stubComposeStack(t, []string{"db"}, nil)
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	runShellExec = func(_ string, args ...string) ([]byte, error) {
+		require.Contains(t, args, "image", "nothing may start while the workspace is being replaced")
+		return nil, nil
+	}
+	alone, err := acquireExclusiveSession(cfg)
+	require.NoError(t, err)
+	defer alone.release()
+	require.ErrorContains(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", nil), "still preparing")
+	require.ErrorContains(t, ComposeRestart(cfg.Name, cfg, "compose.yaml", ""), "still preparing")
+}

@@ -804,7 +804,7 @@ var probeNetworkReachable = func(vmName string, cfg config.Config, networkName s
 	return networkProbeChecklistError(networkName, failures)
 }
 
-const runRefusal = "bubble: error: another bubble session, run or reset is already using this directory's sandbox workspace — wait for it to finish or exit it first"
+const runRefusal = "bubble: error: another bubble session, run, reset or compose start is already using this directory's sandbox workspace — wait for it to finish or exit it first"
 
 func guardAgainstConcurrentRun(vmName string, cfg config.Config) error {
 	live, err := liveSessionForProject(vmName, cfg)
