@@ -107,6 +107,11 @@ First public release.
 
 ### Fixed
 
+- In the shared VM, `bubble compose up` refuses with a clear message when another project
+  already uses a `container_name` this stack sets, instead of failing partway with nerdctl's
+  error.
+- When `bubble reset` refuses because of a session for this directory, it names the container,
+  and says how to remove it if no session is open any more.
 - `bubble destroy` in a project that runs in the shared VM but still has an old per-project VM
   removes only that VM. It used to delete the project's files too, including `changes.patch`
   and the lock that keeps a `reset` away from an open session.

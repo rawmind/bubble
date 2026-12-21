@@ -355,3 +355,33 @@ func TestLiveExportForProject_IgnoresStderr(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, live)
 }
+
+func TestResetRefusal_NamesTheLeftoverContainer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		listing string
+		hinted  bool
+	}{
+		"plain":     {"bubble-x-run-abc123\n", true},
+		"not plain": {"bubble-x-run-abc123\n$(touch pwned)\n", false},
+		"none":      {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := syncWorkspaceTestConfig(t)
+			stubResetLiveSessions(t, []string{cfg.Name})
+			orig := runShellExec
+			t.Cleanup(func() { runShellExec = orig })
+			runShellExec = func(_ string, args ...string) ([]byte, error) {
+				require.Contains(t, args, "label=bubble.session="+cfg.Name)
+				return []byte(tc.listing), nil
+			}
+			err := guardAgainstLiveResetClobber("vm0", cfg)
+			require.ErrorContains(t, err, resetSessionRefusal)
+			if tc.hinted {
+				require.ErrorContains(t, err, "Its container: bubble-x-run-abc123")
+				require.ErrorContains(t, err, "`limactl shell vm0 -- sudo nerdctl rm -f bubble-x-run-abc123`")
+			} else {
+				require.NotContains(t, err.Error(), "nerdctl rm")
+			}
+		})
+	}
+}

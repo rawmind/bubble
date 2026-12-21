@@ -149,6 +149,10 @@ bubble: error: refusing to reset the sandbox workspace while ...
 **Fix:** the message names what is still using the workspace. Exit the live session, run
 `bubble compose down`, or let the export finish, then run `bubble reset` again.
 
+If it names a session container but no `bubble shell` or `bubble run` for this directory is
+open, the container was left by one that did not end cleanly, for example after bubble was
+killed with `kill -9`. The message gives the command that removes it.
+
 ## A command refuses to copy the project in again
 
 ```

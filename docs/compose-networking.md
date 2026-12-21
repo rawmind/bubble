@@ -103,8 +103,9 @@ stack or a shared resource. Two coexisting projects can each `down` independentl
 
 ### Host-port collision preflight (shared mode only)
 
-Container names and networks are per-project-unique, but **published host ports are a
-shared resource** inside the one shared VM. So before a `compose up` in the shared VM,
+Networks and the names bubble gives containers are per-project-unique, but **published host
+ports are a shared resource** inside the one shared VM, and so is a `container_name` set in a
+compose file. So before a `compose up` in the shared VM,
 bubble runs a host-port collision preflight (`preflightSharedPortCollision` in
 `internal/vm/compose.go`). It reads the compose file's desired published host ports,
 enumerates the ports already published by other running stacks in the shared VM, and if
@@ -117,7 +118,19 @@ shared VM — stop it (bubble compose down in that project) or change this stack
 published port before retrying
 ```
 
-This preflight runs **only** in shared mode — a per-project VM has no siblings, so
+A second preflight (`preflightSharedNameCollision`) does the same for `container_name`. If any
+container in the shared VM, running or stopped, already has a name this stack sets and does not
+belong to this project's stack, `compose up` refuses before starting anything:
+
+```
+bubble: error: container_name "<name>" is already used in the shared VM by compose stack
+"<proj>" of another project. ...
+```
+
+Remove or rename `container_name` in one of the compose files, or run `bubble compose down` in
+the other project first.
+
+These preflights run **only** in shared mode — a per-project VM has no siblings, so
 there is no enumeration cost added to per-project compose.
 
 ## Stale-bridge friction and its context-aware remediation

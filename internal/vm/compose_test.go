@@ -1372,3 +1372,54 @@ func TestComposePreflight_NeverInvokesRunShellExec(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, invoked, "preflight must run host-side before any VM work — no runShellExec")
 }
+
+func stubSharedContainers(t *testing.T, rows ...string) {
+	t.Helper()
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	runShellExec = func(_ string, args ...string) ([]byte, error) {
+		require.Equal(t, []string{"sudo", "nerdctl", "ps", "-a", "--format", "{{json .}}"}, args)
+		return []byte(strings.Join(rows, "\n") + "\n"), nil
+	}
+}
+
+func namedComposeDoc(t *testing.T) composeDoc {
+	t.Helper()
+	doc, err := parseCompose([]byte("services:\n  db:\n    image: alpine:3\n    container_name: shared-db\n  web:\n    image: alpine:3\n    container_name: web-1\n"), "compose.yaml")
+	require.NoError(t, err)
+	return doc
+}
+
+func TestPreflightSharedNameCollision(t *testing.T) {
+	cfg := sharedSyncTestConfig(t, "bubble-mine-0000000000000000")
+	other := `{"Names":"shared-db","Labels":"com.docker.compose.project=bubble-other-1111111111111111"}`
+
+	t.Run("another project's container refuses", func(t *testing.T) {
+		stubSharedContainers(t, other)
+		err := preflightSharedNameCollision(SharedVMName, cfg, namedComposeDoc(t), nil)
+		require.ErrorContains(t, err, `container_name "shared-db"`)
+		require.ErrorContains(t, err, `"bubble-other-1111111111111111"`)
+	})
+	t.Run("a stray container refuses", func(t *testing.T) {
+		stubSharedContainers(t, `{"Names":"web-1","Labels":""}`)
+		err := preflightSharedNameCollision(SharedVMName, cfg, namedComposeDoc(t), nil)
+		require.ErrorContains(t, err, `container_name "web-1"`)
+		require.ErrorContains(t, err, "not part of any compose stack")
+	})
+	t.Run("this project's own container is fine", func(t *testing.T) {
+		stubSharedContainers(t, `{"Names":"shared-db","Labels":"com.docker.compose.project=`+composeProjectNameFor(cfg.Name)+`"}`)
+		require.NoError(t, preflightSharedNameCollision(SharedVMName, cfg, namedComposeDoc(t), nil))
+	})
+	t.Run("a service that is not started is ignored", func(t *testing.T) {
+		stubSharedContainers(t, other)
+		require.NoError(t, preflightSharedNameCollision(SharedVMName, cfg, namedComposeDoc(t), []string{"web"}))
+	})
+	t.Run("no container_name asks nothing", func(t *testing.T) {
+		orig := runShellExec
+		t.Cleanup(func() { runShellExec = orig })
+		runShellExec = func(string, ...string) ([]byte, error) { t.Fatal("no container listing needed"); return nil, nil }
+		doc, err := parseCompose([]byte("services:\n  db:\n    image: alpine:3\n"), "compose.yaml")
+		require.NoError(t, err)
+		require.NoError(t, preflightSharedNameCollision(SharedVMName, cfg, doc, nil))
+	})
+}
