@@ -386,6 +386,10 @@ dependencies and unexported work. Host changes are not copied in, and sandbox-on
 running its command, and discards sandbox changes you have not exported. Pass your usual
 `--preset`, `-f` and `--shared` flags.
 
+If the host project is on a different commit than when the workspace was copied, the next
+`bubble shell`, `bubble run` or `bubble compose up` prints a note on stderr and continues.
+Uncommitted host changes are not detected.
+
 **One-time copy.** If no completed copy is recorded for a workspace — the sandbox was
 created by an older bubble, or the last copy was interrupted — the next entry copies the
 project in again and says so on stderr first. It refuses while this project has a live

@@ -97,6 +97,14 @@ func TestIntegration_WorkspacePersistence(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(filepath.Join(proj, hostLateFile), []byte("added on the host between sessions\n"), 0o644))
 
+	const movedNote = "was copied from host commit"
+	require.NotContains(t, firstOut, movedNote)
+	commit := exec.Command("git", "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+		"commit", "-q", "--allow-empty", "-m", "host moved on")
+	commit.Dir = proj
+	commitOut, err := commit.CombinedOutput()
+	require.NoError(t, err, string(commitOut))
+
 	resumeCmd, resumeWant := okSignal("PERSISTRESUME")
 	hostKeepCmd, hostKeepWant := okSignal("PERSISTHOSTKEEP")
 	noReimposeCmd, noReimposeWant := okSignal("PERSISTNOREIMPOSE")
@@ -107,6 +115,8 @@ func TestIntegration_WorkspacePersistence(t *testing.T) {
 		"test ! -e " + hostLateFile + " && " + noReimposeCmd,
 	}, "\n"))
 
+	require.Contains(t, secondOut, movedNote,
+		"resuming a workspace copied from an older host commit must say so; captured output:\n%s", secondOut)
 	require.Contains(t, secondOut, resumeWant,
 		"a file created inside session one must still be there in session two — re-entry must not re-sync over the workspace; captured output:\n%s", secondOut)
 	require.Contains(t, secondOut, hostKeepWant,

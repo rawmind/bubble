@@ -11,6 +11,8 @@ All notable changes to bubble are documented here. The format follows
 - **The sandbox workspace persists between sessions.** `bubble shell`, `bubble run`
   and `bubble compose up` copy the host project in on first use only, then resume the
   workspace. A sandbox created by an older bubble gets one more copy on its next entry, announced on stderr.
+- Resuming a workspace prints a note when the host project has moved to another commit since
+  the workspace was copied.
 - **`bubble run` no longer copies the host project in every time.** Scripts that rely on it
   to pick up host changes must pass the new `--sync` flag, which discards unexported
   sandbox changes and refuses while a session, compose stack or export is live.

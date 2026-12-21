@@ -2273,4 +2273,61 @@ func TestWorkspaceMarker_CopyLifecycleInARealShell(t *testing.T) {
 	copying := filepath.Join(home, workspaceSentinelDirName, cfg.Name+workspaceCopyingSuffix)
 	require.NoError(t, os.WriteFile(copying, nil, 0o644))
 	requireState(true, false)
+
+	commit := strings.Repeat("a", 40)
+	got, err := recordedWorkspaceCommit(cfg.Name, cfg)
+	require.NoError(t, err)
+	require.Empty(t, got)
+	require.NoError(t, recordWorkspaceCommit(cfg.Name, cfg, commit))
+	got, err = recordedWorkspaceCommit(cfg.Name, cfg)
+	require.NoError(t, err)
+	require.Equal(t, commit, got)
+	require.NoError(t, clearWorkspaceSyncSentinel(cfg.Name, cfg))
+	got, err = recordedWorkspaceCommit(cfg.Name, cfg)
+	require.NoError(t, err)
+	require.Empty(t, got, "a new copy must not inherit the previous copy's commit")
+}
+
+func TestEnsureWorkspacePopulated_NotesAMovedHostCommit(t *testing.T) {
+	projectDir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "one"},
+	} {
+		out, err := exec.Command("git", append([]string{"-C", projectDir}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	head, err := hostGitHEAD(projectDir)
+	require.NoError(t, err)
+	older := strings.Repeat("a", 40)
+
+	for name, tc := range map[string]struct {
+		copied string
+		err    error
+		noted  bool
+	}{
+		"same commit":     {copied: head},
+		"moved":           {copied: older, noted: true},
+		"not recorded":    {},
+		"not a commit":    {copied: "\x1b[2Jevil"},
+		"unreadable file": {err: errors.New("boom")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			observed := stubWorkspacePopulateSeams(t, workspacePopulated, true)
+			orig := recordedWorkspaceCommit
+			t.Cleanup(func() { recordedWorkspaceCommit = orig })
+			recordedWorkspaceCommit = func(string, config.Config) (string, error) { return tc.copied, tc.err }
+			cfg := syncWorkspaceTestConfig(t)
+
+			require.NoError(t, ensureWorkspacePopulated(cfg.Name, cfg, projectDir))
+			require.Zero(t, observed.pushCount)
+			if !tc.noted {
+				require.Empty(t, observed.notice.String())
+				return
+			}
+			require.Contains(t, observed.notice.String(), older[:12])
+			require.Contains(t, observed.notice.String(), head[:12])
+			require.Contains(t, observed.notice.String(), "bubble run --sync")
+		})
+	}
 }

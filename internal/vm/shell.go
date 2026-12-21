@@ -354,6 +354,7 @@ func tokenAfterPrefix(out []byte, prefix string) (string, bool) {
 
 const workspaceSentinelDirName = ".bubble-populated"
 const workspaceCopyingSuffix = ".copying"
+const workspaceCommitSuffix = ".commit"
 
 func workspaceDestFor(vmName string, cfg config.Config) (string, error) {
 	guestHome, err := resolveGuestHome(vmName)
@@ -445,7 +446,7 @@ var clearWorkspaceSyncSentinel = func(vmName string, cfg config.Config) error {
 	marker := workspaceSentinelPathFor(guestHome, cfg)
 	script := "mkdir -p " + shellSingleQuote(guestHome+"/"+workspaceSentinelDirName) +
 		" && touch " + shellSingleQuote(marker+workspaceCopyingSuffix) +
-		" && rm -f " + shellSingleQuote(marker)
+		" && rm -f " + shellSingleQuote(marker) + " " + shellSingleQuote(marker+workspaceCommitSuffix)
 	if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
 		return subprocess.WrapExitError("Failed to clear sandbox workspace sync marker", out, err)
 	}
@@ -469,6 +470,48 @@ var workspaceCopyUnfinished = func(vmName string, cfg config.Config) (bool, erro
 		return false, fmt.Errorf("bubble: error: unexpected sandbox workspace copy state %q", token)
 	}
 	return token == "copying", nil
+}
+
+var recordWorkspaceCommit = func(vmName string, cfg config.Config, commit string) error {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return err
+	}
+	path := workspaceSentinelPathFor(guestHome, cfg) + workspaceCommitSuffix
+	script := "echo " + shellSingleQuote(commit) + " > " + shellSingleQuote(path)
+	if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
+		return subprocess.WrapExitError("Failed to record the copied host commit", out, err)
+	}
+	return nil
+}
+
+var recordedWorkspaceCommit = func(vmName string, cfg config.Config) (string, error) {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return "", err
+	}
+	path := shellSingleQuote(workspaceSentinelPathFor(guestHome, cfg) + workspaceCommitSuffix)
+	stdout, stderr, err := runShellOutput(vmName, "sudo", "sh", "-c", "if [ -f "+path+" ]; then head -c 128 "+path+"; fi")
+	if err != nil {
+		return "", subprocess.WrapExitError("Failed to read the copied host commit", stderr, err)
+	}
+	return strings.TrimSpace(string(stdout)), nil
+}
+
+func noteMovedHostCommit(w io.Writer, vmName string, cfg config.Config, projectDir string) {
+	hostHEAD, err := hostGitHEAD(projectDir)
+	if err != nil {
+		return
+	}
+	copied, err := recordedWorkspaceCommit(vmName, cfg)
+	if err != nil {
+		slog.Debug("could not read the copied host commit", "err", err)
+		return
+	}
+	if copied == hostHEAD || !hostHEADPattern.MatchString(copied) {
+		return
+	}
+	fmt.Fprintf(w, "bubble: note: this sandbox's workspace was copied from host commit %.12s, but the host project is now at %.12s. Host changes are not copied in automatically; to start from the current host project, run any command with `bubble run --sync` (with your usual flags), which discards sandbox changes you have not exported.\n", copied, hostHEAD)
 }
 
 func refuseUnfinishedWorkspace(vmName string, cfg config.Config) error {
@@ -509,8 +552,14 @@ func populateWorkspace(vmName string, cfg config.Config, projectDir string) erro
 	if err := clearWorkspaceSyncSentinel(vmName, cfg); err != nil {
 		return err
 	}
+	hostHEAD, headErr := hostGitHEAD(projectDir)
 	if err := syncWorkspace(vmName, cfg, projectDir); err != nil {
 		return err
+	}
+	if headErr == nil {
+		if err := recordWorkspaceCommit(vmName, cfg, hostHEAD); err != nil {
+			slog.Debug("could not record the copied host commit", "err", err)
+		}
 	}
 	return writeWorkspaceSyncSentinel(vmName, cfg)
 }
@@ -571,6 +620,7 @@ func ensureWorkspacePopulated(vmName string, cfg config.Config, projectDir strin
 			return populateUnderWorkspaceLock(vmName, cfg, projectDir, workspaceDest)
 		})
 	}
+	noteMovedHostCommit(workspaceNoticeWriter, vmName, cfg, projectDir)
 	return repairRootOwnedWorkspaceFiles(vmName, cfg, workspaceDest)
 }
 
