@@ -15,8 +15,44 @@ inside the sandbox. Every subcommand â€” `up`, `down`, `logs`, `ps`, `restart` â
 the same path (`internal/cli/compose.go`): resolve the current directory's sandbox
 name, resolve the compose file, resolve which VM to target, ensure that VM exists, then
 dispatch the operation into it. The actual orchestration is a
-`sudo nerdctl compose -p <proj> -f <file> ... up -d` executed in the VM
+`sudo nerdctl compose -p <proj> -f <file> -f <override> ... up -d` executed in the VM
 (`internal/vm/compose.go`).
+
+### What a compose file can use
+
+Every service runs under gVisor (`runsc`) with `no-new-privileges`. bubble adds both through
+an override file and checks after `up` that every running service has gVisor.
+
+`up` checks the workspace copy of the compose file, then runs a root-owned copy of exactly
+those bytes, so the sandboxed agent cannot change the file in between. It refuses:
+
+- **Service settings that are not on the allowed list**, such as `build`, `privileged`,
+  `cap_add`, `devices`, `pid`, `ipc`, `network_mode`, `runtime`, `security_opt`, `sysctls`,
+  `extends`, `volumes_from`, `secrets` and `configs`. They are refused even when set to
+  `false`. The list is `allowedComposeServiceKeys` in `internal/vm/compose_check.go`.
+- **Top-level `include`, `secrets` and `configs`**, volumes with `driver_opts` or a driver
+  other than `local`, custom YAML tags, and files with more than one YAML document.
+- **Paths outside the project**, in bind mounts and `env_file`. They are resolved inside the
+  VM as well, so a symlink cannot lead out of the workspace. This includes `.env`.
+- **Variables (`${VAR}`)** in volumes, `env_file` and `ports`. Compose fills them from a
+  `.env` file the agent can write. Variables still work elsewhere, for example in `image`
+  and `environment`.
+- **Volume entries that can be read two ways:** one-letter volume names, a colon inside a
+  path, control characters, and variables anywhere in an entry.
+- **`..` in a path**, even when the result stays inside the project. A symlink before it can
+  change where it leads.
+- **Explicit YAML tags** such as `!!str`. bubble runs a plain rewritten copy of the file, with
+  anchors and merges written out, so nerdctl reads exactly what was checked.
+- **Labels reserved for the container runtime** and for bubble, such as `containerd.io/...` and
+  `com.docker....`. One of them can make containerd run a program as root in the VM.
+- **Logging** other than `json-file` with `max-size` and `max-file`.
+
+The sandbox's compose file must also be identical to your host's. To run a version the agent
+edited, bring it out with `bubble export` first.
+
+One gap remains: paths are resolved just before the stack starts, so an agent running at that
+moment could swap a directory for a symlink in between. Exit the agent's session before
+running `bubble compose up` if that matters to you.
 
 ### The per-project CNI network and the loopback patch
 

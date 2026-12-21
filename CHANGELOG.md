@@ -25,8 +25,21 @@ All notable changes to bubble are documented here. The format follows
 - The `bubble-handoff` skill uses `--sync`. Reinstall it with `skills/claude/install.sh`: an
   older installed copy would hand off a stale workspace.
 - Several `bubble shell` sessions can now run in one project at the same time.
+- **Compose services run under gVisor** with `no-new-privileges`, like the agent's container.
+  Run `bubble compose down`, then `bubble compose up`, for stacks an older bubble started.
+- **Some compose files stop working.** `bubble compose up` refuses service settings that are
+  not on an allowed list (for example `privileged`, `cap_add`, `devices`, `network_mode`,
+  `extends`, `secrets`), labels reserved for the container runtime, explicit YAML tags,
+  top-level `include`, `secrets` and `configs`, `driver_opts`, and variables in volumes, `env_file` and `ports`. Write those values out.
+- `bubble compose up` refuses one-letter volume names, volume paths that contain a colon,
+  and `..` in volume and `env_file` paths, because nerdctl can read them differently.
+- `bubble compose up` refuses bind mounts and `env_file` paths that a symlink takes outside
+  the workspace.
+- `bubble compose down`, `logs`, `ps` and `restart` work from the stack's containers and no
+  longer read the compose file. `down -v` deletes the volumes the stack created, and never
+  another project's.
 - `bubble compose up` refuses to start when the sandbox's compose file differs from the
-  host's.
+  host's. Its `--no-sync` flag, which would have skipped that check, is gone.
 - `bubble status` shows the workspace state, and `--log` covers every live session.
 
 ## [0.2.0] - 2026-12-16

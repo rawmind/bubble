@@ -64,6 +64,15 @@ var runShellOutput = func(name string, args ...string) (stdout []byte, stderr []
 	return outBuf.Bytes(), errBuf.Bytes(), runErr
 }
 
+var runShellInput = func(name string, stdin []byte, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	slog.Debug("exec", "argv", cmd.Args)
+	return cmd.CombinedOutput()
+}
+
 func buildLimaShellCmd(name string, args ...string) *exec.Cmd {
 	fullArgs := append([]string{"shell", name, "--"}, args...)
 	return exec.Command("limactl", fullArgs...)

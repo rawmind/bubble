@@ -355,20 +355,28 @@ bubble compose restart [service]   # restart one or all services
 
 Per-subcommand flags:
 
-- `up`: `-f, --file <compose file>` (override auto-detection), `--no-sync` (do not
-  populate an empty workspace, and do not compare the sandbox's compose file with the host's).
-- `down`: `-f, --file <compose file>`, `-v, --volumes` (also remove named volumes).
+- `up`: `-f, --file <compose file>` (override auto-detection). The sandbox's compose file
+  must match the host's.
+- `down`: `-f, --file <compose file>`, `-v, --volumes` (also remove the named volumes this
+  stack created, including those of services you have since removed from the file).
 - `logs`: `--file <compose file>`, `-f, --follow` (stream until interrupted),
   `--tail <n>` (trailing lines per service; `0` shows all).
 - `ps`: `--file <compose file>`.
 - `restart`: `--file <compose file>`.
 
+`down`, `logs`, `ps` and `restart` act on the stack's containers and do not read the
+sandbox's compose file, so they keep working if it is changed or broken.
+
 > **`-f` gotcha — read carefully.** On `up` and `down`, `-f` means `--file`
 > (the compose file). On `logs`, `-f` means `--follow`, and `--file` has **no** short
 > form there. Same letter, different meaning per subcommand.
 
-> **Compose files must match.** bubble checks the compose file on your host, but the stack
-> runs the copy in the sandbox workspace. If the two differ, `bubble compose up` refuses to
+> **Services run under gVisor.** Every service gets the `runsc` runtime and
+> `no-new-privileges`, like the agent's own container. Some compose settings are refused; see
+> [what a compose file can use](docs/compose-networking.md#what-a-compose-file-can-use).
+
+> **Compose files must match.** The stack runs the compose file from the sandbox workspace,
+> after checking it. If it differs from your host's copy, `bubble compose up` refuses to
 > start. Make the same edit in both places, bring the sandbox's version out with
 > `bubble export`, or run [`bubble reset`](#bubble-reset).
 
@@ -394,7 +402,7 @@ created by an older bubble, or the last copy was interrupted — the next entry 
 project in again and says so on stderr first. It refuses while this project has a live
 session, a running compose stack or an export in progress. `bubble status` shows this state
 as `populated (will be re-imported from the host on next entry)`.
-After an interrupted copy, `bubble export` and the `--no-sync` commands refuse until
+After an interrupted copy, `bubble export` and `bubble run --no-sync` refuse until
 the next `bubble shell`, `bubble run` or `bubble compose up` has copied the project in again. Sandboxes from an older bubble can still be
 exported first.
 
@@ -403,8 +411,10 @@ locks files between them; the last writer wins. Copies into one workspace never 
 
 **What stays behind.** Anything the agent writes, including tokens and `.env` files, stays
 in the VM until the workspace is re-imported or the sandbox is destroyed. The rest of the
-workspace persists too: a `.env` file or a symlink the agent created is still there when
-`bubble compose up` next runs, and only the compose file itself is compared with the host.
+workspace persists too, so `bubble compose up` treats it as untrusted: it refuses bind mounts
+and `env_file` paths that a symlink takes outside the workspace, and variables in settings
+that decide what a stack mounts or publishes. A `.env` file the agent wrote can still set
+variables elsewhere, such as in `image:` or `environment:`.
 
 ---
 

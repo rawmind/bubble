@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,7 +66,6 @@ type composeDoc struct {
 }
 
 type composeService struct {
-	Build     yaml.Node   `yaml:"build"`
 	Volumes   []yaml.Node `yaml:"volumes"`
 	EnvFile   yaml.Node   `yaml:"env_file"`
 	Ports     []yaml.Node `yaml:"ports"`
@@ -78,142 +78,12 @@ func withinDir(base, target string) bool {
 	return target == base || strings.HasPrefix(target, base+string(os.PathSeparator))
 }
 
-func classifyBindSource(cwd, src string) (bool, string) {
-	if strings.HasPrefix(src, "/") {
-		return true, src + " → absolute path is not inside the synced workspace"
-	}
-	if strings.HasPrefix(src, "~") {
-		return true, src + " → home-relative path is not inside the synced workspace"
-	}
-	if strings.HasPrefix(src, ".") {
-		abs := filepath.Clean(filepath.Join(cwd, src))
-		if !withinDir(cwd, abs) {
-			return true, src + " → escapes the project directory"
-		}
-		if _, err := os.Stat(abs); err != nil {
-			return true, src + " → not in synced workspace"
-		}
-		return false, ""
-	}
-	return false, ""
-}
-
-func classifyVolumeNode(node yaml.Node, cwd string) (bool, string) {
-	switch node.Kind {
-	case yaml.ScalarNode:
-		sep := strings.Index(node.Value, ":")
-		if sep < 0 {
-			return false, ""
-		}
-		return classifyBindSource(cwd, node.Value[:sep])
-	case yaml.MappingNode:
-		var m struct {
-			Type   string `yaml:"type"`
-			Source string `yaml:"source"`
-		}
-		if err := node.Decode(&m); err != nil {
-			return false, ""
-		}
-		if m.Type == "volume" || m.Source == "" {
-			return false, ""
-		}
-		return classifyBindSource(cwd, m.Source)
-	}
-	return false, ""
-}
-
-func envFileEntries(node yaml.Node) []string {
-	switch node.Kind {
-	case yaml.ScalarNode:
-		return []string{node.Value}
-	case yaml.SequenceNode:
-		var entries []string
-		for _, item := range node.Content {
-			switch item.Kind {
-			case yaml.ScalarNode:
-				entries = append(entries, item.Value)
-			case yaml.MappingNode:
-				var m struct {
-					Path string `yaml:"path"`
-				}
-				if err := item.Decode(&m); err == nil && m.Path != "" {
-					entries = append(entries, m.Path)
-				} else {
-					entries = append(entries, "unrecognized env_file entry")
-				}
-			}
-		}
-		return entries
-	}
-	return nil
-}
-
-func classifyEnvFile(cwd, entry string) (bool, string) {
-	if strings.HasPrefix(entry, "~") {
-		return true, entry + " → home-relative path is not inside the synced workspace"
-	}
-	abs := entry
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Clean(filepath.Join(cwd, entry))
-	} else {
-		return true, entry + " → absolute path is not inside the synced workspace"
-	}
-	if !withinDir(cwd, abs) {
-		return true, entry + " → escapes the project directory"
-	}
-	if _, err := os.Stat(abs); err != nil {
-		return true, entry + " → not found"
-	}
-	return false, ""
-}
-
 func runComposePreflight(cwd, composeFilePath string) error {
 	data, err := os.ReadFile(composeFilePath)
 	if err != nil {
 		return fmt.Errorf("bubble: error: could not read compose file %q: %w", composeFilePath, err)
 	}
-
-	var doc composeDoc
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("bubble: error: could not parse compose file %q: %w", composeFilePath, err)
-	}
-
-	names := make([]string, 0, len(doc.Services))
-	for name := range doc.Services {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	var offenders []string
-	for _, name := range names {
-		svc := doc.Services[name]
-		if svc.Build.Kind != 0 {
-			offenders = append(offenders, fmt.Sprintf("service %q uses build: (unsupported — image-based services only)", name))
-		}
-		for _, vol := range svc.Volumes {
-			if offends, detail := classifyVolumeNode(vol, cwd); offends {
-				offenders = append(offenders, fmt.Sprintf("service %q volumes %s", name, detail))
-			}
-		}
-		for _, entry := range envFileEntries(svc.EnvFile) {
-			if offends, detail := classifyEnvFile(cwd, entry); offends {
-				offenders = append(offenders, fmt.Sprintf("service %q env_file %s", name, detail))
-			}
-		}
-	}
-
-	if len(offenders) == 0 {
-		return nil
-	}
-
-	var b strings.Builder
-	b.WriteString("bubble: error: this compose file cannot run in the sandbox. Fix these before retrying:\n")
-	for _, line := range offenders {
-		fmt.Fprintf(&b, "  • %s\n", line)
-	}
-	b.WriteString("  (prefer named volumes over relative bind mounts — relative binds are VM-ephemeral)\n")
-	b.WriteString("→ fix compose file and retry")
-	return fmt.Errorf("%s", b.String())
+	return checkComposeDocument(data, cwd, true, composeFilePath)
 }
 
 func RunComposePreflight(cwd, composeFilePath string) error {
@@ -230,16 +100,11 @@ func ValidateComposeServices(composeFilePath string, requested []string) error {
 		return fmt.Errorf("bubble: error: could not read compose file %q: %w", composeFilePath, err)
 	}
 
-	var doc composeDoc
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("bubble: error: could not parse compose file %q: %w", composeFilePath, err)
+	doc, err := parseCompose(data, composeFilePath)
+	if err != nil {
+		return err
 	}
-
-	names := make([]string, 0, len(doc.Services))
-	for name := range doc.Services {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := sortedKeys(doc.Services)
 
 	for _, req := range requested {
 		if _, ok := doc.Services[req]; !ok {
@@ -339,17 +204,7 @@ func hostPortFromNode(node yaml.Node) (int, bool) {
 	return 0, false
 }
 
-func desiredHostPorts(composeFilePath string, services []string) ([]int, error) {
-	data, err := os.ReadFile(composeFilePath)
-	if err != nil {
-		return nil, err
-	}
-
-	var doc composeDoc
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, err
-	}
-
+func desiredHostPorts(doc composeDoc, services []string) []int {
 	var closure map[string]bool
 	if len(services) > 0 {
 		closure = startClosure(doc, services)
@@ -371,7 +226,7 @@ func desiredHostPorts(composeFilePath string, services []string) ([]int, error) 
 		}
 	}
 	sort.Ints(ports)
-	return ports, nil
+	return ports
 }
 
 func composeProjectFromLabels(labels string) string {
@@ -429,9 +284,9 @@ func parseRunningHostPorts(psJSON string) (map[int]string, error) {
 	return result, nil
 }
 
-func preflightSharedPortCollision(vmName string, cfg config.Config, composeFilePath string, services []string) error {
-	desired, err := desiredHostPorts(composeFilePath, services)
-	if err != nil || len(desired) == 0 {
+func preflightSharedPortCollision(vmName string, cfg config.Config, doc composeDoc, services []string) error {
+	desired := desiredHostPorts(doc, services)
+	if len(desired) == 0 {
 		return nil
 	}
 
@@ -472,7 +327,7 @@ func countStarted(out []byte) int {
 		if !strings.Contains(lower, "container") || strings.Contains(lower, "network") || strings.Contains(lower, "volume") {
 			continue
 		}
-		if !containsAny(line, "Creating", "Created", "Starting", "Started", "Running") {
+		if !containsAny(line, "Creating", "Re-creating", "Created", "Starting", "Started", "Running") {
 			continue
 		}
 		fields := strings.Fields(line)
@@ -484,68 +339,6 @@ func countStarted(out []byte) int {
 		}
 	}
 	return len(seen)
-}
-
-func declaredNetworkKeys(composeFileData []byte) ([]string, error) {
-	var doc composeDoc
-	if err := yaml.Unmarshal(composeFileData, &doc); err != nil {
-		return nil, err
-	}
-	keys := make([]string, 0, len(doc.Networks))
-	for k := range doc.Networks {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys, nil
-}
-
-func composeNetworkOverrideYAML(networkKeys []string, netName string) ([]byte, error) {
-	nets := make(map[string]map[string]any, len(networkKeys))
-	for _, k := range networkKeys {
-		nets[k] = map[string]any{"name": netName, "external": true}
-	}
-	return yaml.Marshal(map[string]any{"networks": nets})
-}
-
-func stageComposeNetworkOverride(vmName, proj string, override []byte) (string, error) {
-	tmp, err := os.CreateTemp("", "bubble-compose-override-*.yaml")
-	if err != nil {
-		return "", fmt.Errorf("bubble: error: could not stage compose network override: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-
-	if _, err := tmp.Write(override); err != nil {
-		tmp.Close()
-		return "", fmt.Errorf("bubble: error: could not stage compose network override: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return "", fmt.Errorf("bubble: error: could not stage compose network override: %w", err)
-	}
-
-	dst := "/tmp/bubble-compose-override-" + proj + ".yaml"
-	if out, err := runCopy(tmp.Name(), vmName+":"+dst); err != nil {
-		return "", subprocess.WrapExitError("Failed to copy compose network override into VM", out, err)
-	}
-	return dst, nil
-}
-
-func composeUpNetworkOverride(vmName, proj, netName, hostComposeFile string) (string, error) {
-	data, err := os.ReadFile(hostComposeFile)
-	if err != nil {
-		return "", nil
-	}
-	keys, err := declaredNetworkKeys(data)
-	if err != nil {
-		return "", nil
-	}
-	if len(keys) == 0 {
-		return "", nil
-	}
-	override, err := composeNetworkOverrideYAML(keys, netName)
-	if err != nil {
-		return "", fmt.Errorf("bubble: error: could not build compose network override: %w", err)
-	}
-	return stageComposeNetworkOverride(vmName, proj, override)
 }
 
 func composeVMPaths(vmName string, cfg config.Config, vmRelComposeFile string) (proj, vmWorkspace, vmFile string, err error) {
@@ -594,46 +387,80 @@ var readWorkspaceFile = func(vmName, vmFile string, limit int) ([]byte, error) {
 	return out, nil
 }
 
-var checkComposeDrift = guardAgainstComposeDrift
+var loadComposeFile = readComposeFile
 
-func guardAgainstComposeDrift(vmName string, cfg config.Config, projectDir, vmRelComposeFile string) error {
+func readComposeFile(vmName string, cfg config.Config, projectDir, vmRelComposeFile string) ([]byte, error) {
+	_, _, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+	if err != nil {
+		return nil, err
+	}
 	hostFile := filepath.Join(projectDir, vmRelComposeFile)
 	hostData, err := os.ReadFile(hostFile)
 	if err != nil {
-		return fmt.Errorf("bubble: error: could not read compose file %q: %w", hostFile, err)
-	}
-	_, _, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
-	if err != nil {
-		return err
+		return nil, fmt.Errorf("bubble: error: could not read compose file %q: %w", hostFile, err)
 	}
 	vmData, err := readWorkspaceFile(vmName, vmFile, len(hostData)+1)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !bytes.Equal(hostData, vmData) {
-		return fmt.Errorf("bubble: error: %s differs between the host project and the sandbox workspace (%s) — bubble checks the host file but the stack runs the sandbox copy, so it will not start one it has not checked. Make the two files match: bring the sandbox's version out with `bubble export`, make the same edit inside `bubble shell`, or run `bubble reset` to re-import the host project (reset discards unexported sandbox changes)", vmRelComposeFile, vmFile)
+		return nil, fmt.Errorf("bubble: error: %s differs between the host project and the sandbox workspace (%s) — the stack runs the sandbox copy, so bubble will not start one that differs from yours. Make the two files match: bring the sandbox's version out with `bubble export`, make the same edit inside `bubble shell`, or run `bubble reset` to re-import the host project (reset discards unexported sandbox changes)", vmRelComposeFile, vmFile)
 	}
-	return nil
+	return vmData, nil
 }
 
-func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+const composeMaxReplacements = 100
+
+var composeNameInUse = regexp.MustCompile(`is already used by ID \\*"([0-9a-f]+)`)
+
+func runComposeUp(vmName string, args []string) ([]byte, error) {
+	var all []byte
+	replaced := map[string]bool{}
+	for {
+		out, err := runShellExec(vmName, args...)
+		all = append(all, out...)
+		holder := composeNameInUse.FindSubmatch(out)
+		if err == nil || holder == nil || replaced[string(holder[1])] || len(replaced) == composeMaxReplacements {
+			return all, err
+		}
+		replaced[string(holder[1])] = true
+	}
+}
+
+func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
 
-	if !noSync {
-		if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
-			return err
-		}
-		if err := checkComposeDrift(vmName, cfg, projectDir, vmRelComposeFile); err != nil {
-			return err
-		}
-	} else if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
+	if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
+		return err
+	}
+
+	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+	if err != nil {
+		return err
+	}
+	data, err := loadComposeFile(vmName, cfg, projectDir, vmRelComposeFile)
+	if err != nil {
+		return err
+	}
+	data, err = rewriteCompose(data, vmFile)
+	if err != nil {
+		return err
+	}
+	if err := checkComposeDocument(data, vmWorkspace, false, vmFile); err != nil {
+		return err
+	}
+	doc, err := parseCompose(data, vmFile)
+	if err != nil {
+		return err
+	}
+	if err := refuseEscapingPaths(vmName, vmWorkspace, vmFile, composeWorkspacePaths(doc)); err != nil {
 		return err
 	}
 
 	if cfg.IsShared(vmName) {
-		if err := preflightSharedPortCollision(vmName, cfg, filepath.Join(projectDir, vmRelComposeFile), services); err != nil {
+		if err := preflightSharedPortCollision(vmName, cfg, doc, services); err != nil {
 			return err
 		}
 	}
@@ -646,25 +473,21 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 		return err
 	}
 
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+	override, err := composeOverride(doc, netName)
 	if err != nil {
 		return err
 	}
-
-	composeArgs := []string{"sudo", "nerdctl", "compose", "-p", proj, "-f", vmFile}
-
-	overridePath, err := composeUpNetworkOverride(vmName, proj, netName, filepath.Join(projectDir, vmRelComposeFile))
+	stagedFile, stagedOverride, cleanup, err := stageComposeFiles(vmName, proj, data, override)
 	if err != nil {
 		return err
 	}
-	if overridePath != "" {
-		composeArgs = append(composeArgs, "-f", overridePath)
-	}
+	defer cleanup()
 
+	composeArgs := []string{"sudo", "nerdctl", "compose", "-p", proj, "-f", stagedFile, "-f", stagedOverride}
 	composeArgs = append(composeArgs, "--project-directory", vmWorkspace, "up", "-d")
 	composeArgs = append(composeArgs, services...)
 
-	out, cerr := runShellExec(vmName, composeArgs...)
+	out, cerr := runComposeUp(vmName, composeArgs)
 	if lf, lerr := openTruncLog(cfg.ComposeLogPath()); lerr == nil {
 		_, _ = lf.Write(out)
 		_ = lf.Close()
@@ -676,19 +499,34 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 		return subprocess.WrapExitError(fmt.Sprintf("Failed to bring compose stack up (see %s)", cfg.ComposeLogPath()), out, cerr)
 	}
 
+	if err := verifyServicesSandboxed(vmName, proj); err != nil {
+		return err
+	}
+
 	fmt.Fprintf(os.Stdout, "→ network %s ready\n", netName)
 	fmt.Fprintf(os.Stdout, "✓ started %d services (see %s)\n", countStarted(out), cfg.ComposeLogPath())
 	return nil
 }
 
-func ComposeDown(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, dropVolumes bool) error {
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+func ComposeDown(vmName string, cfg config.Config, _, _ string, dropVolumes bool) error {
+	proj := composeProjectNameFor(cfg.Name)
+	services, err := composeStackServices(vmName, proj)
 	if err != nil {
 		return err
 	}
+	var volumes []string
+	if dropVolumes {
+		if volumes, err = composeStackVolumes(vmName, proj); err != nil {
+			return err
+		}
+	}
+	argv, cleanup, err := stageComposeStack(vmName, cfg, services, volumes, true)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 
-	argv := []string{"sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "down"}
+	argv = append(argv, "down")
 	if dropVolumes {
 		argv = append(argv, "-v")
 	}
@@ -706,14 +544,21 @@ func ComposeDown(vmName string, cfg config.Config, projectDir, vmRelComposeFile 
 	return nil
 }
 
-func ComposeLogs(vmName string, cfg config.Config, vmRelComposeFile, service string, follow bool, tail int) error {
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+func ComposeLogs(vmName string, cfg config.Config, _, service string, follow bool, tail int) error {
+	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
 	if err != nil {
 		return err
 	}
+	if err := requireComposeService(services, service); err != nil {
+		return err
+	}
+	argv, cleanup, err := stageComposeStack(vmName, cfg, services, nil, false)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 
-	argv := []string{"sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "logs"}
+	argv = append(argv, "logs")
 	if follow {
 		argv = append(argv, "-f")
 	}
@@ -733,26 +578,37 @@ func ComposeLogs(vmName string, cfg config.Config, vmRelComposeFile, service str
 	return classifyComposeExit("Failed to read compose logs", cerr)
 }
 
-func ComposePs(vmName string, cfg config.Config, vmRelComposeFile string) error {
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+func ComposePs(vmName string, cfg config.Config, _ string) error {
+	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
 	if err != nil {
 		return err
 	}
+	argv, cleanup, err := stageComposeStack(vmName, cfg, services, nil, false)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 
-	out, cerr := runShellExec(vmName, "sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "ps")
+	out, cerr := runShellExec(vmName, append(argv, "ps")...)
 	_, _ = os.Stdout.Write(out)
 	return classifyComposeExit("Failed to list compose services", cerr)
 }
 
-func ComposeRestart(vmName string, cfg config.Config, vmRelComposeFile, service string) error {
-	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+func ComposeRestart(vmName string, cfg config.Config, _, service string) error {
+	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
 	if err != nil {
 		return err
 	}
+	if err := requireComposeService(services, service); err != nil {
+		return err
+	}
+	argv, cleanup, err := stageComposeStack(vmName, cfg, services, nil, service == "")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 
-	argv := []string{"sudo", "nerdctl", "compose",
-		"-p", proj, "-f", vmFile, "--project-directory", vmWorkspace, "restart"}
+	argv = append(argv, "restart")
 	if service != "" {
 		argv = append(argv, service)
 	}

@@ -252,7 +252,6 @@ func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 	t.Cleanup(func() {
 		checkPreflight, newConfig, ensureVMObserving, composeUp = origPreflight, origNewConfig, origEnsure, origUp
 		composeFileFlag = ""
-		composeUpNoSync = false
 	})
 
 	t.Setenv("HOME", t.TempDir())
@@ -266,17 +265,14 @@ func TestComposeUp_ExplicitFileRecordedAndThreaded(t *testing.T) {
 	ensureVMObserving = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	var capturedRel string
-	var capturedNoSync bool
-	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
 		capturedRel = vmRelComposeFile
-		capturedNoSync = noSync
 		return nil
 	}
 
 	_, err := execRoot(t, []string{"compose", "up", "--file", "compose.yml"})
 	require.NoError(t, err)
 	require.Equal(t, "compose.yml", capturedRel, "the explicit -f file must be threaded through as the VM-relative compose file")
-	require.False(t, capturedNoSync)
 }
 
 func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
@@ -284,7 +280,6 @@ func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
 	t.Cleanup(func() {
 		checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
 		composeFileFlag = ""
-		composeUpNoSync = false
 	})
 
 	t.Setenv("HOME", t.TempDir())
@@ -299,7 +294,7 @@ func TestComposeUp_ServicesThreadedAndArityAccepted(t *testing.T) {
 	composeValidateServices = func(composeFilePath string, requested []string) error { return nil }
 
 	var capturedServices []string
-	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
 		capturedServices = services
 		return nil
 	}
@@ -314,7 +309,6 @@ func TestComposeUp_NoServicesThreadsEmpty(t *testing.T) {
 	t.Cleanup(func() {
 		checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
 		composeFileFlag = ""
-		composeUpNoSync = false
 	})
 
 	t.Setenv("HOME", t.TempDir())
@@ -329,7 +323,7 @@ func TestComposeUp_NoServicesThreadsEmpty(t *testing.T) {
 	composeValidateServices = func(composeFilePath string, requested []string) error { return nil }
 
 	var capturedServices []string
-	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
 		capturedServices = services
 		return nil
 	}
@@ -344,7 +338,6 @@ func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
 	t.Cleanup(func() {
 		checkPreflight, newConfig, ensureVMObserving, composeUp, composeValidateServices = origPreflight, origNewConfig, origEnsure, origUp, origValidate
 		composeFileFlag = ""
-		composeUpNoSync = false
 	})
 
 	t.Setenv("HOME", t.TempDir())
@@ -362,7 +355,7 @@ func TestComposeUp_UnknownServiceSkipsAllVMWork(t *testing.T) {
 		t.Fatal("ensureVMObserving must not be called when a service name fails validation")
 		return nil
 	}
-	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
 		t.Fatal("composeUp must not be called when a service name fails validation")
 		return nil
 	}
@@ -377,7 +370,6 @@ func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
 	t.Cleanup(func() {
 		checkPreflight, newConfig, ensureVMObserving, composeUp = origPreflight, origNewConfig, origEnsure, origUp
 		composeFileFlag = ""
-		composeUpNoSync = false
 	})
 
 	t.Setenv("HOME", t.TempDir())
@@ -392,7 +384,7 @@ func TestComposeUp_FailingPreflightSkipsAllVMWork(t *testing.T) {
 		t.Fatal("ensureVMObserving must not be called when the compose preflight fails")
 		return nil
 	}
-	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+	composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
 		t.Fatal("composeUp must not be called when the compose preflight fails")
 		return nil
 	}
@@ -443,7 +435,7 @@ func TestCompose_SharedBindingRoutesEverySubcommand(t *testing.T) {
 				ensureVMName = name
 				return nil
 			}
-			composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+			composeUp = func(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
 				seamVMName = vmName
 				return nil
 			}
