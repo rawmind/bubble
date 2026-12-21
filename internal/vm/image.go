@@ -3,6 +3,7 @@ package vm
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -220,6 +221,22 @@ func fa02Hint(baseTag string, out []byte) string {
 		"Until then, `bubble shell -f <file>` without --preset still works.", baseTag)
 }
 
+var runInImage = func(vmName, tag string, args ...string) (stdout, stderr []byte, err error) {
+	return runShellOutput(vmName, append([]string{"sudo", "nerdctl", "run", "--rm", tag}, args...)...)
+}
+
+func sandboxUserID(vmName, tag, flag, kind, user string) (string, error) {
+	stdout, stderr, err := runInImage(vmName, tag, "id", flag, user)
+	if err != nil {
+		return "", subprocess.WrapExitError("Failed to discover sandbox user "+kind, append(stdout, stderr...), err)
+	}
+	id := strings.TrimSpace(string(stdout))
+	if !isDigitsOnly(id) {
+		return "", fmt.Errorf("bubble: error: could not read the sandbox user %s from the new image, got %q (messages: %q); run the command again", kind, id, strings.TrimSpace(string(stderr)))
+	}
+	return id, nil
+}
+
 func buildImage(name string, cfg config.Config) error {
 	if cfg.IsShared(name) {
 		if err := preset.ValidateSandboxName(cfg.Name); err != nil {
@@ -295,17 +312,14 @@ func buildImage(name string, cfg config.Config) error {
 		}
 	}
 
-	uidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", tag, "id", "-u", cfg.ContainerdUser)
+	uid, err := sandboxUserID(name, tag, "-u", "UID", cfg.ContainerdUser)
 	if err != nil {
-		return subprocess.WrapExitError("Failed to discover sandbox user UID", uidOut, err)
+		return err
 	}
-	gidOut, err := runShellExec(name, "sudo", "nerdctl", "run", "--rm", tag, "id", "-g", cfg.ContainerdUser)
+	gid, err := sandboxUserID(name, tag, "-g", "GID", cfg.ContainerdUser)
 	if err != nil {
-		return subprocess.WrapExitError("Failed to discover sandbox user GID", gidOut, err)
+		return err
 	}
-
-	uid := strings.TrimSpace(string(uidOut))
-	gid := strings.TrimSpace(string(gidOut))
 	if err := os.MkdirAll(filepath.Dir(cfg.RunUserIDsCachePath()), 0o755); err != nil {
 		return fmt.Errorf("bubble: error: could not write sandbox user UID/GID cache: %w", err)
 	}
@@ -394,6 +408,10 @@ func imageMarkerIsCurrent(vmName string, cfg config.Config) (bool, error) {
 		return false, err
 	}
 
+	if _, _, err := readRunUserIDs(cfg); errors.Is(err, errMalformedUserIDs) {
+		return false, nil
+	}
+
 	src, err := imageSourceFor(vmName, cfg)
 	if err != nil {
 		return false, err
@@ -401,6 +419,8 @@ func imageMarkerIsCurrent(vmName string, cfg config.Config) (bool, error) {
 
 	return markerLine(data, markerLineHash) == src.Hash(cfg), nil
 }
+
+var errMalformedUserIDs = errors.New("malformed cached sandbox user UID/GID")
 
 func readRunUserIDs(cfg config.Config) (uid, gid string, err error) {
 	data, err := os.ReadFile(cfg.RunUserIDsCachePath())
@@ -411,7 +431,7 @@ func readRunUserIDs(cfg config.Config) (uid, gid string, err error) {
 	trimmed := strings.TrimSpace(string(data))
 	parts := strings.Split(trimmed, ":")
 	if len(parts) != 2 || !isDigitsOnly(parts[0]) || !isDigitsOnly(parts[1]) {
-		return "", "", fmt.Errorf("bubble: error: malformed cached sandbox user UID/GID %q", trimmed)
+		return "", "", fmt.Errorf("bubble: error: %w %q; run `bubble shell` to rebuild the image", errMalformedUserIDs, trimmed)
 	}
 
 	return parts[0], parts[1], nil
