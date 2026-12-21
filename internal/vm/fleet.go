@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"sort"
 	"strings"
 
@@ -22,7 +21,7 @@ type FleetVM struct {
 }
 
 var runListAll = func() ([]byte, error) {
-	return exec.Command("limactl", "list", "--json").Output()
+	return queryLima("list", "--json")
 }
 
 func ListBubbleInstances() ([]FleetVM, error) {

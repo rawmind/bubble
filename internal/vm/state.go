@@ -80,7 +80,7 @@ func WarnLegacyOutputMount(name string, cfg config.Config) {
 }
 
 var runList = func(name string) ([]byte, error) {
-	return exec.Command("limactl", "list", name, "--json").Output()
+	return queryLima("list", name, "--json")
 }
 
 func InstanceExists(name string) (bool, error) {

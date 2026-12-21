@@ -1,17 +1,28 @@
 package preflight
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
+	"time"
 
 	"bubble/internal/subprocess"
 )
 
 var lookPath = exec.LookPath
+var versionTimeout = 30 * time.Second
 
 var runVersion = func(path string) ([]byte, error) {
-	return exec.Command(path, "--version").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), versionTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("limactl did not answer within %s", versionTimeout)
+	}
+	return out, err
 }
 
 func Check() error {

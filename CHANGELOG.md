@@ -41,6 +41,10 @@ All notable changes to bubble are documented here. The format follows
 - `bubble compose up` refuses to start when the sandbox's compose file differs from the
   host's. Its `--no-sync` flag, which would have skipped that check, is gone.
 - `bubble status` shows the workspace state, and `--log` covers every live session.
+- bubble no longer waits without an end when Lima or the sandbox VM stops answering. If the VM does
+  not answer at the start of a command, bubble says so after 15 seconds, gives up after a minute, and
+  prints how to restart the VM and keep the workspace. Later steps end after 8 minutes. Waiting for another command that sets up the shared VM is announced
+  and ends after an hour.
 - Two `bubble run` commands started at almost the same time no longer both use the workspace, and
   `bubble reset` or `bubble run --sync` no longer replaces the files of a session that is still
   opening. A shell opened during such a copy waits for it.

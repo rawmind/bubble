@@ -16,6 +16,8 @@ const workspaceLockFileName = "workspace.lock"
 
 var workspaceLockTimeout = 2 * time.Minute
 var workspaceLockPoll = 200 * time.Millisecond
+var sharedLockTimeout = time.Hour
+var sharedLockNotice = 2 * time.Second
 
 func acquireSharedLock() (release func(), err error) {
 	base, err := config.BaseDir()
@@ -33,9 +35,27 @@ func acquireSharedLock() (release func(), err error) {
 		return nil, fmt.Errorf("bubble: error: could not open shared sandbox lock file %q: %w", lockPath, err)
 	}
 
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("bubble: error: could not acquire shared sandbox lock %q: %w", lockPath, err)
+	started := time.Now()
+	announced := false
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, fmt.Errorf("bubble: error: could not acquire shared sandbox lock %q: %w", lockPath, err)
+		}
+		waited := time.Since(started)
+		if waited > sharedLockTimeout {
+			f.Close()
+			return nil, fmt.Errorf("bubble: error: another bubble command has been setting up the shared VM for more than %s (lock held on %q). If it is stuck, stop it and run this again", sharedLockTimeout, lockPath)
+		}
+		if !announced && waited > sharedLockNotice {
+			announced = true
+			fmt.Fprintln(warnSink, "bubble: waiting for another bubble command that is setting up the shared VM (Ctrl-C to stop waiting)...")
+		}
+		time.Sleep(workspaceLockPoll)
 	}
 
 	return func() {

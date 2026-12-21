@@ -104,7 +104,11 @@ a read-only tail of the VM console and this project's container logs.`,
 		var composeServices []vm.ContainerRow
 
 		if inst.State == "running" {
-			if ok, provErr := isProvisioned(vmName); provErr == nil {
+			ok, provErr := isProvisioned(vmName)
+			if errors.Is(provErr, vm.ErrVMNotAnswering) {
+				return provErr
+			}
+			if provErr == nil {
 				provisioned = yesNo(ok)
 			}
 			if ok, markerErr := imageMarkerCur(vmName, cfg); markerErr == nil {

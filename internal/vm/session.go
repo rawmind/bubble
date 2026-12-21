@@ -11,7 +11,7 @@ import (
 var ErrSharedDestroyNeedsConfirmation = errors.New("bubble: error: destroying the shared VM requires confirmation")
 
 func ListLiveSessions(vmName string) ([]string, error) {
-	out, err := runShellExec(vmName, "sudo", "nerdctl", "ps", "--filter", "label=bubble.session", "--format", "{{.Label \"bubble.session\"}}")
+	out, err := answerFromVM(vmName, "sudo", "nerdctl", "ps", "--filter", "label=bubble.session", "--format", "{{.Label \"bubble.session\"}}")
 	if err != nil {
 		return nil, subprocess.WrapExitError("Failed to list live shared sessions", out, err)
 	}
