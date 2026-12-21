@@ -3,6 +3,8 @@ package vm
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -10,7 +12,36 @@ import (
 	"time"
 )
 
-const defaultSubprocessTimeout = 8 * time.Minute
+var (
+	defaultSubprocessTimeout = 8 * time.Minute
+	limaQueryTimeout         = 30 * time.Second
+	limaStartGrace           = 15 * time.Minute
+	vmAnswerTimeout          = time.Minute
+	vmAnswerNotice           = 15 * time.Second
+	outputWaitDelay          = 2 * time.Second
+)
+
+type noAnswerError struct{ limit time.Duration }
+
+func (e *noAnswerError) Error() string {
+	return fmt.Sprintf("did not finish within %s, so bubble stopped waiting; it may still be running in the VM", e.limit)
+}
+
+func boundedCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = outputWaitDelay
+	return cmd
+}
+
+func explainTimeout(ctx context.Context, limit time.Duration, err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &noAnswerError{limit: limit}
+	}
+	return err
+}
 
 var setupSink io.Writer
 
@@ -29,48 +60,81 @@ func runStreaming(cmd *exec.Cmd, sink io.Writer) ([]byte, error) {
 var runCreate = func(name string, yamlDoc []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "limactl", "create", "-y", "--name="+name, "-")
+	cmd := boundedCommand(ctx, "limactl", "create", "-y", "--name="+name, "-")
 	cmd.Stdin = bytes.NewReader(yamlDoc)
 	slog.Debug("exec", "argv", cmd.Args)
-	return runStreaming(cmd, setupSink)
+	out, err := runStreaming(cmd, setupSink)
+	return out, explainTimeout(ctx, defaultSubprocessTimeout, err)
 }
 
 var runStart = func(name string, timeout string) ([]byte, error) {
-	cmd := exec.Command("limactl", "start", "--timeout", timeout, name)
+	limaLimit, err := time.ParseDuration(timeout)
+	if err != nil {
+		return nil, err
+	}
+	limit := limaLimit + limaStartGrace
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := boundedCommand(ctx, "limactl", "start", "--timeout", timeout, name)
 	slog.Debug("exec", "argv", cmd.Args)
-	return runStreaming(cmd, setupSink)
+	out, err := runStreaming(cmd, setupSink)
+	return out, explainTimeout(ctx, limit, err)
+}
+
+var probeVM = func(name string, args ...string) ([]byte, error) {
+	return shellWithin(vmAnswerTimeout, name, args...)
+}
+
+func answerFromVM(name string, args ...string) ([]byte, error) {
+	out, err := probeVM(name, args...)
+	var silent *noAnswerError
+	if errors.As(err, &silent) {
+		return out, fmt.Errorf("%w (%s, waited %s). %s", ErrVMNotAnswering, name, silent.limit, stuckVMHelp(name))
+	}
+	return out, err
+}
+
+func queryLima(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limaQueryTimeout)
+	defer cancel()
+	out, err := boundedCommand(ctx, "limactl", args...).Output()
+	return out, explainTimeout(ctx, limaQueryTimeout, err)
 }
 
 var runShellExec = func(name string, args ...string) ([]byte, error) {
-	slog.Debug("exec", "argv", append([]string{"limactl", "shell", name, "--"}, args...))
-	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
+	return shellWithin(defaultSubprocessTimeout, name, args...)
+}
+
+func shellWithin(limit time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	fullArgs := append([]string{"shell", name, "--"}, args...)
-	cmd := exec.CommandContext(ctx, "limactl", fullArgs...)
+	cmd := boundedCommand(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
 	slog.Debug("exec", "argv", cmd.Args)
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	return out, explainTimeout(ctx, limit, err)
 }
 
 var runShellOutput = func(name string, args ...string) (stdout []byte, stderr []byte, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
 	fullArgs := append([]string{"shell", name, "--"}, args...)
-	cmd := exec.CommandContext(ctx, "limactl", fullArgs...)
+	cmd := boundedCommand(ctx, "limactl", fullArgs...)
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 	slog.Debug("exec", "argv", cmd.Args)
 	runErr := cmd.Run()
-	return outBuf.Bytes(), errBuf.Bytes(), runErr
+	return outBuf.Bytes(), errBuf.Bytes(), explainTimeout(ctx, defaultSubprocessTimeout, runErr)
 }
 
 var runShellInput = func(name string, stdin []byte, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
+	cmd := boundedCommand(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	slog.Debug("exec", "argv", cmd.Args)
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	return out, explainTimeout(ctx, defaultSubprocessTimeout, err)
 }
 
 func buildLimaShellCmd(name string, args ...string) *exec.Cmd {
@@ -90,25 +154,28 @@ var runShellStream = func(name string, args ...string) error {
 var runCopy = func(src, dst string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "limactl", "copy", src, dst)
+	cmd := boundedCommand(ctx, "limactl", "copy", src, dst)
 	slog.Debug("exec", "argv", cmd.Args)
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	return out, explainTimeout(ctx, defaultSubprocessTimeout, err)
 }
 
 var runRsyncPush = func(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "rsync", args...)
+	cmd := boundedCommand(ctx, "rsync", args...)
 	slog.Debug("exec", "argv", cmd.Args)
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	return out, explainTimeout(ctx, defaultSubprocessTimeout, err)
 }
 
 var runStop = func(name string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "limactl", "stop", "--force", name)
+	cmd := boundedCommand(ctx, "limactl", "stop", "--force", name)
 	slog.Debug("exec", "argv", cmd.Args)
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	return out, explainTimeout(ctx, defaultSubprocessTimeout, err)
 }
 
 func stopBestEffort(name string) {
@@ -120,7 +187,8 @@ func stopBestEffort(name string) {
 var runDestroy = func(name string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "limactl", "delete", "--force", name)
+	cmd := boundedCommand(ctx, "limactl", "delete", "--force", name)
 	slog.Debug("exec", "argv", cmd.Args)
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	return out, explainTimeout(ctx, defaultSubprocessTimeout, err)
 }

@@ -121,8 +121,8 @@ func TestEnsure_UnexpectedStateReturnsErrorBeforeAnySubprocessCall(t *testing.T)
 	cfg := ensureTestConfig(t)
 	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "unexpected VM state")
-	require.Contains(t, err.Error(), "Broken")
+	require.Contains(t, err.Error(), "as broken")
+	require.Contains(t, err.Error(), "limactl stop --force")
 }
 
 func TestEnsure_StoppedCallsStartOnlyNotCreate(t *testing.T) {
@@ -592,8 +592,8 @@ func TestEnsureExisting_UnexpectedStateReturnsUnexpectedStateError(t *testing.T)
 	cfg := ensureTestConfig(t)
 	err := EnsureExisting("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "unexpected VM state")
-	require.Contains(t, err.Error(), "Broken")
+	require.Contains(t, err.Error(), "as broken")
+	require.Contains(t, err.Error(), "limactl stop --force")
 }
 
 func TestEnsureExisting_StoppedCallsStartOnlyWithResumeTimeout(t *testing.T) {

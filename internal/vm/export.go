@@ -140,7 +140,7 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 var runExportContainer = func(name string, args ...string) ([]byte, []byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
+	cmd := boundedCommand(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
 	patch := &cappedBuffer{limit: maxPatchBytes}
 	var diag bytes.Buffer
 	cmd.Stdout = patch
@@ -149,7 +149,7 @@ var runExportContainer = func(name string, args ...string) ([]byte, []byte, erro
 	if patch.exceeded {
 		return nil, diag.Bytes(), fmt.Errorf("bubble: error: exported patch exceeds %d bytes; refusing to buffer it", maxPatchBytes)
 	}
-	return patch.buf.Bytes(), diag.Bytes(), err
+	return patch.buf.Bytes(), diag.Bytes(), explainTimeout(ctx, defaultSubprocessTimeout, err)
 }
 
 func writePatchFile(path string, data []byte) error {

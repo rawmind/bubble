@@ -415,6 +415,13 @@ like `bubble run` does. Files in the workspace stay. Sessions
 cannot be detached: Ctrl-P Ctrl-Q goes to the program in the sandbox. A `SIGKILL` can leave the container running;
 `bubble status` then shows "Own session live: yes".
 
+**A VM that stops answering.** If the VM does not answer at the start of a command,
+bubble gives up after about a minute and prints what to do. If trying again does not help, run
+`limactl stop --force <vm>`, then run bubble again. This ends everything running in that VM (in the
+shared VM, for every project). Saved workspace files stay, but files written in the last seconds may
+be lost. A step that gets stuck later, such as a build or a copy, ends after 8 minutes. If a session that is already open freezes,
+close its terminal first. Do not use `bubble destroy` for this: it deletes the workspace.
+
 **Concurrent shells.** Several `bubble shell` sessions can share one workspace. Nothing
 locks files between them; the last writer wins. Copies into one workspace never overlap.
 

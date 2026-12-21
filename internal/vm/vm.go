@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"bubble/internal/config"
 	"bubble/internal/subprocess"
@@ -31,7 +32,20 @@ func openTruncLog(path string) (*os.File, error) {
 	return f, nil
 }
 
+var ErrVMNotAnswering = errors.New("the sandbox VM does not answer")
+
+func stuckVMHelp(name string) string {
+	scope := "everything running in it, including open sessions"
+	if name == SharedVMName {
+		scope = "everything running in it, for every project that uses the shared VM"
+	}
+	return fmt.Sprintf("If it is only busy, or the Mac just woke up, try again first. To restart it, run `limactl stop --force %s`, then run bubble again. That ends %s. Saved workspace files and the agent login stay, but files written in the last seconds may be lost", name, scope)
+}
+
 func unexpectedStateError(name, status string) error {
+	if status == "Broken" {
+		return fmt.Errorf("bubble: error: Lima reports sandbox VM %q as broken. `limactl list %s` shows the reason; a timeout there means the VM is stuck. %s", name, name, stuckVMHelp(name))
+	}
 	return fmt.Errorf("bubble: error: unexpected VM state %q for sandbox %q — inspect manually with `limactl list %s --json`", status, name, name)
 }
 
@@ -46,7 +60,15 @@ func noAutoCreateError(name string) error {
 const sentinelCheckScript = `if [ -f "` + guestSentinelPath + `" ]; then echo present; else echo absent; fi`
 
 func checkSentinel(name string) (bool, error) {
-	out, err := runShellExec(name, "sh", "-c", sentinelCheckScript)
+	sink, after, limit := warnSink, vmAnswerNotice, vmAnswerTimeout
+	notice := time.AfterFunc(after, func() {
+		fmt.Fprintf(sink, "bubble: sandbox VM %s has not answered for %s, still waiting (up to %s)...\n", name, after, limit)
+	})
+	out, err := answerFromVM(name, "sh", "-c", sentinelCheckScript)
+	notice.Stop()
+	if errors.Is(err, ErrVMNotAnswering) {
+		return false, fmt.Errorf("bubble: error: %w", err)
+	}
 	if err != nil {
 		return false, subprocess.WrapExitError("Failed to check sandbox setup status", out, err)
 	}

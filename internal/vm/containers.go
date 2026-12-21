@@ -37,7 +37,7 @@ func labelValue(labels, key string) string {
 }
 
 func ListBubbleContainers(vmName string) ([]ContainerRow, error) {
-	out, err := runShellExec(vmName, "sudo", "nerdctl", "ps", "--format", "{{json .}}")
+	out, err := answerFromVM(vmName, "sudo", "nerdctl", "ps", "--format", "{{json .}}")
 	if err != nil {
 		return nil, subprocess.WrapExitError("Failed to list containers", out, err)
 	}
