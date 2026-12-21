@@ -194,7 +194,7 @@ func ensureLoopbackPatched(vmName, networkName string) error {
 		return err
 	}
 
-	raw, err := runShellExec(vmName, "sudo", "cat", conflistPath)
+	raw, err := readFromVM(vmName, "sudo", "cat", conflistPath)
 	if err != nil {
 		return subprocess.WrapExitError("Failed to read network conflist", raw, err)
 	}

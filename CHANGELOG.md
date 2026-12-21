@@ -48,6 +48,9 @@ All notable changes to bubble are documented here. The format follows
 - When Lima gets stuck while it starts a VM, bubble no longer waits for up to an hour. If the
   start takes longer than a minute, bubble asks the VM itself, and goes on once the VM has been ready
   for 30 seconds.
+- Log lines from the sandbox VM are no longer read as part of its answers when bubble checks the VM's
+  setup, live sessions and networks. A stray line could make a command fail or make
+  `bubble destroy --shared` refuse.
 - A stray log line during an image build no longer ends up in the saved sandbox user ID, which made
   every later start fail with "malformed cached sandbox user UID/GID". A sandbox that already has this
   problem repairs itself: the next `bubble shell` or `bubble run` rebuilds its image.
