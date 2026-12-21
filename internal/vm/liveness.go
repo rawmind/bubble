@@ -58,11 +58,11 @@ func composeStackRunningFor(vmName string, cfg config.Config) (bool, error) {
 }
 
 func liveExportForProject(vmName string, cfg config.Config) (bool, error) {
-	out, err := runShellExec(vmName, "sudo", "nerdctl", "ps", "--filter", "label="+exportLabelKey+"="+cfg.Name, "--format", "{{.ID}}")
+	stdout, stderr, err := runShellOutput(vmName, "sudo", "nerdctl", "ps", "--filter", "label="+exportLabelKey+"="+cfg.Name, "--format", "{{.ID}}")
 	if err != nil {
-		return false, subprocess.WrapExitError("Failed to list running exports", out, err)
+		return false, subprocess.WrapExitError("Failed to list running exports", stderr, err)
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(string(stdout), "\n") {
 		if strings.TrimSpace(line) != "" {
 			return true, nil
 		}

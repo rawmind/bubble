@@ -2269,4 +2269,8 @@ func TestWorkspaceMarker_CopyLifecycleInARealShell(t *testing.T) {
 	require.ErrorContains(t, refuseUnfinishedWorkspace(cfg.Name, cfg), "did not finish")
 	require.NoError(t, writeWorkspaceSyncSentinel(cfg.Name, cfg))
 	requireState(true, false)
+
+	copying := filepath.Join(home, workspaceSentinelDirName, cfg.Name+workspaceCopyingSuffix)
+	require.NoError(t, os.WriteFile(copying, nil, 0o644))
+	requireState(true, false)
 }

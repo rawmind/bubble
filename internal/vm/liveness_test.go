@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -197,6 +198,7 @@ func TestLiveSessionForProject_MatchesLabelByteForByte(t *testing.T) {
 }
 
 func TestGuardAgainstLiveCatchUpClobber_RemediatesForEntryNotReset(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	cfg := config.Config{Name: "bubble-testshell-0000000000000000"}
 
 	stubResetProjectContainers(t, nil, nil)
@@ -309,4 +311,36 @@ func TestPopulateWorkspace_InterruptedCopyLeavesNoStaleMarker(t *testing.T) {
 
 	require.Error(t, populateWorkspace(cfg.Name, cfg, t.TempDir()))
 	require.False(t, marked, "a half-copied workspace must not read as complete")
+}
+
+func TestPopulateWorkspace_FailureBeforeCopyingKeepsTheMarker(t *testing.T) {
+	stageFakeLimaSSHConfig(t, "bubble-testshell-0000000000000000")
+	cfg := syncWorkspaceTestConfig(t)
+	stubResetVMCalls(t)
+	clearWorkspaceSyncSentinel = func(string, config.Config) error {
+		t.Fatal("an untouched workspace must not be marked unfinished")
+		return nil
+	}
+	require.NoError(t, os.Remove(cfg.RunUserIDsCachePath()))
+
+	require.ErrorContains(t, populateWorkspace(cfg.Name, cfg, t.TempDir()), "UID/GID")
+}
+
+func TestLiveExportForProject_IgnoresStderr(t *testing.T) {
+	orig := runShellOutput
+	t.Cleanup(func() { runShellOutput = orig })
+	stdout := ""
+	runShellOutput = func(string, ...string) ([]byte, []byte, error) {
+		return []byte(stdout), []byte("level=warning msg=noise\n"), nil
+	}
+	cfg := syncWorkspaceTestConfig(t)
+
+	live, err := liveExportForProject(cfg.Name, cfg)
+	require.NoError(t, err)
+	require.False(t, live)
+
+	stdout = "abc123\n"
+	live, err = liveExportForProject(cfg.Name, cfg)
+	require.NoError(t, err)
+	require.True(t, live)
 }

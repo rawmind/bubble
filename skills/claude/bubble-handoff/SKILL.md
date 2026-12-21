@@ -108,7 +108,8 @@ The selection goes into the brief's acceptance criteria verbatim, with the `DEPS
 2. Keep only the `MISSING:` tools that a selected check or its `DEPS` command needs. Version mismatches (`ok:` with a different version than needed) matter only when the repo pins a version the sandbox cannot reach: Go downloads its pinned toolchain itself; other languages need a preset that installs that version.
 3. For each missing tool, propose the preset the helper names. It prefers, in order, a project preset (project root or `.bubble/`), a user preset (`~/.bubble/`, `~/.config/bubble/presets/`), then a bundled template from `@SKILL_DIR@/presets/`. Read the file and show the user what it installs and from where; a project preset is code from the repo, so say which file it is. Nothing fits: write a new preset file under `~/.config/bubble/presets/` (or the project's `.bubble/` if the user wants it shared with the repo) following the same format (see the bubble README, "Tool presets": home-relative paths only, `install` runs as the run user with passwordless sudo, `verify` must exit 0) and show it in full. Installing at the start of each run instead does not work: containers are recreated per run, so only the workspace and preset mounts persist.
 4. Approved: `$H rebuild <S> --add-preset <absolute path> [...]` (approval 0, with Bash `run_in_background`; image builds take minutes). It re-probes; repeat until no selected check is missing a tool. Every later run keeps the added presets automatically.
-5. A check that still cannot run (missing service, a `RISK`): tell the user, and either drop it from the brief or note in the brief why it is expected to fail.
+5. A selected check needs a `SERVICE`: a fresh run copies the project in, which bubble refuses while the compose stack is running. Write and finish the brief first (step 2). Then ask the user to run, with their usual flags, `bubble compose down` if the stack is up, `bubble run --sync -- true` (this discards unexported sandbox work), and `bubble compose up`. Start the run with `$H run <S> <n> --no-sync`; the brief is already in the sandbox. If the brief or the repo changes, repeat these commands first.
+6. A check that still cannot run (missing service, a `RISK`): tell the user, and either drop it from the brief or note in the brief why it is expected to fail.
 
 ## 2. Write the brief
 
@@ -116,7 +117,7 @@ Write `.handoff/TASK.md` with the Write tool, self-contained, since the sandboxe
 
 - Goal, and why.
 - Relevant files, entry points and existing patterns to follow.
-- Acceptance criteria: exactly the checks the user chose in step 1a, as commands, preceded by the `DEPS` install command. For any check expected to fail in the sandbox (step 1b.5), say so, so the agent reports it instead of hacking around it. Tell the agent to report, in the result file, each command it ran with its exit code.
+- Acceptance criteria: exactly the checks the user chose in step 1a, as commands, preceded by the `DEPS` install command. For any check expected to fail in the sandbox (step 1b.6), say so, so the agent reports it instead of hacking around it. Tell the agent to report, in the result file, each command it ran with its exit code.
 - Constraints:
   - Do not commit, amend, rebase or stash; leave every change uncommitted in the working tree.
   - Do not create result files that `.gitignore` matches: ignored files are silently left out of the patch.

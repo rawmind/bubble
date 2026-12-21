@@ -457,8 +457,8 @@ var workspaceCopyUnfinished = func(vmName string, cfg config.Config) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	quoted := shellSingleQuote(workspaceSentinelPathFor(guestHome, cfg) + workspaceCopyingSuffix)
-	script := "if [ -e " + quoted + " ]; then echo '" + workspaceMarkerTokenPrefix + " copying'; else echo '" +
+	marker := workspaceSentinelPathFor(guestHome, cfg)
+	script := "if [ -e " + shellSingleQuote(marker+workspaceCopyingSuffix) + " ] && [ ! -f " + shellSingleQuote(marker) + " ]; then echo '" + workspaceMarkerTokenPrefix + " copying'; else echo '" +
 		workspaceMarkerTokenPrefix + " idle'; fi"
 	stdout, stderr, err := runShellOutput(vmName, "sudo", "sh", "-c", script)
 	if err != nil {
@@ -477,7 +477,7 @@ func refuseUnfinishedWorkspace(vmName string, cfg config.Config) error {
 		return err
 	}
 	if unfinished {
-		return errors.New("bubble: error: the last copy of the host project into the sandbox workspace did not finish, so files are missing from it — run `bubble shell` to copy the project in again, then re-run")
+		return errors.New("bubble: error: the last copy of the host project into the sandbox workspace did not finish, so files may be missing from it — run `bubble shell`, or `bubble run` without --no-sync, to copy the project in again, then re-run")
 	}
 	return nil
 }
@@ -491,7 +491,21 @@ func reimportWorkspace(vmName string, cfg config.Config, projectDir string) erro
 	})
 }
 
+func checkCopyPrerequisites(vmName string, cfg config.Config, projectDir string) error {
+	if _, err := readBubbleIgnore(projectDir); err != nil {
+		return err
+	}
+	if _, _, err := readRunUserIDs(cfg); err != nil {
+		return err
+	}
+	_, err := stageSSHConfig(cfg, vmName)
+	return err
+}
+
 func populateWorkspace(vmName string, cfg config.Config, projectDir string) error {
+	if err := checkCopyPrerequisites(vmName, cfg, projectDir); err != nil {
+		return err
+	}
 	if err := clearWorkspaceSyncSentinel(vmName, cfg); err != nil {
 		return err
 	}

@@ -392,7 +392,7 @@ project in again and says so on stderr first. It refuses while this project has 
 session, a running compose stack or an export in progress. `bubble status` shows this state
 as `populated (will be re-imported from the host on next entry)`.
 After an interrupted copy, `bubble export` and the `--no-sync` commands refuse until
-`bubble shell` has copied the project in again. Sandboxes from an older bubble can still be
+the next `bubble shell`, `bubble run` or `bubble compose up` has copied the project in again. Sandboxes from an older bubble can still be
 exported first.
 
 **Concurrent shells.** Several `bubble shell` sessions can share one workspace. Nothing
