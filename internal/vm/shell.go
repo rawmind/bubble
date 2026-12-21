@@ -804,13 +804,15 @@ var probeNetworkReachable = func(vmName string, cfg config.Config, networkName s
 	return networkProbeChecklistError(networkName, failures)
 }
 
+const runRefusal = "bubble: error: another bubble session, run or reset is already using this directory's sandbox workspace — wait for it to finish or exit it first"
+
 func guardAgainstConcurrentRun(vmName string, cfg config.Config) error {
 	live, err := liveSessionForProject(vmName, cfg)
 	if err != nil {
 		return err
 	}
 	if live {
-		return fmt.Errorf("bubble: error: a bubble session or run is already live in this directory — concurrent runs would share one workspace with no locking; wait for it to finish or exit it first. If nothing should be running, a killed run may have left its container behind: list it with `limactl shell %s -- sudo nerdctl ps --filter label=bubble.session=%s`", vmName, cfg.Name)
+		return fmt.Errorf("bubble: error: a bubble session or run is already live in this directory, and a run needs the workspace to itself — wait for it to finish or exit it first. If nothing should be running, a killed run may have left its container behind: list it with `limactl shell %s -- sudo nerdctl ps --filter label=bubble.session=%s`", vmName, cfg.Name)
 	}
 	return nil
 }
@@ -819,6 +821,12 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
+
+	session, err := joinSession(cfg, workspaceNoticeWriter)
+	if err != nil {
+		return err
+	}
+	defer session.release()
 
 	if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
 		return err
@@ -883,7 +891,22 @@ func RunCommand(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
+	session, err := acquireExclusiveSession(cfg)
+	if errors.Is(err, errWorkspaceInUse) {
+		return errors.New(runRefusal)
+	}
+	if err != nil {
+		return err
+	}
+	defer session.release()
+
 	if err := prepareRunWorkspace(vmName, cfg, projectDir, mode); err != nil {
+		return err
+	}
+
+	if err := session.share(); errors.Is(err, errWorkspaceInUse) {
+		return errors.New(runRefusal)
+	} else if err != nil {
 		return err
 	}
 

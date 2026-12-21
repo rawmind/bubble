@@ -279,8 +279,8 @@ echo input | bubble run -- cat
 - `--sync` copies the host project in first and **discards sandbox changes you have not
   exported**. It refuses while this project has a live session, a running compose stack or
   an export in progress. `--no-sync` never copies, even on first use.
-- Only one session or run per project directory at a time: `run` refuses to start while
-  another shell or run is live there.
+- `run` refuses to start while another shell or run is live or starting in the same project
+  directory. You can still open a `bubble shell` next to a run that has started.
 - With `--shared`, the shared-VM binding is recorded before the command runs, so a failing
   command does not leave the project unbound.
 - Interrupting `bubble run` (`SIGINT`/`SIGTERM`/`SIGHUP`) removes its container in the VM and
