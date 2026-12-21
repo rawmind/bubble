@@ -85,7 +85,7 @@ func IsProvisioned(name string) (bool, error) {
 }
 
 func SessionContainerLogs(vmName, sessionLabel string) ([]byte, error) {
-	idOut, err := runShellExec(vmName, "sudo", "nerdctl", "ps", "--filter", "label=bubble.session="+sessionLabel, "--format", "{{.ID}}")
+	idOut, err := readFromVM(vmName, "sudo", "nerdctl", "ps", "--filter", "label=bubble.session="+sessionLabel, "--format", "{{.ID}}")
 	if err != nil {
 		return nil, subprocess.WrapExitError("Failed to find live session container", idOut, err)
 	}

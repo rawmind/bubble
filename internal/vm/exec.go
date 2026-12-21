@@ -99,7 +99,28 @@ var runStart = func(name string, timeout string) ([]byte, error) {
 }
 
 var probeVM = func(name string, args ...string) ([]byte, error) {
-	return shellWithin(vmAnswerTimeout, name, args...)
+	return readWithin(vmAnswerTimeout, name, args...)
+}
+
+var readFromVM = func(name string, args ...string) ([]byte, error) {
+	return readWithin(defaultSubprocessTimeout, name, args...)
+}
+
+func readWithin(limit time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := boundedCommand(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	slog.Debug("exec", "argv", cmd.Args)
+	if err := explainTimeout(ctx, limit, cmd.Run()); err != nil {
+		return append(stdout.Bytes(), stderr.Bytes()...), err
+	}
+	if stderr.Len() > 0 {
+		slog.Debug("messages next to an answer from the VM", "argv", cmd.Args, "stderr", stderr.String())
+	}
+	return stdout.Bytes(), nil
 }
 
 func answerFromVM(name string, args ...string) ([]byte, error) {
