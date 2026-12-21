@@ -37,7 +37,7 @@ All notable changes to bubble are documented here. The format follows
   longer read the compose file. `down -v` deletes the volumes the stack created, and never
   another project's.
 - `bubble compose up` refuses to start when the sandbox's compose file differs from the
-  host's.
+  host's. Its `--no-sync` flag, which would have skipped that check, is gone.
 - `bubble status` shows the workspace state, and `--log` covers every live session.
 
 ## [0.2.0] - 2026-12-16

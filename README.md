@@ -355,8 +355,8 @@ bubble compose restart [service]   # restart one or all services
 
 Per-subcommand flags:
 
-- `up`: `-f, --file <compose file>` (override auto-detection), `--no-sync` (do not
-  populate an empty workspace, and do not compare the sandbox's compose file with the host's).
+- `up`: `-f, --file <compose file>` (override auto-detection). The sandbox's compose file
+  must match the host's.
 - `down`: `-f, --file <compose file>`, `-v, --volumes` (also remove the named volumes this
   stack created, including those of services you have since removed from the file).
 - `logs`: `--file <compose file>`, `-f, --follow` (stream until interrupted),
@@ -402,7 +402,7 @@ created by an older bubble, or the last copy was interrupted — the next entry 
 project in again and says so on stderr first. It refuses while this project has a live
 session, a running compose stack or an export in progress. `bubble status` shows this state
 as `populated (will be re-imported from the host on next entry)`.
-After an interrupted copy, `bubble export` and the `--no-sync` commands refuse until
+After an interrupted copy, `bubble export` and `bubble run --no-sync` refuse until
 the next `bubble shell`, `bubble run` or `bubble compose up` has copied the project in again. Sandboxes from an older bubble can still be
 exported first.
 

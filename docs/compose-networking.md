@@ -43,8 +43,8 @@ those bytes, so the sandboxed agent cannot change the file in between. It refuse
   `com.docker....`. One of them can make containerd run a program as root in the VM.
 - **Logging** other than `json-file` with `max-size` and `max-file`.
 
-`--no-sync` skips only the comparison with your host's compose file. All of these checks
-still apply.
+The sandbox's compose file must also be identical to your host's. To run a version the agent
+edited, bring it out with `bubble export` first.
 
 One gap remains: paths are resolved just before the stack starts, so an agent running at that
 moment could swap a directory for a symlink in between. Exit the agent's session before

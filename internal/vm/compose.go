@@ -387,24 +387,12 @@ var readWorkspaceFile = func(vmName, vmFile string, limit int) ([]byte, error) {
 	return out, nil
 }
 
-const composeMaxBytes = 1 << 20
-
 var loadComposeFile = readComposeFile
 
-func readComposeFile(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, matchHost bool) ([]byte, error) {
+func readComposeFile(vmName string, cfg config.Config, projectDir, vmRelComposeFile string) ([]byte, error) {
 	_, _, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
 	if err != nil {
 		return nil, err
-	}
-	if !matchHost {
-		data, err := readWorkspaceFile(vmName, vmFile, composeMaxBytes+1)
-		if err != nil {
-			return nil, err
-		}
-		if len(data) > composeMaxBytes {
-			return nil, fmt.Errorf("bubble: error: compose file %s is larger than %d bytes", vmFile, composeMaxBytes)
-		}
-		return data, nil
 	}
 	hostFile := filepath.Join(projectDir, vmRelComposeFile)
 	hostData, err := os.ReadFile(hostFile)
@@ -439,16 +427,12 @@ func runComposeUp(vmName string, args []string) ([]byte, error) {
 	}
 }
 
-func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
+func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, services []string) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
 
-	if !noSync {
-		if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
-			return err
-		}
-	} else if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
+	if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
 		return err
 	}
 
@@ -456,7 +440,7 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	if err != nil {
 		return err
 	}
-	data, err := loadComposeFile(vmName, cfg, projectDir, vmRelComposeFile, !noSync)
+	data, err := loadComposeFile(vmName, cfg, projectDir, vmRelComposeFile)
 	if err != nil {
 		return err
 	}

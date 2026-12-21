@@ -196,7 +196,7 @@ func TestComposeUp_RunsTheCheckedFileOrNothing(t *testing.T) {
 			var order, args []string
 			runShellExec = composeFakeExec(t, &order, &args, nil, nil)
 			stubComposeRsyncPush(t, cfg.Name, &order)
-			loadComposeFile = func(string, config.Config, string, string, bool) ([]byte, error) { return []byte(tc.body), nil }
+			loadComposeFile = func(string, config.Config, string, string) ([]byte, error) { return []byte(tc.body), nil }
 			var staged string
 			cleaned := false
 			stageComposeFiles = func(_, _ string, compose, _ []byte) (string, string, func(), error) {
@@ -207,7 +207,7 @@ func TestComposeUp_RunsTheCheckedFileOrNothing(t *testing.T) {
 				tc.arrange()
 			}
 
-			err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", false, nil)
+			err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", nil)
 			if tc.want == "" {
 				require.NoError(t, err)
 				require.YAMLEq(t, tc.body, staged)
@@ -265,16 +265,6 @@ func TestCheckWorkspacePaths(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
-}
-
-func TestReadWorkspaceFile_LimitForUncomparedFile(t *testing.T) {
-	origOutput, origRead := runShellOutput, readWorkspaceFile
-	t.Cleanup(func() { runShellOutput, readWorkspaceFile = origOutput, origRead })
-	runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte("/home/testuser\n"), nil, nil }
-	readWorkspaceFile = func(_, _ string, limit int) ([]byte, error) { return make([]byte, limit), nil }
-	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
-	_, err := readComposeFile(cfg.Name, cfg, t.TempDir(), "compose.yaml", false)
-	require.ErrorContains(t, err, "larger than")
 }
 
 func TestCheckServicesSandboxed(t *testing.T) {

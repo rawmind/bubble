@@ -84,7 +84,7 @@ func stubComposeFiles(t *testing.T) {
 	t.Cleanup(func() {
 		loadComposeFile, refuseEscapingPaths, stageComposeFiles, verifyServicesSandboxed = origLoad, origPaths, origStage, origVerify
 	})
-	loadComposeFile = func(_ string, _ config.Config, projectDir, rel string, _ bool) ([]byte, error) {
+	loadComposeFile = func(_ string, _ config.Config, projectDir, rel string) ([]byte, error) {
 		data, err := os.ReadFile(filepath.Join(projectDir, rel))
 		if errors.Is(err, os.ErrNotExist) {
 			return []byte("services: {web: {image: nginx}}\n"), nil
@@ -123,7 +123,7 @@ func TestComposeUp_PopulatedWorkspaceIsNotRecopied(t *testing.T) {
 	stubComposeRsyncPush(t, cfg.Name, &order)
 	marks := stubComposeWorkspaceState(t, workspacePopulated, true)
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", false, nil))
+	require.NoError(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", nil))
 	require.Equal(t, []string{"image", "net", "compose"}, order)
 	require.Zero(t, *marks)
 }
@@ -137,9 +137,9 @@ func TestComposeUp_DriftStopsBeforeTheStackStarts(t *testing.T) {
 	runShellExec = composeFakeExec(t, &order, &composeArgs, nil, nil)
 	stubComposeRsyncPush(t, cfg.Name, &order)
 	stubComposeWorkspaceState(t, workspacePopulated, true)
-	loadComposeFile = func(string, config.Config, string, string, bool) ([]byte, error) { return nil, errors.New("drift") }
+	loadComposeFile = func(string, config.Config, string, string) ([]byte, error) { return nil, errors.New("drift") }
 
-	require.EqualError(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", false, nil), "drift")
+	require.EqualError(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", nil), "drift")
 	require.Equal(t, []string{"image"}, order)
 }
 
@@ -166,7 +166,7 @@ func TestReadComposeFile_MustMatchTheHost(t *testing.T) {
 				require.Equal(t, "/home/testuser/workspace/compose.yaml", vmFile)
 				return []byte(tc.body), tc.err
 			}
-			data, err := readComposeFile(cfg.Name, cfg, projectDir, "compose.yaml", true)
+			data, err := readComposeFile(cfg.Name, cfg, projectDir, "compose.yaml")
 			if tc.want == "" {
 				require.NoError(t, err)
 				require.Equal(t, tc.body, string(data))
@@ -192,7 +192,7 @@ func TestComposeUp_CallOrderImageSyncNetworkCompose(t *testing.T) {
 
 	stubComposeRsyncPush(t, cfg.Name, &order)
 
-	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil)
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", nil)
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"image", "sync", "net", "compose"}, order,
@@ -214,7 +214,7 @@ func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
 
 	stubComposeRsyncPush(t, cfg.Name, &order)
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil))
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", nil))
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
@@ -243,7 +243,7 @@ func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
 
 	stubComposeRsyncPush(t, cfg.Name, &order)
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, []string{"web", "api"}))
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", []string{"web", "api"}))
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
@@ -255,25 +255,6 @@ func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
 	}
 	require.Equal(t, expected, composeArgs,
 		"named services must be appended as trailing operands after `up -d`, in the given order")
-}
-
-func TestComposeUp_NoSyncSkipsWorkspaceRsync(t *testing.T) {
-	stubComposeFiles(t)
-	stubUnfinishedCopy(t, false)
-	routeShellOutputToShellExec(t)
-	origShell, origCopy := runShellExec, runCopy
-	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
-
-	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
-	projectDir := t.TempDir()
-
-	var order []string
-	var composeArgs []string
-	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte(""), nil)
-	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
-
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", true, nil))
-	require.NotContains(t, order, "sync", "--no-sync must skip the workspace rsync")
 }
 
 func TestComposeUp_WritesComposeLogOnSuccess(t *testing.T) {
@@ -292,7 +273,7 @@ func TestComposeUp_WritesComposeLogOnSuccess(t *testing.T) {
 
 	stubComposeRsyncPush(t, cfg.Name, &order)
 
-	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil))
+	require.NoError(t, ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", nil))
 
 	logged, err := os.ReadFile(cfg.ComposeLogPath())
 	require.NoError(t, err)
@@ -314,13 +295,13 @@ func TestComposeUp_FailureNamesComposeLogPath(t *testing.T) {
 
 	stubComposeRsyncPush(t, cfg.Name, &order)
 
-	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil)
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), cfg.ComposeLogPath(), "an up failure must name the compose.log path")
 }
 
 func TestComposeUp_StaleBridgeDiagnosticNamesDestroy(t *testing.T) {
-	stubUnfinishedCopy(t, false)
+	stubWorkspacePopulateSeams(t, workspaceEmpty, true)
 	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -356,7 +337,7 @@ func TestComposeUp_StaleBridgeDiagnosticNamesDestroy(t *testing.T) {
 
 	stubComposeRsyncPush(t, cfg.Name, nil)
 
-	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil)
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bubble destroy",
 		"a stale-bridge re-up must point the user at bubble destroy (Pitfall 3), never an opaque nerdctl error")
@@ -392,7 +373,7 @@ func staleBridgeFakeExec(t *testing.T) func(string, ...string) ([]byte, error) {
 
 func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 	stubComposeFiles(t)
-	stubUnfinishedCopy(t, false)
+	stubWorkspacePopulateSeams(t, workspaceEmpty, true)
 	routeShellOutputToShellExec(t)
 	t.Run("shared mode names the exact bridge link, never the whole-VM teardown", func(t *testing.T) {
 		origShell, origCopy := runShellExec, runCopy
@@ -402,7 +383,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 		runShellExec = staleBridgeFakeExec(t)
 		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-		err := ComposeUp(SharedVMName, cfg, t.TempDir(), "compose.yaml", true, nil)
+		err := ComposeUp(SharedVMName, cfg, t.TempDir(), "compose.yaml", nil)
 		require.Error(t, err)
 		msg := err.Error()
 		require.Contains(t, msg, "ip link delete "+bridgeInterfaceFor(networkNameFor(cfg.Name)),
@@ -424,7 +405,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 		runShellExec = staleBridgeFakeExec(t)
 		runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-		err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", true, nil)
+		err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", nil)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "bubble destroy",
 			"the per-project stale-bridge remediation must keep naming bubble destroy")
@@ -435,7 +416,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 
 func TestComposeUp_StaleBridgeInComposeOutputIsClassified(t *testing.T) {
 	stubComposeFiles(t)
-	stubUnfinishedCopy(t, false)
+	stubWorkspacePopulateSeams(t, workspaceEmpty, true)
 	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -460,7 +441,7 @@ func TestComposeUp_StaleBridgeInComposeOutputIsClassified(t *testing.T) {
 			return []byte("[{}]"), nil
 		case strings.Contains(joined, "sudo cat"):
 			return []byte(patchedConflist), nil
-		case strings.Contains(joined, "compose"):
+		case strings.Contains(joined, "nerdctl compose"):
 			return cniFatal, fakeExitError(1)
 		default:
 			return nil, nil
@@ -468,7 +449,7 @@ func TestComposeUp_StaleBridgeInComposeOutputIsClassified(t *testing.T) {
 	}
 	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	err := ComposeUp(SharedVMName, cfg, projectDir, "compose.yaml", true, nil)
+	err := ComposeUp(SharedVMName, cfg, projectDir, "compose.yaml", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "ip link delete",
 		"the CNI bridge-address failure surfaces from `nerdctl compose up` (container start), NOT from "+
@@ -478,7 +459,7 @@ func TestComposeUp_StaleBridgeInComposeOutputIsClassified(t *testing.T) {
 }
 
 func TestComposeUp_CleanNetworkEmitsNoStaleBridgeDiagnostic(t *testing.T) {
-	stubUnfinishedCopy(t, false)
+	stubWorkspacePopulateSeams(t, workspaceEmpty, true)
 	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -493,7 +474,7 @@ func TestComposeUp_CleanNetworkEmitsNoStaleBridgeDiagnostic(t *testing.T) {
 
 	stubComposeRsyncPush(t, cfg.Name, &order)
 
-	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", false, nil)
+	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", nil)
 	require.NoError(t, err, "a clean EnsureNetwork success must not surface the stale-bridge diagnostic (no false positive)")
 }
 

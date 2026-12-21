@@ -25,7 +25,6 @@ var composePreflight = vm.RunComposePreflight
 var ensureVMObserving = vm.EnsureForObserver
 
 var composeFileFlag string
-var composeUpNoSync bool
 var composeDownVolumes bool
 var composeLogsFollow bool
 var composeLogsTail int
@@ -81,7 +80,6 @@ var composeRestartCmd = &cobra.Command{
 
 func init() {
 	composeUpCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
-	composeUpCmd.Flags().BoolVar(&composeUpNoSync, "no-sync", false, "do not populate the sandbox workspace from the host or compare its compose file with the host's")
 	composeDownCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
 	composeDownCmd.Flags().BoolVarP(&composeDownVolumes, "volumes", "v", false, "also remove named volumes declared in the compose file")
 	composeLogsCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")
@@ -158,7 +156,7 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return composeUp(vmName, cfg, cwd, relFile, composeUpNoSync, args)
+	return composeUp(vmName, cfg, cwd, relFile, args)
 }
 
 func runComposeDown(cmd *cobra.Command, args []string) error {
