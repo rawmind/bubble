@@ -611,7 +611,7 @@ func guardAgainstComposeDrift(vmName string, cfg config.Config, projectDir, vmRe
 		return err
 	}
 	if !bytes.Equal(hostData, vmData) {
-		return fmt.Errorf("bubble: error: %s differs between the host project and the sandbox workspace (%s) — bubble checks the host file but the stack runs the sandbox copy, so it will not start one it has not checked. Make the two files match: bring the sandbox's version out with `bubble export`, make the same edit inside `bubble shell`, or run any command with `bubble run --sync` (with your usual flags) to re-import the host project (this discards unexported sandbox changes)", vmRelComposeFile, vmFile)
+		return fmt.Errorf("bubble: error: %s differs between the host project and the sandbox workspace (%s) — bubble checks the host file but the stack runs the sandbox copy, so it will not start one it has not checked. Make the two files match: bring the sandbox's version out with `bubble export`, make the same edit inside `bubble shell`, or run `bubble reset` to re-import the host project (reset discards unexported sandbox changes)", vmRelComposeFile, vmFile)
 	}
 	return nil
 }

@@ -289,7 +289,7 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 		}
 		if strings.Contains(string(out), headMismatchMarker) {
 			return fmt.Errorf(
-				"bubble: error: sandbox HEAD has diverged from host HEAD (%s) — either the host has moved on since this sandbox was populated, or the sandbox's own history was rewritten in place by a rebase or an amend. Check out the matching commit on the host before retrying, or run any command with `bubble run --sync` (with your usual flags) to re-import the host project onto the host's current HEAD (WARNING: re-importing discards everything in the sandbox workspace that is not in the host project, including commits and changes made only inside the sandbox — export what you can first if unsure): %s",
+				"bubble: error: sandbox HEAD has diverged from host HEAD (%s) — either the host has moved on since this sandbox was populated, or the sandbox's own history was rewritten in place by a rebase or an amend. Check out the matching commit on the host before retrying, or run `bubble reset` to re-import the host project onto the host's current HEAD (WARNING: reset discards everything in the sandbox workspace that is not in the host project, including commits and changes made only inside the sandbox — export what you can first if unsure): %s",
 				hostHEAD, strings.TrimSpace(string(out)),
 			)
 		}

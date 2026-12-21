@@ -6,6 +6,12 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `bubble reset` clears the sandbox workspace and copies the host project in again. It asks
+  for confirmation unless given `--force` (`-y`), and refuses while a session, compose stack
+  or export for the project is live.
+
 ### Changed
 
 - **The sandbox workspace persists between sessions.** `bubble shell`, `bubble run`

@@ -511,7 +511,7 @@ func noteMovedHostCommit(w io.Writer, vmName string, cfg config.Config, projectD
 	if copied == hostHEAD || !hostHEADPattern.MatchString(copied) {
 		return
 	}
-	fmt.Fprintf(w, "bubble: note: this sandbox's workspace was copied from host commit %.12s, but the host project is now at %.12s. Host changes are not copied in automatically; to start from the current host project, run any command with `bubble run --sync` (with your usual flags), which discards sandbox changes you have not exported.\n", copied, hostHEAD)
+	fmt.Fprintf(w, "bubble: note: this sandbox's workspace was copied from host commit %.12s, but the host project is now at %.12s. Host changes are not copied in automatically; to start from the current host project, run `bubble reset`, which discards sandbox changes you have not exported.\n", copied, hostHEAD)
 }
 
 func refuseUnfinishedWorkspace(vmName string, cfg config.Config) error {

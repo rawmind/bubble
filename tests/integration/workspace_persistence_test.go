@@ -272,6 +272,12 @@ func TestIntegration_ConcurrentShells(t *testing.T) {
 		require.NotContains(t, out, catchUpNoticeFragment,
 			"%s must not have triggered the one-time upgrade population; captured output:\n%s", label, out)
 	}
+
+	blockedOut, blockedErrOut, blockedErr := runBubbleSplit(t, bin, proj, "reset", "--force")
+	require.Error(t, blockedErr,
+		"reset must refuse while a session for this directory is live; stdout:\n%s\nstderr:\n%s", blockedOut, blockedErrOut)
+	require.Contains(t, blockedOut+blockedErrOut, "exit that session first",
+		"the refusal must tell the user to exit the live session; stdout:\n%s\nstderr:\n%s", blockedOut, blockedErrOut)
 }
 
 func TestIntegration_LegacyCatchUpPopulate(t *testing.T) {
@@ -441,4 +447,94 @@ func TestIntegration_SharedWorkspacePersistence(t *testing.T) {
 
 	requireWorkspaceMarker(t, vm.SharedVMName, nameA, true)
 	requireWorkspaceMarker(t, vm.SharedVMName, nameB, true)
+
+	resetOut, resetErr := runBubbleTimeout(t, bin, projA, shellTimeout, "reset", "--force")
+	require.NoError(t, resetErr, "bubble reset --force must succeed for a shared-bound project: %s", resetOut)
+
+	requireWorkspaceMarker(t, vm.SharedVMName, nameA, true)
+	requireWorkspaceMarker(t, vm.SharedVMName, nameB, true)
+
+	goneACmd, goneAWant := okSignal("SHAREDGONEA")
+	afterAOut := enterSharedShell(t, bin, projA, "test ! -e "+fileA+" && "+goneACmd)
+	require.Contains(t, afterAOut, goneAWant,
+		"reset must clear project A's shared-VM workspace; captured output:\n%s", afterAOut)
+
+	untouchedBCmd, untouchedBWant := okSignal("SHAREDUNTOUCHEDB")
+	afterBOut := enterSharedShell(t, bin, projB, "test -f "+fileB+" && "+untouchedBCmd)
+	require.Contains(t, afterBOut, untouchedBWant,
+		"resetting project A must leave project B's workspace untouched; captured output:\n%s", afterBOut)
+	require.NotContains(t, afterBOut, catchUpNoticeFragment,
+		"project B's entry after project A's reset must not re-populate — its marker was never project A's to clear; captured output:\n%s", afterBOut)
+}
+
+func TestIntegration_WorkspaceReset(t *testing.T) {
+	requireRealVM(t)
+
+	bin := buildBinary(t)
+	proj := scratchProject(t)
+
+	name, err := naming.NameWithPostfix(proj)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		out, derr := runBubble(t, bin, proj, "destroy")
+		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
+		_ = os.RemoveAll(cfg.OutputDir())
+		_ = os.RemoveAll(cfg.SandboxDir)
+	})
+
+	const (
+		sandboxOnlyFile = "agent_reset_marker.txt"
+		hostTrackedFile = "README-scratch.txt"
+	)
+
+	createCmd, createWant := okSignal("RESETCREATE")
+	firstOut := enterShell(t, bin, proj,
+		"printf 'written inside the session\\n' > "+sandboxOnlyFile+" && "+createCmd)
+	require.Contains(t, firstOut, createWant,
+		"the first session must create its sandbox-only file; captured output:\n%s", firstOut)
+
+	refuseOut, refuseErrOut, refuseErr := runBubbleSplit(t, bin, proj, "reset")
+	require.Error(t, refuseErr,
+		"a bare reset with no terminal to confirm on must exit non-zero; stdout:\n%s\nstderr:\n%s", refuseOut, refuseErrOut)
+	require.Contains(t, refuseErrOut, "--force",
+		"the refusal must point at the force flag; stderr:\n%s", refuseErrOut)
+
+	survivedCmd, survivedWant := okSignal("RESETSURVIVED")
+	survivedOut := enterShell(t, bin, proj, "test -f "+sandboxOnlyFile+" && "+survivedCmd)
+	require.Contains(t, survivedOut, survivedWant,
+		"the refused reset must have destroyed nothing; captured output:\n%s", survivedOut)
+
+	resetOut, resetErr := runBubbleTimeout(t, bin, proj, shellTimeout, "reset", "--force")
+	require.NoError(t, resetErr, "bubble reset --force must succeed: %s", resetOut)
+
+	requireWorkspaceMarker(t, name, name, true)
+
+	goneCmd, goneWant := okSignal("RESETGONE")
+	hostKeepCmd, hostKeepWant := okSignal("RESETHOSTKEEP")
+	afterCreateCmd, afterCreateWant := okSignal("RESETAFTERCREATE")
+	const postResetFile = "agent_after_reset_marker.txt"
+
+	afterOut := enterShell(t, bin, proj, strings.Join([]string{
+		"test ! -e " + sandboxOnlyFile + " && " + goneCmd,
+		"test -f " + hostTrackedFile + " && " + hostKeepCmd,
+		"printf 'written after the reset\\n' > " + postResetFile + " && " + afterCreateCmd,
+	}, "\n"))
+
+	require.Contains(t, afterOut, goneWant,
+		"reset must clear sandbox-only files so the workspace matches a fresh sync; captured output:\n%s", afterOut)
+	require.Contains(t, afterOut, hostKeepWant,
+		"reset must re-copy the host project, so host-tracked files must be back; captured output:\n%s", afterOut)
+	require.Contains(t, afterOut, afterCreateWant,
+		"the entry after a reset must be able to write into the workspace; captured output:\n%s", afterOut)
+	require.NotContains(t, afterOut, catchUpNoticeFragment,
+		"the entry after a reset must not announce a one-time re-population — the reset already left the workspace marked; captured output:\n%s", afterOut)
+
+	survivesCmd, survivesWant := okSignal("RESETPOSTSURVIVES")
+	thirdOut := enterShell(t, bin, proj, "test -f "+postResetFile+" && "+survivesCmd)
+	require.Contains(t, thirdOut, survivesWant,
+		"a file created after the reset must survive the next entry — an unmarked post-reset workspace is re-imported over; captured output:\n%s", thirdOut)
+	requireWorkspaceMarker(t, name, name, true)
 }
