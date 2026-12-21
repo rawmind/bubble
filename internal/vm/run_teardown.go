@@ -22,20 +22,26 @@ exec "$@"`
 const removeRunScript = `name=$1$2
 mkdir -p ` + stoppedRunsDir + ` && : > ` + stoppedRunsDir + `/"$name" || exit 1
 find ` + stoppedRunsDir + ` -type f -mmin +60 -delete
-pkill -KILL -f -- "[$1]$2"
+gone=0
 for _ in 1 2 3 4 5 6 7 8 9 10; do
+  pkill -KILL -f -- "[$1]$2"
+  stopped=$?
   nerdctl rm -f "$name" >/dev/null 2>&1
-  if names=$(nerdctl ps -a --format '{{.Names}}') && ! printf '%s\n' "$names" | grep -qxF -- "$name"; then
-    exit 0
+  if [ "$stopped" -le 1 ] && names=$(nerdctl ps -a --format '{{.Names}}') && ! printf '%s\n' "$names" | grep -qxF -- "$name"; then
+    gone=$((gone + 1))
+    [ "$gone" -lt 2 ] || exit 0
+  else
+    gone=0
   fi
-  sleep 0.5
+  sleep 0.3
 done
-echo "the container is still listed" >&2
+echo "the container is still listed, or the check failed" >&2
 exit 1`
 
 var (
 	runCleanupTimeout = 30 * time.Second
 	runClientWait     = 2 * time.Second
+	runSignalGrace    = time.Second
 )
 
 var errCleanupAborted = errors.New("stopped by a second signal")
@@ -82,13 +88,18 @@ func waitForRun(cmd *exec.Cmd, sigs <-chan os.Signal, vmName, containerName stri
 	go func() { done <- cmd.Wait() }()
 
 	var interrupt os.Signal
+	var interruptedAt time.Time
 	var runErr error
+	succeeded := false
 	select {
 	case runErr = <-done:
+		succeeded = runErr == nil
 	case interrupt = <-sigs:
+		interruptedAt = time.Now()
 		_ = cmd.Process.Kill()
 		select {
-		case <-done:
+		case err := <-done:
+			succeeded = err == nil
 		case <-time.After(runClientWait):
 		}
 	}
@@ -106,15 +117,23 @@ func waitForRun(cmd *exec.Cmd, sigs <-chan os.Signal, vmName, containerName stri
 		case sig := <-sigs:
 			if interrupt == nil {
 				interrupt = sig
+				interruptedAt = time.Now()
+				continue
+			}
+			if sig == syscall.SIGHUP || time.Since(interruptedAt) < runSignalGrace {
 				continue
 			}
 			cancel()
-			<-cleaned
-			cleanupErr = errCleanupAborted
+			if cleanupErr = <-cleaned; cleanupErr != nil {
+				cleanupErr = errCleanupAborted
+			}
 			waiting = false
 		}
 	}
 
+	if succeeded {
+		interrupt = nil
+	}
 	switch {
 	case interrupt != nil && cleanupErr != nil:
 		return fmt.Errorf("bubble: error: interrupted by %s; %s", interrupt, leftoverRunContainer(vmName, containerName, cleanupErr))

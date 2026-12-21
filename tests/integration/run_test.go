@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"os"
@@ -185,21 +186,27 @@ func TestIntegration_Run(t *testing.T) {
 			return exec.Command("limactl", "shell", "--workdir", "/", name, "--", "sudo", "sh", "-c", script)
 		}
 		pattern := "'--name " + name + "-[r]un-'"
-		freeze := inVM("i=0; until pkill -STOP -f -- " + pattern + "; do i=$((i+1)); [ $i -lt 20000 ] || exit 1; done; echo frozen")
-		var frozen bytes.Buffer
-		freeze.Stdout = &frozen
+		freeze := inVM("echo ready; i=0; until pkill -STOP -f -- " + pattern + "; do i=$((i+1)); [ $i -lt 20000 ] || exit 1; done; pkill -STOP -f -- " + pattern + "; echo frozen")
+		freezeOut, err := freeze.StdoutPipe()
+		require.NoError(t, err)
+		frozen := bufio.NewReader(freezeOut)
 		require.NoError(t, freeze.Start())
-		time.Sleep(2 * time.Second)
+		line, err := frozen.ReadString('\n')
+		require.NoError(t, err)
+		require.Equal(t, "ready\n", line)
 
 		cmd := bubbleRunCmd(bin, proj, "", "--no-sync", "--", "sleep", "600")
 		var errBuf bytes.Buffer
 		cmd.Stderr = &errBuf
+		cmd.WaitDelay = 5 * time.Second
 		require.NoError(t, cmd.Start())
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 
-		require.NoError(t, freeze.Wait(), "the start was never seen in the VM")
-		require.Contains(t, frozen.String(), "frozen")
+		line, err = frozen.ReadString('\n')
+		require.NoError(t, err, "the start was never seen in the VM")
+		require.Equal(t, "frozen\n", line)
+		require.NoError(t, freeze.Wait())
 		require.Empty(t, liveRunContainers(t, name, name), "the start must be frozen before the container exists")
 
 		require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
@@ -215,6 +222,7 @@ func TestIntegration_Run(t *testing.T) {
 		require.Contains(t, string(out), "resumed")
 		time.Sleep(6 * time.Second)
 		require.Empty(t, liveRunContainers(t, name, name), "the container started after bubble run said it was removed")
+		require.Contains(t, errBuf.String(), "was removed")
 	})
 
 	t.Run("sandbox work survives a run and is replaced by --sync", func(t *testing.T) {

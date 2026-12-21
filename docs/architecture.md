@@ -289,7 +289,9 @@ A run's container is named, and `bubble run` removes it when it exits, including
 the command it started in the VM, so bubble first leaves a marker in the VM that keeps a late
 start from going ahead, then kills the starting `nerdctl run`, and only then removes the
 container. If it cannot confirm the removal within about 30 seconds, or a second signal stops
-the wait, it prints the command that removes the container. A `SIGKILL` cannot be
+the wait, it prints the command that removes the container. `SIGHUP`, and any signal within a
+second of the first, does not stop the wait, because closing a terminal sends several at once.
+A `SIGKILL` cannot be
 intercepted and can leave the container running. A container left behind keeps its session label, so
 `bubble status` reports "Own session live: yes", and the next `bubble run` in that
 directory refuses to start. The refusal prints

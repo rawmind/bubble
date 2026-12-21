@@ -285,7 +285,8 @@ echo input | bubble run -- cat
   command does not leave the project unbound.
 - Interrupting `bubble run` (`SIGINT`/`SIGTERM`/`SIGHUP`) removes its container in the VM and
   checks that it is gone, also when the container was still starting. This takes at most
-  about 30 seconds; a second interrupt stops waiting. If bubble cannot confirm the removal, it
+  about 30 seconds; a second interrupt after the first second stops waiting (closing the
+  terminal does not). If bubble cannot confirm the removal, it
   prints the command that removes the container.
 - A `SIGKILL` can leave the container running. `bubble status` then shows
   "Own session live: yes", and later runs in that directory refuse to start until it is gone.

@@ -43,7 +43,7 @@ All notable changes to bubble are documented here. The format follows
 - `bubble status` shows the workspace state, and `--log` covers every live session.
 - Interrupting `bubble run` while its container is still starting no longer leaves the container
   running. bubble now checks that the container is gone before it says so, prints how to
-  remove it if not, waits at most about 30 seconds, and stops waiting on a second interrupt.
+  remove it if not, waits at most about 30 seconds, and stops waiting on a later second interrupt.
 - **New sandbox VMs no longer mount the host project folder.** It was mounted read-only, so files
   excluded by `.bubbleignore` were still visible in the VM, outside the agent's container. A VM
   created by an older bubble keeps the mount until you recreate it with `bubble destroy` and

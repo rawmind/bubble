@@ -206,7 +206,70 @@ func TestRunContainerCommand_ReportsContainerItCouldNotRemove(t *testing.T) {
 	require.Contains(t, err.Error(), "could not confirm")
 }
 
+func setRunSignalGrace(t *testing.T, d time.Duration) {
+	t.Helper()
+	orig := runSignalGrace
+	t.Cleanup(func() { runSignalGrace = orig })
+	runSignalGrace = d
+}
+
+func TestRunContainerCommand_ClosingTheTerminalDoesNotStopCleanup(t *testing.T) {
+	cases := map[string]struct {
+		grace  time.Duration
+		repeat os.Signal
+	}{
+		"hangup sent twice":             {grace: 0, repeat: syscall.SIGHUP},
+		"another signal right after it": {grace: time.Minute, repeat: syscall.SIGTERM},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			setRunSignalGrace(t, tc.grace)
+			cleaning := make(chan struct{})
+			sigs, result := interruptedRun(t, io.Discard, "exec sleep 30", func(ctx context.Context) ([]byte, error) {
+				close(cleaning)
+				select {
+				case <-time.After(200 * time.Millisecond):
+					return nil, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			})
+			sigs <- syscall.SIGHUP
+			<-cleaning
+			sigs <- tc.repeat
+			require.ErrorContains(t, awaitRun(t, result), "was removed")
+		})
+	}
+}
+
+func TestRunContainerCommand_SuccessIsKeptWhenASignalArrivesDuringCleanup(t *testing.T) {
+	cleaning := make(chan struct{})
+	sigs, result := interruptedRun(t, io.Discard, "exit 0", func(context.Context) ([]byte, error) {
+		close(cleaning)
+		time.Sleep(200 * time.Millisecond)
+		return nil, nil
+	})
+	<-cleaning
+	sigs <- syscall.SIGTERM
+	require.NoError(t, awaitRun(t, result))
+}
+
+func TestRunContainerCommand_FinishedCleanupIsNotReportedAsStopped(t *testing.T) {
+	setRunSignalGrace(t, 0)
+	cleaning := make(chan struct{})
+	sigs, result := interruptedRun(t, io.Discard, "exec sleep 30", func(ctx context.Context) ([]byte, error) {
+		close(cleaning)
+		<-ctx.Done()
+		return nil, nil
+	})
+	sigs <- os.Interrupt
+	<-cleaning
+	sigs <- os.Interrupt
+	require.ErrorContains(t, awaitRun(t, result), "was removed")
+}
+
 func TestRunContainerCommand_SecondSignalStopsCleanup(t *testing.T) {
+	setRunSignalGrace(t, 0)
 	cleaning := make(chan struct{})
 	sigs, result := interruptedRun(t, io.Discard, "exec sleep 30", func(ctx context.Context) ([]byte, error) {
 		close(cleaning)
