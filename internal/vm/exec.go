@@ -89,6 +89,8 @@ var runStart = func(name string, timeout string) ([]byte, error) {
 	<-watched
 	var silent *noAnswerError
 	switch {
+	case watch.setupFailed.Load():
+		return out, fmt.Errorf("the setup inside sandbox VM %s failed.%s\nCheck the network, then run `limactl delete --force %s` and run bubble again", name, setupLogTail(name), name)
 	case err != nil && watch.vmIsUp.Load():
 		fmt.Fprintf(warnSink, "bubble: Lima got stuck while starting sandbox VM %s, but the VM is ready, so bubble goes on without waiting for Lima.\n", name)
 		return out, nil
@@ -123,13 +125,26 @@ func readWithin(limit time.Duration, name string, args ...string) ([]byte, error
 	return stdout.Bytes(), nil
 }
 
+var askVM = func(name string, args ...string) ([]byte, error) {
+	return shellWithin(vmAnswerTimeout, name, args...)
+}
+
 func answerFromVM(name string, args ...string) ([]byte, error) {
 	out, err := probeVM(name, args...)
+	return out, notAnswering(name, err)
+}
+
+func queryVM(name string, args ...string) ([]byte, error) {
+	out, err := askVM(name, args...)
+	return out, notAnswering(name, err)
+}
+
+func notAnswering(name string, err error) error {
 	var silent *noAnswerError
 	if errors.As(err, &silent) {
-		return out, fmt.Errorf("%w (%s, waited %s). %s", ErrVMNotAnswering, name, silent.limit, stuckVMHelp(name))
+		return fmt.Errorf("%w (%s, waited %s). %s", ErrVMNotAnswering, name, silent.limit, stuckVMHelp(name))
 	}
-	return out, err
+	return err
 }
 
 func queryLima(args ...string) ([]byte, error) {

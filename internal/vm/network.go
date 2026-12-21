@@ -158,7 +158,7 @@ func removeOrphanedBridge(vmName, networkName string) error {
 }
 
 func NetworkExists(vmName, networkName string) (bool, error) {
-	out, err := runShellExec(vmName, "sudo", "nerdctl", "network", "inspect", networkName)
+	out, err := queryVM(vmName, "sudo", "nerdctl", "network", "inspect", networkName)
 	if err == nil {
 		return true, nil
 	}

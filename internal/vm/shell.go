@@ -395,9 +395,9 @@ func workspaceDestFor(vmName string, cfg config.Config) (string, error) {
 
 var probeWorkspaceState = func(vmName string, cfg config.Config, workspaceDest string) (workspaceState, error) {
 	script := "WS=" + shellSingleQuote(workspaceDest) + "\n" + workspaceProbeScript
-	stdout, stderr, err := runShellOutput(vmName, "sudo", "sh", "-c", script)
+	stdout, err := answerFromVM(vmName, "sudo", "sh", "-c", script)
 	if err != nil {
-		return "", subprocess.WrapExitError("Failed to inspect the sandbox workspace", stderr, err)
+		return "", subprocess.WrapExitError("Failed to inspect the sandbox workspace", stdout, err)
 	}
 
 	token, prefixed := tokenAfterPrefix(stdout, workspaceProbeTokenPrefix)

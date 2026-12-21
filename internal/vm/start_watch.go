@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"bubble/internal/readout"
 )
 
 var (
@@ -17,14 +20,15 @@ var (
 	startReadyGrace   = 30 * time.Second
 )
 
-const vmReadyScript = `if [ -f /run/lima-boot-done ] && [ -f "` + guestSentinelPath + `" ]; then echo ready; fi`
+const vmReadyScript = `if [ -f /run/lima-boot-done ] && [ -f "` + guestSentinelPath + `" ]; then echo ready; elif [ -f "` + guestSetupFailedPath + `" ] && [ ! -f "` + guestSentinelPath + `" ]; then echo failed; fi`
 
 type startWatch struct {
-	name       string
-	sink       io.Writer
-	started    time.Time
-	lastOutput atomic.Int64
-	vmIsUp     atomic.Bool
+	name        string
+	sink        io.Writer
+	started     time.Time
+	lastOutput  atomic.Int64
+	vmIsUp      atomic.Bool
+	setupFailed atomic.Bool
 }
 
 func newStartWatch(name string, sink io.Writer) *startWatch {
@@ -63,7 +67,13 @@ func (w *startWatch) run(ctx context.Context, stopWaiting func()) {
 		if time.Since(w.started) < startPatience {
 			continue
 		}
-		if !w.answersReady(ctx) {
+		answer := w.answer(ctx)
+		if answer == "failed" && ctx.Err() == nil {
+			w.setupFailed.Store(true)
+			stopWaiting()
+			return
+		}
+		if answer != "ready" {
 			readySince = time.Time{}
 			if !announced && ctx.Err() == nil && w.userSawNothingFor() >= startPatience {
 				announced = true
@@ -86,14 +96,22 @@ func (w *startWatch) run(ctx context.Context, stopWaiting func()) {
 	}
 }
 
-func (w *startWatch) answersReady(ctx context.Context) bool {
+func (w *startWatch) answer(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, startCheckTimeout)
 	defer cancel()
 	cmd := boundedCommand(ctx, "limactl", "shell", "--workdir", "/", w.name, "--", "sh", "-c", vmReadyScript)
 	out, err := cmd.Output()
 	if err = explainTimeout(ctx, startCheckTimeout, err); err != nil {
 		slog.Debug("VM not reachable while starting", "name", w.name, "err", err)
-		return false
+		return ""
 	}
-	return strings.TrimSpace(string(out)) == "ready"
+	return strings.TrimSpace(string(out))
+}
+
+func setupLogTail(name string) string {
+	out, err := answerFromVM(name, "sudo", "tail", "-n", "15", guestSetupLogPath)
+	if err != nil || len(bytes.TrimSpace(out)) == 0 {
+		return " Its log is " + guestSetupLogPath + " inside the VM."
+	}
+	return " The end of its log (" + guestSetupLogPath + " inside the VM):\n" + string(readout.Console(out))
 }

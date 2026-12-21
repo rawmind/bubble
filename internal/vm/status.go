@@ -74,7 +74,10 @@ func ImageMarkerSelection(cfg config.Config) (string, error) {
 }
 
 func ImageExists(vmName string, cfg config.Config) (bool, error) {
-	if _, err := runShellExec(vmName, "sudo", "nerdctl", "image", "inspect", imageTagFor(vmName, cfg)); err != nil {
+	if _, err := queryVM(vmName, "sudo", "nerdctl", "image", "inspect", imageTagFor(vmName, cfg)); err != nil {
+		if errors.Is(err, ErrVMNotAnswering) {
+			return false, err
+		}
 		return false, nil
 	}
 	return true, nil
@@ -85,14 +88,14 @@ func IsProvisioned(name string) (bool, error) {
 }
 
 func SessionContainerLogs(vmName, sessionLabel string) ([]byte, error) {
-	idOut, err := readFromVM(vmName, "sudo", "nerdctl", "ps", "--filter", "label=bubble.session="+sessionLabel, "--format", "{{.ID}}")
+	idOut, err := answerFromVM(vmName, "sudo", "nerdctl", "ps", "--filter", "label=bubble.session="+sessionLabel, "--format", "{{.ID}}")
 	if err != nil {
 		return nil, subprocess.WrapExitError("Failed to find live session container", idOut, err)
 	}
 
 	var out []byte
 	for _, id := range sessionContainerIDs(idOut) {
-		logsOut, err := runShellExec(vmName, "sudo", "nerdctl", "logs", id)
+		logsOut, err := queryVM(vmName, "sudo", "nerdctl", "logs", id)
 		if err != nil {
 			return nil, subprocess.WrapExitError("Failed to read session container logs", logsOut, err)
 		}
