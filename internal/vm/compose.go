@@ -421,6 +421,8 @@ func readComposeFile(vmName string, cfg config.Config, projectDir, vmRelComposeF
 	return vmData, nil
 }
 
+const composeMaxReplacements = 100
+
 var composeNameInUse = regexp.MustCompile(`is already used by ID \\*"([0-9a-f]+)`)
 
 func runComposeUp(vmName string, args []string) ([]byte, error) {
@@ -430,7 +432,7 @@ func runComposeUp(vmName string, args []string) ([]byte, error) {
 		out, err := runShellExec(vmName, args...)
 		all = append(all, out...)
 		holder := composeNameInUse.FindSubmatch(out)
-		if err == nil || holder == nil || replaced[string(holder[1])] {
+		if err == nil || holder == nil || replaced[string(holder[1])] || len(replaced) == composeMaxReplacements {
 			return all, err
 		}
 		replaced[string(holder[1])] = true
@@ -455,6 +457,10 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 		return err
 	}
 	data, err := loadComposeFile(vmName, cfg, projectDir, vmRelComposeFile, !noSync)
+	if err != nil {
+		return err
+	}
+	data, err = rewriteCompose(data, vmFile)
 	if err != nil {
 		return err
 	}
@@ -526,6 +532,10 @@ func ComposeDown(vmName string, cfg config.Config, projectDir, vmRelComposeFile 
 
 	if dropVolumes && cfg.IsShared(vmName) {
 		data, err := loadComposeFile(vmName, cfg, projectDir, vmRelComposeFile, false)
+		if err != nil {
+			return err
+		}
+		data, err = rewriteCompose(data, vmFile)
 		if err != nil {
 			return err
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +24,13 @@ func TestComposeCheck_RefusesEscapes(t *testing.T) {
 		return "services:\n  web:\n    image: nginx\n    " + strings.ReplaceAll(lines, "\n", "\n    ") + "\n"
 	}
 	for name, tc := range map[string]struct{ body, want string }{
+		"hidden by a merge tag": {service("!!merge x-m: {privileged: true, volumes: ['/:/host']}"), "YAML tag"},
+		"merge tag long form":   {service("!<tag:yaml.org,2002:merge> x-m: {privileged: true}"), "YAML tag"},
+		"merge tag via alias":   {"x-k: &k !!merge x-m\n" + service("*k : {privileged: true}"), "YAML tag"},
+		"tagged value":          {service("tty: !!str true"), "YAML tag"},
+		"quoted merge key":      {service("\"<<\": {privileged: true}"), "privileged"},
+		"list as a key":         {service("[a]: b"), "as a key"},
+		"nested duplicate key":  {service("deploy: {replicas: 1, replicas: 2}"), "repeats the key"},
 		"privileged":            {service("privileged: true"), "privileged"},
 		"privileged false":      {service("privileged: false"), "privileged"},
 		"cap_add":               {service("cap_add: [SYS_ADMIN]"), "cap_add"},
@@ -77,7 +85,7 @@ func TestComposeCheck_RefusesEscapes(t *testing.T) {
 		"volume name path":      {service("tty: true") + "volumes: {v: {name: /etc}}\n", "not a volume name"},
 		"volume name variable":  {service("tty: true") + "volumes: {v: {name: '${N}'}}\n", "uses a variable"},
 		"second document":       {service("tty: true") + "---\nservices: {}\n", "more than one YAML document"},
-		"custom tag":            {service("tty: !reset null"), "custom YAML tag"},
+		"custom tag":            {service("tty: !reset null"), "YAML tag"},
 		"self reference":        {"x-a: &a {b: *a}\n" + service("tty: true"), "expand too far"},
 		"no services":           {"volumes: {}\n", "no services"},
 		"empty file":            {"", "no services"},
@@ -202,7 +210,7 @@ func TestComposeUp_RunsTheCheckedFileOrNothing(t *testing.T) {
 			err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", false, nil)
 			if tc.want == "" {
 				require.NoError(t, err)
-				require.Equal(t, tc.body, staged)
+				require.YAMLEq(t, tc.body, staged)
 				require.True(t, cleaned)
 			} else {
 				require.ErrorContains(t, err, tc.want)
@@ -325,6 +333,7 @@ func TestComposeDown_VolumesOfAnotherProjectAreKept(t *testing.T) {
 		"own volume":            {body: head + "volumes: {data: }\n", vm: SharedVMName, volumes: true, file: "/s/compose.yaml"},
 		"explicit name":         {body: head + "volumes: {data: {name: other}}\n", vm: SharedVMName, volumes: true, want: "name: other"},
 		"name through an alias": {body: "x-v: &v {name: other}\n" + head + "volumes: {data: *v}\n", vm: SharedVMName, volumes: true, want: "name: other"},
+		"name hidden by a tag":  {body: head + "volumes: {data: {!!merge x: {name: other}}}\n", vm: SharedVMName, volumes: true, want: "YAML tag"},
 		"external":              {body: head + "volumes: {data: {external: true}}\n", vm: SharedVMName, volumes: true, want: "external"},
 		"without -v":            {body: head + "volumes: {data: {name: other}}\n", vm: SharedVMName},
 		"own VM":                {body: head + "volumes: {data: {name: other}}\n", vm: "bubble-compose-0000000000000000", volumes: true},
@@ -394,4 +403,52 @@ func TestRunComposeUp_RetriesWhileContainersAreReplaced(t *testing.T) {
 
 func TestCountStarted_IncludesReplacedContainers(t *testing.T) {
 	require.Equal(t, 1, countStarted([]byte("level=info msg=\"Re-creating container p-web-1\"\n")))
+}
+
+func TestRewriteCompose_IsPlainAndKeepsValues(t *testing.T) {
+	const body = `x-base: &base
+  image: nginx
+  labels: {a: "1", b: "2"}
+services:
+  web:
+    <<: [*base, {image: other, tty: true}]
+    labels: {a: "3"}
+    environment:
+      ZERO: 0755
+      WORD: yes
+      QUOTED: "0755"
+      EMPTY:
+      TEXT: |
+        two
+        lines
+      VAR: ${TIER:-x}
+`
+	out, err := rewriteCompose([]byte(body), "compose.yaml")
+	require.NoError(t, err)
+	require.NotRegexp(t, `<<|[&*]base`, string(out))
+	require.Contains(t, string(out), `"ZERO": 0755`)
+	require.Contains(t, string(out), `"QUOTED": "0755"`)
+	require.Contains(t, string(out), `"WORD": "yes"`)
+	require.Contains(t, string(out), `"EMPTY": null`)
+	require.Contains(t, string(out), `"VAR": "${TIER:-x}"`)
+	var before, after map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(body), &before))
+	require.NoError(t, yaml.Unmarshal(out, &after))
+	require.Equal(t, before, after)
+	again, err := rewriteCompose(out, "compose.yaml")
+	require.NoError(t, err)
+	require.Equal(t, string(out), string(again))
+}
+
+func TestRunComposeUp_StopsRetrying(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	calls := 0
+	runShellExec = func(string, ...string) ([]byte, error) {
+		calls++
+		return []byte(fmt.Sprintf(`is already used by ID "%x"`, calls)), errors.New("exit status 1")
+	}
+	_, err := runComposeUp("vm", nil)
+	require.Error(t, err)
+	require.Equal(t, composeMaxReplacements+1, calls)
 }

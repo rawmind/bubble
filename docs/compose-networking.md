@@ -37,6 +37,8 @@ those bytes, so the sandboxed agent cannot change the file in between. It refuse
 - **Variables (`${VAR}`)** in volumes, `env_file` and `ports`. Compose fills them from a
   `.env` file the agent can write. Variables still work elsewhere, for example in `image`
   and `environment`.
+- **Explicit YAML tags** such as `!!str`. bubble runs a plain rewritten copy of the file, with
+  anchors and merges written out, so nerdctl reads exactly what was checked.
 - **Labels reserved for the container runtime** and for bubble, such as `containerd.io/...` and
   `com.docker....`. One of them can make containerd run a program as root in the VM.
 - **Logging** other than `json-file` with `max-size` and `max-file`.

@@ -55,57 +55,140 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-func decodeCompose(data []byte, into any) error {
+func plainCompose(data []byte) (*yaml.Node, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var root yaml.Node
 	if err := dec.Decode(&root); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return errors.New("the file contains more than one YAML document; keep only one")
+		return nil, errors.New("the file contains more than one YAML document; keep only one")
 	}
 	budget := composeMaxNodes
-	expanded, err := expandComposeNode(&root, 0, &budget)
-	if err != nil {
-		return err
-	}
-	return expanded.Decode(into)
+	return plainComposeNode(root.Content[0], 0, &budget)
 }
 
-func expandComposeNode(node *yaml.Node, depth int, budget *int) (*yaml.Node, error) {
+func decodeCompose(data []byte, into any) error {
+	root, err := plainCompose(data)
+	if err != nil || root == nil {
+		return err
+	}
+	return root.Decode(into)
+}
+
+func rewriteCompose(data []byte, artifact string) ([]byte, error) {
+	root, err := plainCompose(data)
+	if err != nil {
+		return nil, composeParseError(artifact, err)
+	}
+	if root == nil {
+		return nil, nil
+	}
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return nil, composeParseError(artifact, err)
+	}
+	return out, nil
+}
+
+func plainComposeNode(node *yaml.Node, depth int, budget *int) (*yaml.Node, error) {
 	*budget--
 	if depth > composeMaxDepth || *budget < 0 {
 		return nil, errors.New("the file's anchors expand too far to be checked; write the repeated values out")
 	}
-	if node.Kind == yaml.AliasNode {
-		return expandComposeNode(node.Alias, depth+1, budget)
+	if node.Style&yaml.TaggedStyle != 0 {
+		return nil, fmt.Errorf("line %d uses the YAML tag %q, which is not supported; remove it", node.Line, node.Tag)
 	}
-	if node.Tag != "" && !strings.HasPrefix(node.ShortTag(), "!!") {
-		return nil, fmt.Errorf("the file uses the custom YAML tag %q, which is not supported", node.Tag)
+	switch node.Kind {
+	case yaml.AliasNode:
+		return plainComposeNode(node.Alias, depth+1, budget)
+	case yaml.ScalarNode:
+		switch node.ShortTag() {
+		case "!!null":
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
+		case "!!bool", "!!int", "!!float", "!!timestamp":
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: node.ShortTag(), Value: node.Value}, nil
+		}
+		return plainComposeString(node.Value), nil
+	case yaml.SequenceNode:
+		out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		for _, child := range node.Content {
+			item, err := plainComposeNode(child, depth+1, budget)
+			if err != nil {
+				return nil, err
+			}
+			out.Content = append(out.Content, item)
+		}
+		return out, nil
+	case yaml.MappingNode:
+		return plainComposeMapping(node, depth, budget)
 	}
-	out := *node
-	out.Anchor = ""
-	out.Content = make([]*yaml.Node, len(node.Content))
-	for i, child := range node.Content {
-		expanded, err := expandComposeNode(child, depth+1, budget)
+	return nil, fmt.Errorf("line %d could not be read", node.Line)
+}
+
+func plainComposeString(value string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value, Style: yaml.DoubleQuotedStyle}
+}
+
+func plainComposeMapping(node *yaml.Node, depth int, budget *int) (*yaml.Node, error) {
+	out := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	seen := map[string]bool{}
+	var merges []*yaml.Node
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, err := plainComposeNode(node.Content[i], depth+1, budget)
 		if err != nil {
 			return nil, err
 		}
-		out.Content[i] = expanded
+		value, err := plainComposeNode(node.Content[i+1], depth+1, budget)
+		if err != nil {
+			return nil, err
+		}
+		if key.Kind != yaml.ScalarNode {
+			return nil, fmt.Errorf("line %d uses a list or mapping as a key", node.Content[i].Line)
+		}
+		if seen[key.Value] {
+			return nil, fmt.Errorf("line %d repeats the key %q", node.Content[i].Line, key.Value)
+		}
+		seen[key.Value] = true
+		if key.Value != "<<" {
+			out.Content = append(out.Content, plainComposeString(key.Value), value)
+			continue
+		}
+		merges = []*yaml.Node{value}
+		if value.Kind == yaml.SequenceNode {
+			merges = value.Content
+		}
+		for _, merge := range merges {
+			if merge.Kind != yaml.MappingNode {
+				return nil, fmt.Errorf("line %d merges something that is not a mapping", node.Content[i].Line)
+			}
+		}
 	}
-	return &out, nil
+	for _, merge := range merges {
+		for i := 0; i+1 < len(merge.Content); i += 2 {
+			if key := merge.Content[i]; !seen[key.Value] {
+				seen[key.Value] = true
+				out.Content = append(out.Content, key, merge.Content[i+1])
+			}
+		}
+	}
+	return out, nil
+}
+
+func composeParseError(artifact string, err error) error {
+	return fmt.Errorf("bubble: error: could not parse compose file %q: %w", artifact, err)
 }
 
 func parseCompose(data []byte, artifact string) (composeDoc, error) {
 	var doc composeDoc
 	if err := decodeCompose(data, &doc); err != nil {
-		return composeDoc{}, fmt.Errorf("bubble: error: could not parse compose file %q: %w", artifact, err)
+		return composeDoc{}, composeParseError(artifact, err)
 	}
 	return doc, nil
 }
@@ -386,7 +469,7 @@ func checkComposeDocument(data []byte, baseDir string, checkExists bool, artifac
 		Services map[string]map[string]yaml.Node `yaml:"services"`
 	}
 	if err := decodeCompose(data, &raw); err != nil {
-		return fmt.Errorf("bubble: error: could not parse compose file %q: %w", artifact, err)
+		return composeParseError(artifact, err)
 	}
 
 	var offenders []string
