@@ -70,6 +70,7 @@ type composeService struct {
 	EnvFile   yaml.Node   `yaml:"env_file"`
 	Ports     []yaml.Node `yaml:"ports"`
 	DependsOn yaml.Node   `yaml:"depends_on"`
+	Name      yaml.Node   `yaml:"container_name"`
 }
 
 func withinDir(base, target string) bool {
@@ -311,6 +312,51 @@ func preflightSharedPortCollision(vmName string, cfg config.Config, doc composeD
 	return nil
 }
 
+func desiredContainerNames(doc composeDoc, services []string) map[string]bool {
+	var closure map[string]bool
+	if len(services) > 0 {
+		closure = startClosure(doc, services)
+	}
+	names := map[string]bool{}
+	for name, svc := range doc.Services {
+		if closure != nil && !closure[name] {
+			continue
+		}
+		if svc.Name.Kind == yaml.ScalarNode && svc.Name.Value != "" {
+			names[svc.Name.Value] = true
+		}
+	}
+	return names
+}
+
+func preflightSharedNameCollision(vmName string, cfg config.Config, doc composeDoc, services []string) error {
+	wanted := desiredContainerNames(doc, services)
+	if len(wanted) == 0 {
+		return nil
+	}
+	out, err := answerFromVM(vmName, "sudo", "nerdctl", "ps", "-a", "--format", "{{json .}}")
+	if err != nil {
+		return subprocess.WrapExitError("Failed to list the containers in the shared VM", out, err)
+	}
+	own := composeProjectNameFor(cfg.Name)
+	for _, line := range strings.Split(string(out), "\n") {
+		var row psRow
+		if strings.TrimSpace(line) == "" || json.Unmarshal([]byte(line), &row) != nil || !wanted[row.Names] {
+			continue
+		}
+		holder := composeProjectFromLabels(row.Labels)
+		if holder == own {
+			continue
+		}
+		who := "a container that is not part of any compose stack"
+		if holder != "" {
+			who = fmt.Sprintf("compose stack %q of another project", holder)
+		}
+		return fmt.Errorf("bubble: error: container_name %q is already used in the shared VM by %s. Every project in the shared VM shares one set of container names, so remove or rename container_name in this compose file, or run `bubble compose down` in the other project first", row.Names, who)
+	}
+	return nil
+}
+
 func containsAny(s string, subs ...string) bool {
 	for _, sub := range subs {
 		if strings.Contains(s, sub) {
@@ -467,6 +513,9 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 
 	if cfg.IsShared(vmName) {
 		if err := preflightSharedPortCollision(vmName, cfg, doc, services); err != nil {
+			return err
+		}
+		if err := preflightSharedNameCollision(vmName, cfg, doc, services); err != nil {
 			return err
 		}
 	}
