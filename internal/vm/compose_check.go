@@ -21,6 +21,8 @@ const (
 
 var composeVolumeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
+var composeShortVolume = regexp.MustCompile(`^(?:([^:]+):(/[^:]*)(?::[a-zA-Z,]+)?|/[^:]*)$`)
+
 var allowedComposeKeys = stringSet("name", "networks", "services", "version", "volumes")
 
 var allowedComposeServiceKeys = stringSet(
@@ -218,6 +220,8 @@ func checkComposePath(baseDir, path string, checkExists bool) string {
 		return variableRefusal(path)
 	case strings.ContainsAny(path, "\x00\r\n"):
 		return fmt.Sprintf("%q → contains a line break", path)
+	case strings.Contains(path, ":"):
+		return path + " → contains a colon, which nerdctl reads as a separator"
 	case strings.HasPrefix(path, "/"):
 		return path + " → absolute path is not inside the synced workspace"
 	case strings.HasPrefix(path, "~"):
@@ -241,9 +245,15 @@ func composeVolumeMount(node yaml.Node) (bindSource, problem string) {
 		if hasVariable(node.Value) {
 			return "", variableRefusal(node.Value)
 		}
-		source, _, hasSource := strings.Cut(node.Value, ":")
+		parts := composeShortVolume.FindStringSubmatch(node.Value)
+		if parts == nil {
+			return "", fmt.Sprintf("%q → is not written as source:/target or source:/target:options", node.Value)
+		}
+		source := parts[1]
 		switch {
-		case !hasSource || composeVolumeName.MatchString(source):
+		case len(source) == 1 && source != "." && source != "/" && source != "~":
+			return "", fmt.Sprintf("%q → nerdctl reads a one-letter source as a path; use a longer volume name", node.Value)
+		case source == "" || composeVolumeName.MatchString(source):
 			return "", ""
 		case strings.HasPrefix(source, ".") || strings.HasPrefix(source, "/") || strings.HasPrefix(source, "~"):
 			return source, ""
@@ -253,12 +263,18 @@ func composeVolumeMount(node yaml.Node) (bindSource, problem string) {
 		var m struct {
 			Type   string `yaml:"type"`
 			Source string `yaml:"source"`
+			Target string `yaml:"target"`
 		}
 		if err := node.Decode(&m); err != nil {
 			return "", "has an entry that could not be read"
 		}
-		if hasVariable(m.Type) || hasVariable(m.Source) {
-			return "", variableRefusal(m.Type + ":" + m.Source)
+		for _, value := range []string{m.Type, m.Source, m.Target} {
+			if hasVariable(value) {
+				return "", variableRefusal(value)
+			}
+		}
+		if !strings.HasPrefix(m.Target, "/") || strings.Contains(m.Target, ":") {
+			return "", fmt.Sprintf("target %q → is not an absolute path without a colon", m.Target)
 		}
 		switch m.Type {
 		case "tmpfs":

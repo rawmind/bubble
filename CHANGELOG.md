@@ -31,6 +31,8 @@ All notable changes to bubble are documented here. The format follows
   not on an allowed list (for example `privileged`, `cap_add`, `devices`, `network_mode`,
   `extends`, `secrets`), labels reserved for the container runtime, explicit YAML tags,
   top-level `include`, `secrets` and `configs`, `driver_opts`, and variables in volumes, `env_file` and `ports`. Write those values out.
+- `bubble compose up` refuses one-letter volume names in the short form (`x:/data`) and paths
+  that contain a colon, because nerdctl reads them differently.
 - `bubble compose up` refuses bind mounts and `env_file` paths that a symlink takes outside
   the workspace.
 - `bubble compose down`, `logs`, `ps` and `restart` work from the stack's containers and no
