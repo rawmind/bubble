@@ -1298,3 +1298,41 @@ func TestSanitizeConsole_StripsTerminalControlSequences(t *testing.T) {
 	require.Contains(t, got, "lima login:", "printable content is preserved")
 	require.Contains(t, got, "ok", "printable content after escape sequences is preserved")
 }
+
+func TestDestroy_LeftoverVMOfASharedProjectKeepsItsFiles(t *testing.T) {
+	origPreflight, origNewConfig, origDestroyVM, origLeftover, origExists := checkPreflight, newConfig, destroyVM, destroyLeftoverVM, perProjectVMExists
+	t.Cleanup(func() {
+		checkPreflight, newConfig, destroyVM, destroyLeftoverVM, perProjectVMExists = origPreflight, origNewConfig, origDestroyVM, origLeftover, origExists
+		destroySharedFlag = false
+	})
+	t.Setenv("HOME", t.TempDir())
+	checkPreflight = func() error { return nil }
+	newConfig = config.New
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	name, err := naming.NameWithPostfix(cwd)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteBinding(cfg, config.Binding{VM: "bubble-shared", Mode: config.BindingModeShared}))
+
+	for _, exists := range []bool{true, false} {
+		perProjectVMExists = func(string) (bool, error) { return exists, nil }
+		destroyVM = func(string) error {
+			t.Fatal("destroy must not delete the files of a project that runs in the shared VM")
+			return nil
+		}
+		var removed []string
+		destroyLeftoverVM = func(n string) error { removed = append(removed, n); return nil }
+		_, err = execRoot(t, []string{"destroy"})
+		require.NoError(t, err)
+		if exists {
+			require.Equal(t, []string{name}, removed)
+		} else {
+			require.Empty(t, removed)
+		}
+		_, hasBinding, err := config.ReadBinding(cfg)
+		require.NoError(t, err)
+		require.True(t, hasBinding)
+	}
+}

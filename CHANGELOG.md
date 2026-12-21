@@ -107,6 +107,9 @@ First public release.
 
 ### Fixed
 
+- `bubble destroy` in a project that runs in the shared VM but still has an old per-project VM
+  removes only that VM. It used to delete the project's files too, including `changes.patch`
+  and the lock that keeps a `reset` away from an open session.
 - `bubble export -o` pointed at the default patch path deleted the patch it had just written
   and still reported success. The patch now stays, however the path is spelled, and a symlink
   planted at that path is replaced instead of written through.
