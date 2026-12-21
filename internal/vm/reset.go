@@ -22,6 +22,15 @@ func guardAgainstLiveResetClobber(vmName string, cfg config.Config) error {
 }
 
 func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirmed bool) error {
+	session, err := acquireExclusiveSession(cfg)
+	if errors.Is(err, errWorkspaceInUse) {
+		return errors.New(resetSessionRefusal)
+	}
+	if err != nil {
+		return err
+	}
+	defer session.release()
+
 	if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 		return err
 	}

@@ -10,6 +10,8 @@ import (
 const syncRefusalPrefix = "bubble: error: refusing to copy the host project in, because that would overwrite "
 const catchUpRefusalPrefix = "bubble: error: no completed copy is recorded for this sandbox's workspace (it was created by an older bubble, or the last copy was interrupted), and copying the host project in again would overwrite "
 
+const resetSessionRefusal = "bubble: error: refusing to reset the sandbox workspace while a bubble session for this directory is live — its in-sandbox changes would be discarded; exit that session first, then re-run"
+
 var listLiveSessions = ListLiveSessions
 var listProjectContainers = ListBubbleContainers
 var livenessPredicates = []struct {
@@ -19,7 +21,7 @@ var livenessPredicates = []struct {
 }{
 	{
 		live:          liveSessionForProject,
-		refusal:       "bubble: error: refusing to reset the sandbox workspace while a bubble session for this directory is live — its in-sandbox changes would be discarded; exit that session first, then re-run",
+		refusal:       resetSessionRefusal,
 		catchUpRemedy: "the workspace a live bubble session for this directory is using — run `bubble export` on the host first if it holds work worth keeping, then exit that session and re-run",
 	},
 	{

@@ -441,7 +441,7 @@ func TestRunCommand_NoSyncRefusesWhenSameDirSessionLive(t *testing.T) {
 
 	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"git", "status"}, WorkspaceNoSync)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "concurrent runs would share one workspace")
+	require.Contains(t, err.Error(), "already live in this directory")
 	require.Contains(t, err.Error(), "label=bubble.session=bubble-testshell-0000000000000000")
 }
 
