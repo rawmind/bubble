@@ -20,8 +20,6 @@ import (
 	"bubble/internal/preset"
 )
 
-const testProjectDir = "/tmp/bubble-vmtest-project"
-
 func ensureTestConfig(t *testing.T) config.Config {
 	t.Helper()
 	tmpHome := t.TempDir()
@@ -73,7 +71,7 @@ func TestEnsure_NonexistentCreatesAndStartsExactlyOnce(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.NoError(t, err)
 	require.Equal(t, 1, createCalls)
 	require.Equal(t, 1, startCalls)
@@ -95,7 +93,7 @@ func TestEnsure_RunningNeverCallsCreateOrStart(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.NoError(t, err)
 }
 
@@ -121,7 +119,7 @@ func TestEnsure_UnexpectedStateReturnsErrorBeforeAnySubprocessCall(t *testing.T)
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unexpected VM state")
 	require.Contains(t, err.Error(), "Broken")
@@ -144,7 +142,7 @@ func TestEnsure_StoppedCallsStartOnlyNotCreate(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.NoError(t, err)
 	require.Equal(t, 1, startCalls)
 }
@@ -163,7 +161,7 @@ func TestEnsure_SentinelAbsentReturnsRecoveryHintAndNeverBuildsImage(t *testing.
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure(name, cfg, testProjectDir)
+	err := Ensure(name, cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), name)
 	require.Contains(t, err.Error(), "limactl delete "+name)
@@ -185,7 +183,7 @@ func TestEnsure_ImageMarkerPresentSkipsBuildImage(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
-	err := Ensure(name, cfg, testProjectDir)
+	err := Ensure(name, cfg)
 	require.NoError(t, err)
 }
 
@@ -211,7 +209,7 @@ func TestEnsure_SourceHashMismatchTriggersRebuild(t *testing.T) {
 	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("stale-hash\n2026-01-01T00:00:00Z\n"), 0o644))
 
-	err := Ensure(name, cfg, testProjectDir)
+	err := Ensure(name, cfg)
 	require.NoError(t, err)
 	require.True(t, buildFired, "a stale source-hash marker must trigger buildImage (runCopy / nerdctl build)")
 }
@@ -229,7 +227,7 @@ func TestEnsure_CreateFailureWrapped(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to create VM")
 }
@@ -244,7 +242,7 @@ func TestEnsure_StartFailureWrapped(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to start VM")
 }
@@ -267,7 +265,7 @@ func TestEnsure_StoppedUsesResumeTimeoutNotCreateTimeout(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.NoError(t, err)
 	require.Equal(t, 1, startCalls)
 }
@@ -289,7 +287,7 @@ func TestEnsure_StoppedStartFailureNeverProceedsToSentinelCheck(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to start VM")
 }
@@ -315,7 +313,7 @@ func TestEnsure_StoppedIdempotentResumeSkipsProvisioningAndBuild(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
-	err := Ensure(name, cfg, testProjectDir)
+	err := Ensure(name, cfg)
 	require.NoError(t, err)
 }
 
@@ -346,7 +344,7 @@ func TestEnsure_StoppedWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure(name, cfg, testProjectDir)
+	err := Ensure(name, cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), name)
 	require.Contains(t, err.Error(), "limactl delete "+name)
@@ -374,7 +372,7 @@ func TestEnsure_RunningWithAbsentSentinelYieldsRecoveryHint(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure(name, cfg, testProjectDir)
+	err := Ensure(name, cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), name)
 	require.Contains(t, err.Error(), "limactl delete "+name)
@@ -431,13 +429,13 @@ func TestEnsure_NeverIssuesDeleteSubprocessCall(t *testing.T) {
 			}
 
 			cfg := ensureTestConfig(t)
-			err := Ensure(name, cfg, testProjectDir)
+			err := Ensure(name, cfg)
 			require.Error(t, err)
 		})
 	}
 }
 
-func TestEnsure_NonexistentMountsNoWritableHostDirectory(t *testing.T) {
+func TestEnsure_NonexistentMountsNoHostDirectory(t *testing.T) {
 	restoreEnsureVars(t)
 
 	var yamlDoc []byte
@@ -448,16 +446,11 @@ func TestEnsure_NonexistentMountsNoWritableHostDirectory(t *testing.T) {
 	runCopy = alwaysSucceedCopy
 
 	cfg := ensureTestConfig(t)
-	require.NoError(t, Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir))
+	require.NoError(t, Ensure("bubble-ensuretest-0000000000000000", cfg))
 
 	var limaCfg limaConfig
 	require.NoError(t, yaml.Unmarshal(yamlDoc, &limaCfg))
-	require.Equal(t, []limaMountEntry{{Location: testProjectDir, Writable: false}}, limaCfg.Mounts,
-		"a per-project VM mounts exactly the project, read-only")
-	for _, m := range limaCfg.Mounts {
-		require.False(t, m.Writable, "a new VM must not mount any host directory writable: %s", m.Location)
-		require.NotEqual(t, cfg.OutputDir(), m.Location, "the export output dir must not be mounted into the VM")
-	}
+	require.Empty(t, limaCfg.Mounts, "a new VM must not mount any host directory")
 
 	_, statErr := os.Stat(cfg.OutputDir())
 	require.True(t, os.IsNotExist(statErr), "VM creation no longer needs the output dir; export creates it on demand")
@@ -537,7 +530,7 @@ func TestEnsure_NeverWarnsAboutLegacyMounts(t *testing.T) {
 	runShellExec = alwaysSucceedShell
 	runCopy = alwaysSucceedCopy
 
-	require.NoError(t, Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir))
+	require.NoError(t, Ensure("bubble-ensuretest-0000000000000000", cfg))
 	require.NoError(t, EnsureExisting("bubble-ensuretest-0000000000000000", cfg))
 	require.Empty(t, warnings.String(), "the warning belongs to the interactive shell only, not run/export/compose")
 	require.Equal(t, 2, listCalls, "ensure paths must not make an extra limactl list call")
@@ -928,7 +921,7 @@ func TestEnsure_ColdStartNoticeVisibleAtErrorLevel(t *testing.T) {
 	os.Stderr = w
 	t.Cleanup(func() { os.Stderr = origStderr })
 
-	ensureErr := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	ensureErr := Ensure("bubble-ensuretest-0000000000000000", cfg)
 
 	require.NoError(t, w.Close())
 	os.Stderr = origStderr
@@ -979,7 +972,7 @@ func TestEnsure_ColdStartPartialLogOnFailure(t *testing.T) {
 	}
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
 
 	content, readErr := os.ReadFile(cfg.SetupLogPath())
@@ -995,7 +988,7 @@ func TestEnsure_StartFailureNamesSetupLogPath(t *testing.T) {
 	runStart = func(name, timeout string) ([]byte, error) { return nil, errors.New("start boom") }
 
 	cfg := ensureTestConfig(t)
-	err := Ensure("bubble-ensuretest-0000000000000000", cfg, testProjectDir)
+	err := Ensure("bubble-ensuretest-0000000000000000", cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), cfg.SetupLogPath())
 }
@@ -1052,13 +1045,13 @@ func TestEnsureForObserver_ComposeShapedCfgDoesNotRebuildAPresetImage(t *testing
 
 	writePresetMarker()
 	require.Equal(t, "claude-code", selectionLine())
-	require.NoError(t, Ensure(name, cfg, testProjectDir))
+	require.NoError(t, Ensure(name, cfg))
 	require.True(t, sawBuild, "a preset-less cfg on the launch path must rebuild")
 	require.Equal(t, "", selectionLine(), "...and that rebuild is to a bare image")
 
 	sawBuild = false
 	writePresetMarker()
-	require.NoError(t, EnsureForObserver(name, cfg, testProjectDir))
+	require.NoError(t, EnsureForObserver(name, cfg))
 	require.False(t, sawBuild,
 		"a compose-shaped cfg must not rebuild a preset image it was never able to ask for")
 	require.Equal(t, "claude-code", selectionLine(),

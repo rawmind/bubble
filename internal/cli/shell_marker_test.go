@@ -24,7 +24,7 @@ func TestShellCmd_DockerfilePathRejectsALineBreak(t *testing.T) {
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
 	reachedVM := false
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { reachedVM = true; return nil }
+	ensureVM = func(name string, cfg config.Config) error { reachedVM = true; return nil }
 	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error { return nil }
 
 	for _, rel := range []string{"My\nDockerfile", "My\rDockerfile"} {

@@ -93,6 +93,7 @@ func TestIntegration_ExportIgnoresSandboxGitHooks(t *testing.T) {
 	require.NoError(t, err)
 	var entry struct {
 		Config struct {
+			CPUs   int `json:"cpus"`
 			Mounts []struct {
 				Location string `json:"location"`
 				Writable bool   `json:"writable"`
@@ -100,12 +101,17 @@ func TestIntegration_ExportIgnoresSandboxGitHooks(t *testing.T) {
 		} `json:"config"`
 	}
 	require.NoError(t, json.Unmarshal(listOut, &entry))
-	require.NotEmpty(t, entry.Config.Mounts, "limactl list must report the VM's mounts (at least the read-only project mount), otherwise the check below is vacuous")
+	require.NotZero(t, entry.Config.CPUs, "limactl list must report the VM's config, otherwise the checks below are vacuous")
 	ownDirs := map[string]bool{
 		filepath.Clean(cfg.OutputDir()):                      true,
 		filepath.Clean(filepath.Join(cfg.BaseDir, "output")): true,
 	}
 	for _, m := range entry.Config.Mounts {
 		require.False(t, ownDirs[filepath.Clean(m.Location)], "a newly created VM must not mount bubble's export output directory: %s", m.Location)
+		require.NotEqual(t, filepath.Clean(proj), filepath.Clean(m.Location), "the host project must not be mounted into the VM")
 	}
+
+	probe, err := exec.Command("limactl", "shell", "--workdir", "/", name, "--", "sudo", "sh", "-c", `if test -e "$1"; then echo project-visible; else echo project-absent; fi`, "probe", proj).CombinedOutput()
+	require.NoError(t, err, "probing the VM must succeed: %s", probe)
+	require.Contains(t, string(probe), "project-absent", "the host project must not be reachable from inside the VM at %s", proj)
 }

@@ -101,7 +101,7 @@ func TestShellCmd_InvokesInteractiveEntryAfterEnsure(t *testing.T) {
 
 	var ensuredName string
 	var enteredName string
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		ensuredName = name
 		return nil
 	}
@@ -132,7 +132,7 @@ func TestShellCmd_PropagatesInteractiveEntryError(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVM = func(name string, cfg config.Config) error { return nil }
 	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error { return errors.New("attach failed") }
 
 	_, err := execRoot(t, []string{"shell"})
@@ -159,7 +159,7 @@ func TestShellCmd_PresetResolvesBeforeEnsure(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		t.Fatal("ensureVM must not be called when the --preset selection is invalid")
 		return nil
 	}
@@ -194,7 +194,7 @@ func TestShellCmd_PresetSelectionReachesConfigInOrder(t *testing.T) {
 	}
 
 	var captured []preset.Preset
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		captured = cfg.Presets
 		return nil
 	}
@@ -224,7 +224,7 @@ func TestShellCmd_NoPresetLeavesSelectionEmpty(t *testing.T) {
 
 	var captured []preset.Preset
 	sawConfig := false
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		captured = cfg.Presets
 		sawConfig = true
 		return nil
@@ -250,7 +250,7 @@ func presetShellHarness(t *testing.T, onEnsure func(cfg config.Config)) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		if onEnsure == nil {
 			t.Fatal("ensureVM must not be called: preset resolution must fail host-side, before the first limactl call (SC-5)")
 		}
@@ -434,7 +434,7 @@ func TestShellCmd_BadDockerfilePathErrorsBeforeEnsure(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		t.Fatal("ensureVM must not be called when the -f path is invalid")
 		return nil
 	}
@@ -457,7 +457,7 @@ func TestShellCmd_DirectoryDockerfilePathErrorsBeforeEnsure(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		t.Fatal("ensureVM must not be called when the -f path is a directory")
 		return nil
 	}
@@ -487,7 +487,7 @@ func TestShellCmd_DockerfilePathResolvesRelativeToCwd(t *testing.T) {
 	newConfig = config.New
 
 	var captured string
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		captured = cfg.DockerfilePath
 		return nil
 	}
@@ -518,7 +518,7 @@ func TestShellCmd_ThreadsDockerfilePathToEnterVMShell(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVM = func(name string, cfg config.Config) error { return nil }
 
 	var captured string
 	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error {
@@ -553,7 +553,7 @@ func TestShellCmd_ThreadsNetworkFlagToEnterVMShell(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVM = func(name string, cfg config.Config) error { return nil }
 
 	var captured string
 	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error {
@@ -644,7 +644,7 @@ func TestShellSharedResolvesSharedVMAndWritesBinding(t *testing.T) {
 	perProjectVMExists = func(name string) (bool, error) { return false, nil }
 
 	var ensuredName, enteredName, enteredCfgName string
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		ensuredName = name
 		return nil
 	}
@@ -689,7 +689,7 @@ func TestShellFlaglessNoBindingUnchanged(t *testing.T) {
 	perProjectVMExists = func(name string) (bool, error) { return false, nil }
 
 	var ensuredName string
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		ensuredName = name
 		return nil
 	}
@@ -731,7 +731,7 @@ func TestShellFlaglessWithSharedBindingRefuses(t *testing.T) {
 
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
-	ensureVM = func(name string, cfg config.Config, projectDir string) error {
+	ensureVM = func(name string, cfg config.Config) error {
 		t.Fatal("ensureVM must not be called when a shared-bound project is run flagless")
 		return nil
 	}
@@ -818,7 +818,7 @@ func TestShellSharedFilelessProjectEntersShell(t *testing.T) {
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
 	perProjectVMExists = func(name string) (bool, error) { return false, nil }
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVM = func(name string, cfg config.Config) error { return nil }
 
 	var entered bool
 	enterVMShell = func(name string, cfg config.Config, projectDir string, networkName string) error {

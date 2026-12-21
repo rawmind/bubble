@@ -61,11 +61,11 @@ func checkSentinel(name string) (bool, error) {
 	}
 }
 
-func Ensure(name string, cfg config.Config, projectDir string) error {
-	return ensure(name, cfg, projectDir, true)
+func Ensure(name string, cfg config.Config) error {
+	return ensure(name, cfg, true)
 }
 
-func ensure(name string, cfg config.Config, projectDir string, announceSelection bool) error {
+func ensure(name string, cfg config.Config, announceSelection bool) error {
 	shared := cfg.IsShared(name)
 	if shared {
 		releaseShared, err := acquireSharedLock()
@@ -96,7 +96,7 @@ func ensure(name string, cfg config.Config, projectDir string, announceSelection
 			return err
 		}
 
-		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, projectDir, shared)
+		yamlDoc, err := buildLimaConfig(cpus, memGiB, provisionScript, shared)
 		if err != nil {
 			return err
 		}
@@ -130,8 +130,8 @@ func ensure(name string, cfg config.Config, projectDir string, announceSelection
 	return ensureRunningAndReady(name, cfg, true, announceSelection)
 }
 
-func EnsureForObserver(name string, cfg config.Config, projectDir string) error {
-	return ensure(name, hydrateFromMarker(cfg), projectDir, false)
+func EnsureForObserver(name string, cfg config.Config) error {
+	return ensure(name, hydrateFromMarker(cfg), false)
 }
 
 func EnsureExisting(name string, cfg config.Config) error {

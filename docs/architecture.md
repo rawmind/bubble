@@ -86,7 +86,7 @@ the [README's `bubble export` section](../README.md#bubble-export)).
 `bubble export` runs git inside a throwaway container against the sandbox workspace,
 and git there reads the sandbox's own `.git/config`, which the agent controls. So the
 export container is treated as untrusted too: it mounts only the workspace, never a
-host-visible directory, and bubble requests no writable host mount for the VM either
+host-visible directory, and bubble requests no host mount for the VM either
 (mounts you add yourself through Lima's own `default.yaml` or `override.yaml` still
 apply).
 The patch comes back over the container's stdout (status and markers go to stderr);
@@ -107,6 +107,15 @@ finds one, and export refuses to write through an output directory that has been
 replaced by a symlink. Recreating the VM drops the mount; see the README's
 `bubble export` section for doing that without losing the default patch, which
 `bubble destroy` deletes.
+
+The VM does not mount the project folder, so a file that `.bubbleignore` excludes from the
+copy is not visible in the VM. The project's `.git` is copied, though: a file that was ever
+committed can still be read from the git history, even if `.bubbleignore` lists it.
+
+VMs created by an older bubble still mount the folder read-only until they are recreated: save
+the work with `bubble export --apply` or `bubble export -o <file>` (outside the output
+directory), then run `bubble destroy` and `bubble shell`. `bubble destroy` deletes everything
+else in the VM, including files git ignores, compose volumes and the agent login.
 
 The copy is made once. After that the workspace is durable state, and re-entering resumes
 what the previous session left; `bubble reset` re-imports the host project. See the

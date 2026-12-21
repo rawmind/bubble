@@ -41,7 +41,7 @@ func stubRunCmd(t *testing.T) *[]runCall {
 	checkPreflight = func() error { return nil }
 	newConfig = config.New
 	perProjectVMExists = func(name string) (bool, error) { return false, nil }
-	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
+	ensureVM = func(name string, cfg config.Config) error { return nil }
 
 	calls := &[]runCall{}
 	runVMCommand = func(vmName string, cfg config.Config, projectDir string, networkName string, command []string, mode vm.WorkspaceMode) error {

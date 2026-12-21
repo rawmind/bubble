@@ -11,7 +11,7 @@ import (
 )
 
 func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
-	out, err := buildLimaConfig(9, 28.8, "sample-script-text", "/Users/testuser/project", false)
+	out, err := buildLimaConfig(9, 28.8, "sample-script-text", false)
 	require.NoError(t, err)
 
 	var cfg limaConfig
@@ -35,24 +35,22 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 	require.Contains(t, cfg.Probes[0].Script, "/var/lib/bubble/.setup-complete",
 		"probe script must be sourced from the embedded probeScript var, not this test's provisionScript arg")
 
-	require.Equal(t, []limaMountEntry{
-		{Location: "/Users/testuser/project", Writable: false},
-	}, cfg.Mounts)
+	require.Empty(t, cfg.Mounts)
 }
 
-func TestBuildLimaConfig_PerProjectMountsOnlyTheProjectReadOnly(t *testing.T) {
-	out, err := buildLimaConfig(4, 8.0, "sample-script-text", "/tmp/some-project", false)
+func TestBuildLimaConfig_PerProjectHasNoMounts(t *testing.T) {
+	out, err := buildLimaConfig(4, 8.0, "sample-script-text", false)
 	require.NoError(t, err)
 
 	var cfg limaConfig
 	require.NoError(t, yaml.Unmarshal(out, &cfg))
 
-	require.Equal(t, []limaMountEntry{{Location: "/tmp/some-project", Writable: false}}, cfg.Mounts,
-		"bubble must request no writable host mount: the export output dir is written by host-side bubble only")
+	require.Contains(t, string(out), "mounts: []")
+	require.Empty(t, cfg.Mounts, "a mounted project folder would expose files that .bubbleignore keeps out of the sandbox")
 }
 
 func TestBuildLimaConfigSharedHasNoMounts(t *testing.T) {
-	out, err := buildLimaConfig(4, 8.0, "sample-script-text", "/Users/testuser/project", true)
+	out, err := buildLimaConfig(4, 8.0, "sample-script-text", true)
 	require.NoError(t, err)
 	require.Contains(t, string(out), "mounts: []", "bubble itself must request no mount for the shared VM")
 
@@ -109,7 +107,7 @@ func TestBuildLimaConfig_MemoryIsExactMiBMultiple(t *testing.T) {
 
 	for _, memGiB := range memGiBValues {
 		t.Run(fmt.Sprintf("%.3fGiB", memGiB), func(t *testing.T) {
-			out, err := buildLimaConfig(4, memGiB, "sample-script-text", "/tmp/proj", false)
+			out, err := buildLimaConfig(4, memGiB, "sample-script-text", false)
 			require.NoError(t, err)
 
 			var cfg limaConfig

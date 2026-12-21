@@ -41,6 +41,13 @@ All notable changes to bubble are documented here. The format follows
 - `bubble compose up` refuses to start when the sandbox's compose file differs from the
   host's. Its `--no-sync` flag, which would have skipped that check, is gone.
 - `bubble status` shows the workspace state, and `--log` covers every live session.
+- **New sandbox VMs no longer mount the host project folder.** It was mounted read-only, so files
+  excluded by `.bubbleignore` were still visible in the VM, outside the agent's container. A VM
+  created by an older bubble keeps the mount until you recreate it with `bubble destroy` and
+  `bubble shell`. `bubble destroy` deletes the workspace, the default patch file, compose
+  volumes and the agent login, so first save your work with `bubble export --apply` or
+  `bubble export -o <file>` (outside bubble's output directory). Export leaves out files git
+  ignores and volume data; back up any you need.
 
 ## [0.2.0] - 2026-12-16
 
