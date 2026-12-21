@@ -9,3 +9,7 @@ var provisionScript string
 var probeScript string
 
 const guestSentinelPath = "/var/lib/bubble/.setup-complete"
+
+const guestSetupFailedPath = "/var/lib/bubble/.setup-failed"
+
+const guestSetupLogPath = "/var/log/bubble/setup.log"

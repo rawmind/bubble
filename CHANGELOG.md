@@ -110,6 +110,11 @@ First public release.
 - `bubble destroy` in a project that runs in the shared VM but still has an old per-project VM
   removes only that VM. It used to delete the project's files too, including `changes.patch`
   and the lock that keeps a `reset` away from an open session.
+- `bubble status` gives up after a minute when the VM stops answering partway through, instead
+  of waiting up to 8 minutes for each remaining check.
+- When the setup of a new VM fails, bubble stops within about a minute and shows the end of the
+  setup log, instead of waiting up to an hour for Lima to give up. A download that stalls during
+  setup now fails it instead of holding it open.
 - `bubble export -o` pointed at the default patch path deleted the patch it had just written
   and still reported success. The patch now stays, however the path is spelled, and a symlink
   planted at that path is replaced instead of written through.

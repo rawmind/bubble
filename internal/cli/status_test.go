@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -432,5 +433,52 @@ func TestStatus_ComposeNetworkRelabel_Adjacent(t *testing.T) {
 	require.Greater(t, ni, ci, "the Compose network line renders after the Compose block")
 	for _, l := range lines[ci+1 : ni] {
 		require.True(t, strings.HasPrefix(l, "  "), "only indented compose service rows may sit between the Compose summary and the Compose network line (adjacency)")
+	}
+}
+
+func TestStatusCmd_StopsAtTheFirstQuestionTheVMDoesNotAnswer(t *testing.T) {
+	stuck := fmt.Errorf("Failed to list containers: %w", vm.ErrVMNotAnswering)
+	steps := []struct {
+		name    string
+		breakIt func()
+	}{
+		{"image", func() { imageExists = func(string, config.Config) (bool, error) { return false, stuck } }},
+		{"sessions", func() { listLiveSessions = func(string) ([]string, error) { return nil, stuck } }},
+		{"workspace", func() { workspaceStateProbe = func(string, config.Config) (string, error) { return "", stuck } }},
+		{"network", func() { netExists = func(string, string) (bool, error) { return false, stuck } }},
+		{"containers", func() { listVMContainers = func(string) ([]vm.ContainerRow, error) { return nil, stuck } }},
+	}
+	for i, step := range steps {
+		t.Run(step.name, func(t *testing.T) {
+			stubStatusCompose(t, "running", noCompose, noNetwork)
+			step.breakIt()
+			for _, later := range steps[i+1:] {
+				name := later.name
+				switch name {
+				case "sessions":
+					listLiveSessions = func(string) ([]string, error) {
+						t.Fatalf("asked the VM again after it did not answer: %s", name)
+						return nil, nil
+					}
+				case "workspace":
+					workspaceStateProbe = func(string, config.Config) (string, error) {
+						t.Fatalf("asked the VM again after it did not answer: %s", name)
+						return "", nil
+					}
+				case "network":
+					netExists = func(string, string) (bool, error) {
+						t.Fatalf("asked the VM again after it did not answer: %s", name)
+						return false, nil
+					}
+				case "containers":
+					listVMContainers = func(string) ([]vm.ContainerRow, error) {
+						t.Fatalf("asked the VM again after it did not answer: %s", name)
+						return nil, nil
+					}
+				}
+			}
+			_, err := execRoot(t, []string{"status"})
+			require.ErrorIs(t, err, vm.ErrVMNotAnswering)
+		})
 	}
 }

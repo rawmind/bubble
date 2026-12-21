@@ -1357,13 +1357,16 @@ func stubWorkspaceProbeExec(t *testing.T, out []byte, err error) *[][]string {
 
 func stubWorkspaceProbeStreams(t *testing.T, stdout, stderr []byte, err error) *[][]string {
 	t.Helper()
-	origOutput := runShellOutput
-	t.Cleanup(func() { runShellOutput = origOutput })
+	origProbe := probeVM
+	t.Cleanup(func() { probeVM = origProbe })
 
 	var calls [][]string
-	runShellOutput = func(name string, args ...string) ([]byte, []byte, error) {
+	probeVM = func(name string, args ...string) ([]byte, error) {
 		calls = append(calls, args)
-		return stdout, stderr, err
+		if err != nil {
+			return append(append([]byte{}, stdout...), stderr...), err
+		}
+		return stdout, nil
 	}
 	return &calls
 }

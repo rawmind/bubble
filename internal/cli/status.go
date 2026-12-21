@@ -114,18 +114,34 @@ a read-only tail of the VM console and this project's container logs.`,
 			if ok, markerErr := imageMarkerCur(vmName, cfg); markerErr == nil {
 				markerCurrent = yesNo(ok)
 			}
-			if ok, imgErr := imageExists(vmName, cfg); imgErr == nil {
+			ok, imgErr := imageExists(vmName, cfg)
+			if errors.Is(imgErr, vm.ErrVMNotAnswering) {
+				return imgErr
+			}
+			if imgErr == nil {
 				imageBuilt = yesNo(ok)
 			}
-			if sessions, liveErr := listLiveSessions(vmName); liveErr == nil {
+			sessions, liveErr := listLiveSessions(vmName)
+			if errors.Is(liveErr, vm.ErrVMNotAnswering) {
+				return liveErr
+			}
+			if liveErr == nil {
 				ownSession = yesNo(slices.Contains(sessions, cfg.Name))
 				sharedSessions = strconv.Itoa(len(sessions))
 			}
-			if state, wsErr := workspaceStateProbe(vmName, cfg); wsErr == nil {
+			state, wsErr := workspaceStateProbe(vmName, cfg)
+			if errors.Is(wsErr, vm.ErrVMNotAnswering) {
+				return wsErr
+			}
+			if wsErr == nil {
 				workspace = state
 			}
 			netName := vm.ProjectNetworkName(name)
-			if ok, netErr := netExists(vmName, netName); netErr != nil {
+			ok, netErr := netExists(vmName, netName)
+			if errors.Is(netErr, vm.ErrVMNotAnswering) {
+				return netErr
+			}
+			if netErr != nil {
 				networkState = statusUnknown
 			} else if ok {
 				networkState = netName + " (attached)"
@@ -134,7 +150,11 @@ a read-only tail of the VM console and this project's container logs.`,
 			}
 
 			composeProject := strings.TrimSuffix(netName, "_default")
-			if rows, cerr := listVMContainers(vmName); cerr != nil {
+			rows, cerr := listVMContainers(vmName)
+			if errors.Is(cerr, vm.ErrVMNotAnswering) {
+				return cerr
+			}
+			if cerr != nil {
 				composeSummary = statusUnknown
 			} else {
 				for _, r := range rows {

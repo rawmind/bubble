@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ var realProbeVM = probeVM
 
 func init() {
 	probeVM = func(name string, args ...string) ([]byte, error) { return runShellExec(name, args...) }
+	askVM = func(name string, args ...string) ([]byte, error) { return runShellExec(name, args...) }
 }
 
 const hangingLimactl = "sleep 20 &\nwait"
@@ -218,4 +220,47 @@ esac`)
 	require.NoError(t, err)
 	require.Less(t, time.Since(started), 8*time.Second)
 	require.Contains(t, notices.String(), "the VM is ready, so bubble goes on")
+}
+
+func TestRunStart_StopsWaitingWhenTheSetupFailed(t *testing.T) {
+	notices := shrinkStartTiming(t)
+	limaStartGrace = time.Minute
+	stageFakeLimactl(t, `case "$1" in
+start) echo "step 4 of 8"; sleep 60 & wait ;;
+shell) case "$*" in *tail*) printf 'E: Failed to fetch runsc\033[2J\n' ;; *) echo failed ;; esac ;;
+esac`)
+	started := time.Now()
+	_, err := runStart("vm0", "0s")
+	require.Less(t, time.Since(started), 10*time.Second)
+	require.ErrorContains(t, err, "the setup inside sandbox VM vm0 failed")
+	require.ErrorContains(t, err, "E: Failed to fetch runsc")
+	require.NotContains(t, err.Error(), "\033", "text from the VM must not reach the terminal as control sequences")
+	require.ErrorContains(t, err, "limactl delete --force vm0")
+	require.NotContains(t, notices.String(), "bubble goes on")
+}
+
+func TestVMReadyScript_ReportsOnlyAnUnfinishedSetupAsFailed(t *testing.T) {
+	for _, tc := range []struct {
+		files []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"boot", "complete"}, "ready"},
+		{[]string{"failed"}, "failed"},
+		{[]string{"boot", "complete", "failed"}, "ready"},
+		{[]string{"complete", "failed"}, ""},
+	} {
+		dir := t.TempDir()
+		paths := map[string]string{"boot": "/run/lima-boot-done", "complete": guestSentinelPath, "failed": guestSetupFailedPath}
+		script := vmReadyScript
+		for key, p := range paths {
+			script = strings.ReplaceAll(script, p, filepath.Join(dir, key))
+		}
+		for _, f := range tc.files {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, f), nil, 0o644))
+		}
+		out, err := exec.Command("sh", "-c", script).Output()
+		require.NoError(t, err)
+		require.Equal(t, tc.want, strings.TrimSpace(string(out)), "%v", tc.files)
+	}
 }
