@@ -58,7 +58,7 @@ colliding, because bubble's scoping is per-project by construction:
   (`composeProjectNameFor`), so each stack's containers are namespaced separately.
 - **Network (`<proj>_default`)** — each project gets its own derived CNI network
   (`networkNameFor`), so stacks do not share a bridge.
-- **Workspace** — in shared mode each project rsyncs into its own per-project
+- **Workspace** — in shared mode each project is copied into its own per-project
   subdirectory of the VM workspace, so the copied source trees never overlap.
 
 A `bubble compose down` in the shared VM stays strictly scoped to `-p <proj>` and its

@@ -60,7 +60,7 @@ func TestRunCmd_PassesCommandAfterDoubleDashVerbatim(t *testing.T) {
 	require.Len(t, *calls, 1)
 	require.Equal(t, expectedName, (*calls)[0].vmName)
 	require.Equal(t, []string{"claude", "-p", "do .handoff/TASK.md", "--dangerously-skip-permissions"}, (*calls)[0].command)
-	require.True(t, (*calls)[0].sync, "run re-syncs the host project by default, like shell")
+	require.True(t, (*calls)[0].sync, "run re-syncs the host project by default")
 }
 
 func TestRunCmd_FlagsAfterTheCommandBelongToTheCommand(t *testing.T) {

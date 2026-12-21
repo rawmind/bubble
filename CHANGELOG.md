@@ -6,6 +6,17 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The sandbox workspace persists between sessions.** `bubble shell` and
+  `bubble compose up` copy the host project in on first use only, then resume the workspace.
+  `bubble run` still re-imports the host project unless given `--no-sync`. A sandbox created
+  by an older bubble gets one more copy on its next entry, announced on stderr.
+- Several `bubble shell` sessions can now run in one project at the same time.
+- `bubble compose up` refuses to start when the sandbox's compose file differs from the
+  host's.
+- `bubble status` shows the workspace state, and `--log` covers every live session.
+
 ## [0.2.0] - 2026-12-16
 
 First public release.

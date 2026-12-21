@@ -72,7 +72,7 @@ var composeRestartCmd = &cobra.Command{
 
 func init() {
 	composeUpCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
-	composeUpCmd.Flags().BoolVar(&composeUpNoSync, "no-sync", false, "skip the workspace rsync before bringing the stack up")
+	composeUpCmd.Flags().BoolVar(&composeUpNoSync, "no-sync", false, "do not populate the sandbox workspace from the host or compare its compose file with the host's")
 	composeDownCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
 	composeDownCmd.Flags().BoolVarP(&composeDownVolumes, "volumes", "v", false, "also remove named volumes declared in the compose file")
 	composeLogsCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")

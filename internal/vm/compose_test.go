@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"bubble/internal/config"
 	"bubble/internal/subprocess"
 )
 
@@ -66,16 +67,100 @@ func stubComposeRsyncPush(t *testing.T, vmName string, order *[]string) {
 	t.Helper()
 	stageFakeLimaSSHConfig(t, vmName)
 	orig := runRsyncPush
-	t.Cleanup(func() { runRsyncPush = orig })
+	origDrift := checkComposeDrift
+	t.Cleanup(func() {
+		runRsyncPush = orig
+		checkComposeDrift = origDrift
+	})
 	runRsyncPush = func(args ...string) ([]byte, error) {
 		if order != nil {
 			*order = append(*order, "sync")
 		}
 		return []byte(""), nil
 	}
+	checkComposeDrift = func(string, config.Config, string, string) error { return nil }
+	stubComposeWorkspaceState(t, workspaceAbsent, false)
+}
+
+func stubComposeWorkspaceState(t *testing.T, state workspaceState, marked bool) *int {
+	t.Helper()
+	origProbe, origRead, origWrite, origClear := probeWorkspaceState, workspaceSyncSentinelPresent, writeWorkspaceSyncSentinel, clearWorkspaceSyncSentinel
+	t.Cleanup(func() {
+		probeWorkspaceState, workspaceSyncSentinelPresent, writeWorkspaceSyncSentinel, clearWorkspaceSyncSentinel = origProbe, origRead, origWrite, origClear
+	})
+	marks := 0
+	probeWorkspaceState = func(string, config.Config, string) (workspaceState, error) { return state, nil }
+	workspaceSyncSentinelPresent = func(string, config.Config) (bool, error) { return marked, nil }
+	clearWorkspaceSyncSentinel = func(string, config.Config) error { return nil }
+	writeWorkspaceSyncSentinel = func(string, config.Config) error { marks++; return nil }
+	return &marks
+}
+
+func TestComposeUp_PopulatedWorkspaceIsNotRecopied(t *testing.T) {
+	routeShellOutputToShellExec(t)
+	origShell, origCopy := runShellExec, runCopy
+	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	var order, composeArgs []string
+	runShellExec = composeFakeExec(t, &order, &composeArgs, []byte("Creating container foo\n"), nil)
+	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+	stubComposeRsyncPush(t, cfg.Name, &order)
+	marks := stubComposeWorkspaceState(t, workspacePopulated, true)
+
+	require.NoError(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", false, nil))
+	require.Equal(t, []string{"image", "net", "compose"}, order)
+	require.Zero(t, *marks)
+}
+
+func TestComposeUp_DriftStopsBeforeTheStackStarts(t *testing.T) {
+	routeShellOutputToShellExec(t)
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	var order, composeArgs []string
+	runShellExec = composeFakeExec(t, &order, &composeArgs, nil, nil)
+	stubComposeRsyncPush(t, cfg.Name, &order)
+	stubComposeWorkspaceState(t, workspacePopulated, true)
+	checkComposeDrift = func(string, config.Config, string, string) error { return errors.New("drift") }
+
+	require.EqualError(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", false, nil), "drift")
+	require.Equal(t, []string{"image"}, order)
+}
+
+func TestGuardAgainstComposeDrift(t *testing.T) {
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "compose.yaml"), []byte("services: {}\n"), 0o644))
+	origOutput, origRead := runShellOutput, readWorkspaceFile
+	t.Cleanup(func() { runShellOutput, readWorkspaceFile = origOutput, origRead })
+	runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte("/home/testuser\n"), nil, nil }
+
+	for name, tc := range map[string]struct {
+		body string
+		err  error
+		want string
+	}{
+		"identical":  {body: "services: {}\n"},
+		"different":  {body: "services: {evil: {privileged: true}}\n", want: "bubble run"},
+		"unreadable": {err: errors.New("no such file"), want: "no such file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			readWorkspaceFile = func(_, vmFile string) ([]byte, error) {
+				require.Equal(t, "/home/testuser/workspace/compose.yaml", vmFile)
+				return []byte(tc.body), tc.err
+			}
+			err := guardAgainstComposeDrift(cfg.Name, cfg, projectDir, "compose.yaml")
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
 }
 
 func TestComposeUp_CallOrderImageSyncNetworkCompose(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -93,10 +178,11 @@ func TestComposeUp_CallOrderImageSyncNetworkCompose(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"image", "sync", "net", "compose"}, order,
-		"ensureShellImage must precede SyncWorkspace must precede EnsureNetwork must precede compose up")
+		"ensureShellImage must precede the workspace copy must precede EnsureNetwork must precede compose up")
 }
 
 func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -124,6 +210,7 @@ func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
 }
 
 func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -151,6 +238,7 @@ func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
 }
 
 func TestComposeUp_NoSyncSkipsWorkspaceRsync(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -167,6 +255,7 @@ func TestComposeUp_NoSyncSkipsWorkspaceRsync(t *testing.T) {
 }
 
 func TestComposeUp_WritesComposeLogOnSuccess(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -189,6 +278,7 @@ func TestComposeUp_WritesComposeLogOnSuccess(t *testing.T) {
 }
 
 func TestComposeUp_FailureNamesComposeLogPath(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -208,6 +298,7 @@ func TestComposeUp_FailureNamesComposeLogPath(t *testing.T) {
 }
 
 func TestComposeUp_StaleBridgeDiagnosticNamesDestroy(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -277,6 +368,7 @@ func staleBridgeFakeExec(t *testing.T) func(string, ...string) ([]byte, error) {
 }
 
 func TestComposeUp_StaleBridgeMessage(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	t.Run("shared mode names the exact bridge link, never the whole-VM teardown", func(t *testing.T) {
 		origShell, origCopy := runShellExec, runCopy
 		t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -317,6 +409,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 }
 
 func TestComposeUp_StaleBridgeInComposeOutputIsClassified(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -358,6 +451,7 @@ func TestComposeUp_StaleBridgeInComposeOutputIsClassified(t *testing.T) {
 }
 
 func TestComposeUp_CleanNetworkEmitsNoStaleBridgeDiagnostic(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -449,6 +543,7 @@ func TestComposeNetworkOverrideYAML_MapsEachKeyToExternalBubbleNet(t *testing.T)
 }
 
 func TestComposeUp_DeclaredNetworkInjectsExternalOverride(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -498,6 +593,7 @@ func TestComposeUp_DeclaredNetworkInjectsExternalOverride(t *testing.T) {
 }
 
 func TestComposeUp_NoDeclaredNetworkOmitsOverride(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -546,6 +642,7 @@ func composeDownFakeExec(t *testing.T, captured *[]string, out []byte, cerr erro
 }
 
 func TestComposeDown_DefaultArgvOmitsVolumes(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -569,6 +666,7 @@ func TestComposeDown_DefaultArgvOmitsVolumes(t *testing.T) {
 }
 
 func TestComposeDown_VolumesFlagAppendsV(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -584,6 +682,7 @@ func TestComposeDown_VolumesFlagAppendsV(t *testing.T) {
 }
 
 func TestComposeDown_WritesComposeLogOnSuccess(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -601,6 +700,7 @@ func TestComposeDown_WritesComposeLogOnSuccess(t *testing.T) {
 }
 
 func TestComposeDown_FailureNamesComposeLogPath(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -626,6 +726,7 @@ func composeGuestHomeExec(t *testing.T) func(string, ...string) ([]byte, error) 
 }
 
 func TestComposeLogs_FollowRoutesThroughStreamSeam(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -652,6 +753,7 @@ func TestComposeLogs_FollowRoutesThroughStreamSeam(t *testing.T) {
 }
 
 func TestComposeLogs_TailRoutesThroughBufferedExec(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -684,6 +786,7 @@ func TestComposeLogs_TailRoutesThroughBufferedExec(t *testing.T) {
 }
 
 func TestComposeLogs_SurfacesExecErrorHostSide(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -702,6 +805,7 @@ func TestComposeLogs_SurfacesExecErrorHostSide(t *testing.T) {
 }
 
 func TestComposeLogs_FollowSigintExitsClean(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -715,6 +819,7 @@ func TestComposeLogs_FollowSigintExitsClean(t *testing.T) {
 }
 
 func TestComposeLogs_FollowFailureIsSilentExitError(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec, origStream := runShellExec, runShellStream
 	t.Cleanup(func() { runShellExec, runShellStream = origExec, origStream })
 
@@ -731,6 +836,7 @@ func TestComposeLogs_FollowFailureIsSilentExitError(t *testing.T) {
 }
 
 func TestComposePs_ExecErrorIsSilentAfterStreamingOutput(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -747,6 +853,7 @@ func TestComposePs_ExecErrorIsSilentAfterStreamingOutput(t *testing.T) {
 }
 
 func TestComposeRestart_ExecErrorIsSilentAfterStreamingOutput(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -780,6 +887,7 @@ func composeSubcommandExec(t *testing.T, keyword string, captured *[]string, out
 }
 
 func TestComposePs_ArgvPinsProjectAndFileNoExtraFlags(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -802,6 +910,7 @@ func TestComposePs_ArgvPinsProjectAndFileNoExtraFlags(t *testing.T) {
 }
 
 func TestComposePs_SurfacesExecErrorHostSide(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -815,6 +924,7 @@ func TestComposePs_SurfacesExecErrorHostSide(t *testing.T) {
 }
 
 func TestComposeRestart_EmptyServiceRestartsAll(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -838,6 +948,7 @@ func TestComposeRestart_EmptyServiceRestartsAll(t *testing.T) {
 }
 
 func TestComposeRestart_NamedServiceAppendsPositional(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 
@@ -853,6 +964,7 @@ func TestComposeRestart_NamedServiceAppendsPositional(t *testing.T) {
 }
 
 func TestComposeRestart_SurfacesExecErrorHostSide(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	orig := runShellExec
 	t.Cleanup(func() { runShellExec = orig })
 

@@ -47,14 +47,14 @@ func TestIntegration_SharedRealSandbox(t *testing.T) {
 	out, gerr = hostGit(t, proj, "commit", "-q", "-m", "add shared resync marker")
 	require.NoError(t, gerr, out)
 
-	t.Run("SharedRsyncPath_RepeatShellResyncsNewFile", func(t *testing.T) {
-		okCmd, okWant := okSignal("SHAREDREPEATOK")
-		out := enterSharedShell(t, bin, proj, "test -f ~/bubble/"+resyncMarker+" && "+okCmd)
+	t.Run("SharedRsyncPath_RunReimportsNewFile", func(t *testing.T) {
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--shared", "--", "test", "-f", resyncMarker)
+		out := stdout + stderr
 		lower := strings.ToLower(out)
 		require.NotContains(t, lower, "operation not permitted",
-			"a repeat bubble shell --shared must not fail with the rsync set-times permission error: %s", out)
+			"a repeat copy into the shared VM must not fail with the rsync set-times permission error: %s", out)
 		require.NotContains(t, lower, "failed to sync project into sandbox", out)
-		require.Contains(t, out, okWant,
-			"a second bubble shell --shared must re-sync and expose the newly-added host file — the --rsync-path=sudo rsync fix: %s", out)
+		require.Zero(t, code,
+			"bubble run --shared must re-import the project and expose the newly-added host file — the --rsync-path=sudo rsync fix: %s", out)
 	})
 }

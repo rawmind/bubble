@@ -53,8 +53,9 @@ Flags:
 
 This command requires an existing sandbox — if none exists yet, run
 "bubble shell" first. It also requires the host's "git rev-parse HEAD" to
-match the sandbox's; if they differ, re-run "bubble shell" to resync the
-workspace before exporting again.`,
+match the sandbox's; if they differ, check out the matching commit on the
+host, or run any command with "bubble run" (without --no-sync, with your usual flags) to
+re-import the host project, which discards unexported sandbox changes.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 
 		if exportDryRun && exportApply {

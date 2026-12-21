@@ -20,6 +20,7 @@ var hostHEADPattern = regexp.MustCompile("^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 const headMismatchMarker = "bubble-export: HOST_HEAD_MISMATCH"
 
 const untrackedMarker = "bubble-export: UNTRACKED"
+const exportLabelKey = "bubble.export"
 const defaultOutputDirPerm = 0o700
 const patchFilePerm = 0o600
 const maxPatchBytes = 1 << 30
@@ -80,7 +81,7 @@ func envFlag(enabled bool) string {
 	return ""
 }
 
-func buildExportContainerArgs(vmWorkspacePath, hostHEAD, runUser, imageTag string, noUntracked, dryRun bool) []string {
+func buildExportContainerArgs(vmWorkspacePath, hostHEAD, runUser, projectName, imageTag string, noUntracked, dryRun bool) []string {
 	script := "set -e\n" +
 		"if ! git merge-base --is-ancestor \"$HOST_HEAD\" HEAD; then\n" +
 		"  CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
@@ -105,6 +106,7 @@ func buildExportContainerArgs(vmWorkspacePath, hostHEAD, runUser, imageTag strin
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", runUser,
+		"--label", exportLabelKey + "=" + projectName,
 		"-e", "HOST_HEAD=" + hostHEAD,
 		"-e", "NO_UNTRACKED=" + envFlag(noUntracked),
 		"-e", "DRY_RUN=" + envFlag(dryRun),
@@ -189,11 +191,15 @@ func applyPatchToHost(projectDir string, patch []byte, merge bool) error {
 }
 
 func resolveGuestHome(name string) (string, error) {
-	out, err := runShellExec(name, "sh", "-c", "echo $HOME")
+	stdout, stderr, err := runShellOutput(name, "sh", "-c", "echo $HOME")
 	if err != nil {
-		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", out, err)
+		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", stderr, err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	home := lastOutputToken(stdout)
+	if !strings.HasPrefix(home, "/") {
+		return "", fmt.Errorf("bubble: error: the sandbox reported a home directory that is not an absolute path: %q", home)
+	}
+	return home, nil
 }
 
 var ensureExistingVM = EnsureExisting
@@ -268,14 +274,14 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	}
 	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	patch, out, err := runExportContainer(vmName, buildExportContainerArgs(vmWorkspacePath, hostHEAD, cfg.ContainerdUser, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
+	patch, out, err := runExportContainer(vmName, buildExportContainerArgs(vmWorkspacePath, hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "bubble: error:") {
 			return err
 		}
 		if strings.Contains(string(out), headMismatchMarker) {
 			return fmt.Errorf(
-				"bubble: error: sandbox HEAD has diverged from host HEAD (%s) — the host has moved on since this sandbox was last synced. Check out the matching commit on the host before retrying, or re-run `bubble shell` to resync the workspace onto the host's current HEAD (WARNING: resyncing discards any commits/changes made only inside the sandbox — export what you can first if unsure): %s",
+				"bubble: error: sandbox HEAD has diverged from host HEAD (%s) — either the host has moved on since this sandbox was populated, or the sandbox's own history was rewritten in place by a rebase or an amend. Check out the matching commit on the host before retrying, or run any command with `bubble run` (without --no-sync, with your usual flags) to re-import the host project onto the host's current HEAD (WARNING: re-importing discards everything in the sandbox workspace that is not in the host project, including commits and changes made only inside the sandbox — export what you can first if unsure): %s",
 				hostHEAD, strings.TrimSpace(string(out)),
 			)
 		}

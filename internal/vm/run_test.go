@@ -179,6 +179,14 @@ func stubRunCommandVM(t *testing.T, order *[]string, live []string) {
 	})
 
 	stageFakeLimaSSHConfig(t, "bubble-testshell-0000000000000000")
+	routeShellOutputToShellExec(t)
+	origWrite := writeWorkspaceSyncSentinel
+	t.Cleanup(func() { writeWorkspaceSyncSentinel = origWrite })
+	stubClearSentinel(t)
+	writeWorkspaceSyncSentinel = func(string, config.Config) error {
+		*order = append(*order, "mark")
+		return nil
+	}
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		switch {
@@ -206,7 +214,7 @@ func stubRunCommandVM(t *testing.T, order *[]string, live []string) {
 	}
 }
 
-func TestRunCommand_CallOrderIsImageGuardSyncRun(t *testing.T) {
+func TestRunCommand_CallOrderIsImageGuardSyncMarkRun(t *testing.T) {
 	var order []string
 	stubRunCommandVM(t, &order, nil)
 	cfg := syncWorkspaceTestConfig(t)
@@ -220,7 +228,7 @@ func TestRunCommand_CallOrderIsImageGuardSyncRun(t *testing.T) {
 
 	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"claude", "-p", "x"}, true)
 	require.NoError(t, err)
-	require.Equal(t, []string{"image", "guard", "sync", "run"}, order)
+	require.Equal(t, []string{"image", "guard", "sync", "mark", "run"}, order)
 	require.Equal(t, []string{"claude", "-p", "x"}, gotCommand)
 }
 

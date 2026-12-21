@@ -27,6 +27,7 @@ var imageExists = vm.ImageExists
 var isProvisioned = vm.IsProvisioned
 var sessionContainerLogs = vm.SessionContainerLogs
 var netExists = vm.NetworkExists
+var workspaceStateProbe = vm.WorkspaceState
 
 var statusLogFlag bool
 
@@ -96,6 +97,7 @@ a read-only tail of the VM console and this project's container logs.`,
 		imageBuilt := statusUnknown
 		markerCurrent := statusUnknown
 		ownSession := statusUnknown
+		workspace := statusUnknown
 		sharedSessions := statusUnknown
 		networkState := statusUnknown
 		composeSummary := statusUnknown
@@ -114,6 +116,9 @@ a read-only tail of the VM console and this project's container logs.`,
 			if sessions, liveErr := listLiveSessions(vmName); liveErr == nil {
 				ownSession = yesNo(slices.Contains(sessions, cfg.Name))
 				sharedSessions = strconv.Itoa(len(sessions))
+			}
+			if state, wsErr := workspaceStateProbe(vmName, cfg); wsErr == nil {
+				workspace = state
 			}
 			netName := vm.ProjectNetworkName(name)
 			if ok, netErr := netExists(vmName, netName); netErr != nil {
@@ -151,6 +156,7 @@ a read-only tail of the VM console and this project's container logs.`,
 		fmt.Fprintf(w, "Marker current:\t%s\n", markerCurrent)
 		fmt.Fprintf(w, "Presets:\t%s\n", presets)
 		fmt.Fprintf(w, "Own session live:\t%s\n", ownSession)
+		fmt.Fprintf(w, "Workspace:\t%s\n", sanitizeInline(workspace))
 		fmt.Fprintf(w, "Compose:\t%s\n", composeSummary)
 		for _, r := range composeServices {
 			fmt.Fprintf(w, "  %s\t%s\n", sanitizeInline(r.Service), sanitizeInline(r.Status))
@@ -197,7 +203,10 @@ func printLogs(out io.Writer, cfg config.Config, vmName, state string) {
 	}
 
 	if logs, err := sessionContainerLogs(vmName, cfg.Name); err == nil && len(logs) > 0 {
-		fmt.Fprintf(out, "\n=== container logs (bubble.session=%s) ===\n%s", cfg.Name, sanitizeConsole(tailLines(logs, 200)))
+		tail := tailLines(logs, 200)
+		shown := bytes.Count(tail, []byte(vm.SessionLogDelimiterPrefix))
+		fmt.Fprintf(out, "\n=== logs from %d live container(s) (bubble.session=%s) ===\n%s",
+			shown, cfg.Name, sanitizeConsole(tail))
 	}
 }
 

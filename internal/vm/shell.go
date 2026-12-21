@@ -24,14 +24,45 @@ import (
 
 var runBuildImage = buildImage
 
-var listLiveSessions = ListLiveSessions
-
 var execCommand = exec.Command
 var termMakeRaw = term.MakeRaw
 var termRestore = term.Restore
 
 var muteStderr = logging.MuteStderr
 var unmuteStderr = logging.UnmuteStderr
+
+type workspaceState string
+
+const (
+	workspaceAbsent    workspaceState = "absent"
+	workspaceEmpty     workspaceState = "empty"
+	workspacePopulated workspaceState = "populated"
+	workspaceNotADir   workspaceState = "notadir"
+)
+
+const (
+	workspaceReadoutPopulated       = string(workspacePopulated)
+	workspaceReadoutPendingReimport = "populated (will be re-imported from the host on next entry)"
+)
+
+var workspaceNoticeWriter io.Writer = os.Stderr
+
+const (
+	workspaceProbeTokenPrefix  = "bubble-ws:"
+	workspaceMarkerTokenPrefix = "bubble-mark:"
+)
+
+const workspaceProbeEcho = "  echo '" + workspaceProbeTokenPrefix + " "
+
+const workspaceProbeScript = `if [ -e "$WS" ] && [ ! -d "$WS" ]; then
+` + workspaceProbeEcho + string(workspaceNotADir) + `'
+elif [ ! -d "$WS" ]; then
+` + workspaceProbeEcho + string(workspaceAbsent) + `'
+elif [ -z "$(ls -A "$WS" 2>/dev/null)" ]; then
+` + workspaceProbeEcho + string(workspaceEmpty) + `'
+else
+` + workspaceProbeEcho + string(workspacePopulated) + `'
+fi`
 
 func runWithTerminalRestoreOnPanic(fd int, oldState *term.State, fn func()) {
 	defer func() {
@@ -260,7 +291,7 @@ func stageSSHConfig(cfg config.Config, vmName string) (string, error) {
 	return staged, nil
 }
 
-func SyncWorkspace(vmName string, cfg config.Config, projectDir string) error {
+func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	ignoreMatcher, err := readBubbleIgnore(projectDir)
 	if err != nil {
 		return err
@@ -293,15 +324,253 @@ func SyncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
 	}
 
+	return chownWorkspaceToRunUser(vmName, cfg, workspaceDest)
+}
+
+func chownWorkspaceToRunUser(vmName string, cfg config.Config, workspaceDest string) error {
 	uid, gid, err := readRunUserIDs(cfg)
 	if err != nil {
 		return err
 	}
-	if out, err := runShellExec(vmName, "sudo", "chown", "-R", uid+":"+gid, workspaceDest); err != nil {
+	if out, err := runShellExec(vmName, "sudo", "chown", "-Rh", uid+":"+gid, workspaceDest); err != nil {
 		return subprocess.WrapExitError("Failed to set sandbox workspace ownership", out, err)
 	}
 
 	return nil
+}
+
+func lastOutputToken(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+func tokenAfterPrefix(out []byte, prefix string) (string, bool) {
+	token := lastOutputToken(out)
+	if !strings.HasPrefix(token, prefix+" ") {
+		return token, false
+	}
+	return strings.TrimSpace(strings.TrimPrefix(token, prefix+" ")), true
+}
+
+const workspaceSentinelDirName = ".bubble-populated"
+
+func workspaceDestFor(vmName string, cfg config.Config) (string, error) {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return "", err
+	}
+	return guestHome + "/" + workspaceRelPathFor(vmName, cfg), nil
+}
+
+var probeWorkspaceState = func(vmName string, cfg config.Config, workspaceDest string) (workspaceState, error) {
+	script := "WS=" + shellSingleQuote(workspaceDest) + "\n" + workspaceProbeScript
+	stdout, stderr, err := runShellOutput(vmName, "sudo", "sh", "-c", script)
+	if err != nil {
+		return "", subprocess.WrapExitError("Failed to inspect the sandbox workspace", stderr, err)
+	}
+
+	token, prefixed := tokenAfterPrefix(stdout, workspaceProbeTokenPrefix)
+	if !prefixed {
+		return "", fmt.Errorf("bubble: error: unexpected sandbox workspace probe output %q", token)
+	}
+	switch workspaceState(token) {
+	case workspaceAbsent:
+		return workspaceAbsent, nil
+	case workspaceEmpty:
+		return workspaceEmpty, nil
+	case workspacePopulated:
+		return workspacePopulated, nil
+	case workspaceNotADir:
+		return workspaceNotADir, nil
+	default:
+		return "", fmt.Errorf("bubble: error: unexpected sandbox workspace probe output %q", token)
+	}
+}
+
+func workspaceSentinelPathFor(guestHome string, cfg config.Config) string {
+	return guestHome + "/" + workspaceSentinelDirName + "/" + cfg.Name
+}
+
+var workspaceSyncSentinelPresent = func(vmName string, cfg config.Config) (bool, error) {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return false, err
+	}
+
+	quoted := shellSingleQuote(workspaceSentinelPathFor(guestHome, cfg))
+	script := "if [ -f " + quoted + " ]; then echo '" + workspaceMarkerTokenPrefix + " present'; else echo '" +
+		workspaceMarkerTokenPrefix + " absent'; fi"
+	stdout, stderr, err := runShellOutput(vmName, "sudo", "sh", "-c", script)
+	if err != nil {
+		return false, subprocess.WrapExitError("Failed to check sandbox workspace sync marker", stderr, err)
+	}
+
+	token, prefixed := tokenAfterPrefix(stdout, workspaceMarkerTokenPrefix)
+	if !prefixed {
+		return false, fmt.Errorf("bubble: error: unexpected sandbox workspace sync marker output %q", token)
+	}
+	switch token {
+	case "present":
+		return true, nil
+	case "absent":
+		return false, nil
+	default:
+		return false, fmt.Errorf("bubble: error: unexpected sandbox workspace sync marker output %q", token)
+	}
+}
+
+var writeWorkspaceSyncSentinel = func(vmName string, cfg config.Config) error {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return err
+	}
+
+	script := "mkdir -p " + shellSingleQuote(guestHome+"/"+workspaceSentinelDirName) +
+		" && touch " + shellSingleQuote(workspaceSentinelPathFor(guestHome, cfg))
+	if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
+		return subprocess.WrapExitError("Failed to record sandbox workspace sync marker", out, err)
+	}
+
+	return nil
+}
+
+var clearWorkspaceSyncSentinel = func(vmName string, cfg config.Config) error {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return err
+	}
+	if out, err := runShellExec(vmName, "sudo", "rm", "-f", workspaceSentinelPathFor(guestHome, cfg)); err != nil {
+		return subprocess.WrapExitError("Failed to clear sandbox workspace sync marker", out, err)
+	}
+	return nil
+}
+
+func reimportWorkspace(vmName string, cfg config.Config, projectDir string) error {
+	return withWorkspaceLock(cfg, func() error {
+		if err := guardAgainstLiveSessionClobber(vmName, cfg); err != nil {
+			return err
+		}
+		return populateWorkspace(vmName, cfg, projectDir)
+	})
+}
+
+func populateWorkspace(vmName string, cfg config.Config, projectDir string) error {
+	if err := clearWorkspaceSyncSentinel(vmName, cfg); err != nil {
+		return err
+	}
+	if err := syncWorkspace(vmName, cfg, projectDir); err != nil {
+		return err
+	}
+	return writeWorkspaceSyncSentinel(vmName, cfg)
+}
+
+func guardAgainstLiveCatchUpClobber(vmName string, cfg config.Config) error {
+	for _, predicate := range livenessPredicates {
+		live, err := predicate.live(vmName, cfg)
+		if err != nil {
+			return err
+		}
+		if live {
+			return errors.New(catchUpRefusalPrefix + predicate.catchUpRemedy)
+		}
+	}
+	return nil
+}
+
+func announceCatchUpPopulate(w io.Writer) {
+	fmt.Fprintln(w, "bubble: warning: re-populating this sandbox's workspace from the host one time, because no completed copy is recorded for it (it was created by an older bubble, or the last copy was interrupted) — anything in the workspace that is not in the host project is discarded; after this entry the workspace persists across sessions.")
+}
+
+func guardAgainstNonDirectoryWorkspace(state workspaceState, workspaceDest string) error {
+	if state != workspaceNotADir {
+		return nil
+	}
+	return fmt.Errorf("bubble: error: the sandbox workspace path %s exists but is not a directory. Remove it inside the sandbox and re-run", workspaceDest)
+}
+
+func ensureWorkspacePopulated(vmName string, cfg config.Config, projectDir string) error {
+	workspaceDest, err := workspaceDestFor(vmName, cfg)
+	if err != nil {
+		return err
+	}
+
+	state, err := probeWorkspaceState(vmName, cfg, workspaceDest)
+	if err != nil {
+		return err
+	}
+	if err := guardAgainstNonDirectoryWorkspace(state, workspaceDest); err != nil {
+		return err
+	}
+
+	needsPopulate := state != workspacePopulated
+	if !needsPopulate {
+		marked, markedErr := workspaceSyncSentinelPresent(vmName, cfg)
+		if markedErr != nil {
+			return markedErr
+		}
+		needsPopulate = !marked
+	}
+
+	if needsPopulate {
+		return withWorkspaceLock(cfg, func() error {
+			return populateUnderWorkspaceLock(vmName, cfg, projectDir, workspaceDest)
+		})
+	}
+	return chownWorkspaceToRunUser(vmName, cfg, workspaceDest)
+}
+
+func populateUnderWorkspaceLock(vmName string, cfg config.Config, projectDir, workspaceDest string) error {
+	state, err := probeWorkspaceState(vmName, cfg, workspaceDest)
+	if err != nil {
+		return err
+	}
+	if err := guardAgainstNonDirectoryWorkspace(state, workspaceDest); err != nil {
+		return err
+	}
+
+	if state != workspacePopulated {
+		return populateWorkspace(vmName, cfg, projectDir)
+	}
+
+	marked, err := workspaceSyncSentinelPresent(vmName, cfg)
+	if err != nil {
+		return err
+	}
+	if marked {
+		return chownWorkspaceToRunUser(vmName, cfg, workspaceDest)
+	}
+
+	if err := guardAgainstLiveCatchUpClobber(vmName, cfg); err != nil {
+		return err
+	}
+	announceCatchUpPopulate(workspaceNoticeWriter)
+	return populateWorkspace(vmName, cfg, projectDir)
+}
+
+func WorkspaceState(vmName string, cfg config.Config) (string, error) {
+	workspaceDest, err := workspaceDestFor(vmName, cfg)
+	if err != nil {
+		return "", err
+	}
+
+	state, err := probeWorkspaceState(vmName, cfg, workspaceDest)
+	if err != nil {
+		return "", err
+	}
+	if state != workspacePopulated {
+		return string(state), nil
+	}
+
+	marked, err := workspaceSyncSentinelPresent(vmName, cfg)
+	if err != nil || marked {
+		return workspaceReadoutPopulated, nil
+	}
+	return workspaceReadoutPendingReimport, nil
 }
 
 func ensureShellImage(vmName string, cfg config.Config) error {
@@ -403,21 +672,8 @@ var probeNetworkReachable = func(vmName string, cfg config.Config, networkName s
 	return networkProbeChecklistError(networkName, failures)
 }
 
-func sessionLiveInDir(vmName string, cfg config.Config) (bool, error) {
-	sessions, err := listLiveSessions(vmName)
-	if err != nil {
-		return false, err
-	}
-	for _, label := range sessions {
-		if label == cfg.Name {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func guardAgainstLiveSessionClobber(vmName string, cfg config.Config) error {
-	live, err := sessionLiveInDir(vmName, cfg)
+	live, err := liveSessionForProject(vmName, cfg)
 	if err != nil {
 		return err
 	}
@@ -428,7 +684,7 @@ func guardAgainstLiveSessionClobber(vmName string, cfg config.Config) error {
 }
 
 func guardAgainstConcurrentRun(vmName string, cfg config.Config) error {
-	live, err := sessionLiveInDir(vmName, cfg)
+	live, err := liveSessionForProject(vmName, cfg)
 	if err != nil {
 		return err
 	}
@@ -443,11 +699,7 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
-	if err := guardAgainstLiveSessionClobber(vmName, cfg); err != nil {
-		return err
-	}
-
-	if err := SyncWorkspace(vmName, cfg, projectDir); err != nil {
+	if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
 		return err
 	}
 
@@ -489,10 +741,7 @@ func RunCommand(vmName string, cfg config.Config, projectDir string, networkName
 	}
 
 	if sync {
-		if err := guardAgainstLiveSessionClobber(vmName, cfg); err != nil {
-			return err
-		}
-		if err := SyncWorkspace(vmName, cfg, projectDir); err != nil {
+		if err := reimportWorkspace(vmName, cfg, projectDir); err != nil {
 			return err
 		}
 	} else if err := guardAgainstConcurrentRun(vmName, cfg); err != nil {
