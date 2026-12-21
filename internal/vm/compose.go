@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -326,7 +327,7 @@ func countStarted(out []byte) int {
 		if !strings.Contains(lower, "container") || strings.Contains(lower, "network") || strings.Contains(lower, "volume") {
 			continue
 		}
-		if !containsAny(line, "Creating", "Created", "Starting", "Started", "Running") {
+		if !containsAny(line, "Creating", "Re-creating", "Created", "Starting", "Started", "Running") {
 			continue
 		}
 		fields := strings.Fields(line)
@@ -420,6 +421,22 @@ func readComposeFile(vmName string, cfg config.Config, projectDir, vmRelComposeF
 	return vmData, nil
 }
 
+var composeNameInUse = regexp.MustCompile(`is already used by ID \\*"([0-9a-f]+)`)
+
+func runComposeUp(vmName string, args []string) ([]byte, error) {
+	var all []byte
+	replaced := map[string]bool{}
+	for {
+		out, err := runShellExec(vmName, args...)
+		all = append(all, out...)
+		holder := composeNameInUse.FindSubmatch(out)
+		if err == nil || holder == nil || replaced[string(holder[1])] {
+			return all, err
+		}
+		replaced[string(holder[1])] = true
+	}
+}
+
 func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
@@ -480,7 +497,7 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	composeArgs = append(composeArgs, "--project-directory", vmWorkspace, "up", "-d")
 	composeArgs = append(composeArgs, services...)
 
-	out, cerr := runShellExec(vmName, composeArgs...)
+	out, cerr := runComposeUp(vmName, composeArgs)
 	if lf, lerr := openTruncLog(cfg.ComposeLogPath()); lerr == nil {
 		_, _ = lf.Write(out)
 		_ = lf.Close()

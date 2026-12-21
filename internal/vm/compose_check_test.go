@@ -43,6 +43,14 @@ func TestComposeCheck_RefusesEscapes(t *testing.T) {
 		"service secrets":       {service("secrets: [s]"), "secrets"},
 		"service configs":       {service("configs: [c]"), "configs"},
 		"log path":              {service("logging: {driver: json-file, options: {log-path: /root/x}}"), "log-path"},
+		"restart monitor label": {service("labels: {containerd.io/restart.loguri: 'binary:///bin/sh'}"), "reserved"},
+		"restart label in list": {service("labels: ['containerd.io/restart.status=running']"), "reserved"},
+		"project label":         {service("labels: {com.docker.compose.project: other}"), "reserved"},
+		"session label":         {service("labels: {bubble.session: other}"), "reserved"},
+		"variable label":        {service("labels: ['${L}']"), "uses a variable"},
+		"aliased label":         {"x-l: &l {containerd.io/restart.status: running}\n" + service("labels: *l"), "reserved"},
+		"merged label":          {"x-l: &l {containerd.io/restart.status: running}\n" + service("labels: {<<: *l, a: b}"), "reserved"},
+		"volume label":          {service("tty: true") + "volumes: {v: {labels: {containerd.io/x: y}}}\n", "reserved"},
 		"log driver":            {service("logging: {driver: syslog}"), "syslog"},
 		"key through merge":     {"x-b: &b {privileged: true}\n" + service("<<: *b"), "privileged"},
 		"variable bind":         {service("volumes: ['${SRC}:/x']"), "uses a variable"},
@@ -112,10 +120,12 @@ services:
     healthcheck: {test: [CMD, pg_isready], interval: 5s}
     deploy: {resources: {limits: {memory: 512M}}}
     networks: [back]
+    labels: {traefik.enable: "true", com.example.tier: "${TIER}"}
   web:
     image: nginx
     depends_on: {db: {condition: service_healthy}}
     cap_drop: [ALL]
+    labels: ["traefik.enable=true", "com.example.tier=${TIER}"]
 networks:
   back:
 volumes:
@@ -347,4 +357,41 @@ func TestRunShellInput_PassesStdin(t *testing.T) {
 	out, err := runShellInput("vm", []byte("payload"), "cat")
 	require.NoError(t, err)
 	require.Equal(t, "payload", string(out))
+}
+
+func TestRunComposeUp_RetriesWhileContainersAreReplaced(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	inUse := func(id string) string {
+		return `level=fatal msg="name-store error\nname \"p-web-1\" is already used by ID \"` + id + `\""`
+	}
+	for name, tc := range map[string]struct {
+		outputs []string
+		calls   int
+		fails   bool
+	}{
+		"clean":                 {outputs: []string{""}, calls: 1},
+		"two services replaced": {outputs: []string{inUse("aa"), inUse("bb"), ""}, calls: 3},
+		"name stays taken":      {outputs: []string{inUse("aa"), inUse("aa"), ""}, calls: 2, fails: true},
+		"other failure":         {outputs: []string{"pull failed", ""}, calls: 1, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			runShellExec = func(string, ...string) ([]byte, error) {
+				out := tc.outputs[calls]
+				calls++
+				if out != "" {
+					return []byte(out), errors.New("exit status 1")
+				}
+				return nil, nil
+			}
+			_, err := runComposeUp("vm", []string{"up"})
+			require.Equal(t, tc.fails, err != nil)
+			require.Equal(t, tc.calls, calls)
+		})
+	}
+}
+
+func TestCountStarted_IncludesReplacedContainers(t *testing.T) {
+	require.Equal(t, 1, countStarted([]byte("level=info msg=\"Re-creating container p-web-1\"\n")))
 }

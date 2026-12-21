@@ -34,6 +34,10 @@ var allowedComposeServiceKeys = stringSet(
 
 var allowedComposeVolumeKeys = stringSet("driver", "external", "labels", "name")
 
+var reservedLabelPrefixes = []string{
+	"bubble.", "com.docker.", "containerd.io/", "io.containerd.", "nerdctl/", "org.mobyproject.",
+}
+
 func stringSet(items ...string) map[string]bool {
 	set := make(map[string]bool, len(items))
 	for _, item := range items {
@@ -285,8 +289,44 @@ func checkComposeDeploy(node yaml.Node) string {
 	return ""
 }
 
+func checkComposeLabels(node yaml.Node) string {
+	var keys []string
+	switch node.Kind {
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			if item.Kind != yaml.ScalarNode {
+				return "has an entry that could not be read"
+			}
+			key, _, _ := strings.Cut(item.Value, "=")
+			if hasVariable(key) {
+				return variableRefusal(item.Value)
+			}
+			keys = append(keys, key)
+		}
+	case yaml.MappingNode:
+		var fields map[string]yaml.Node
+		if err := node.Decode(&fields); err != nil {
+			return "has an entry that could not be read"
+		}
+		keys = sortedKeys(fields)
+	case yaml.ScalarNode:
+		if node.Tag != "!!null" {
+			return "could not be read"
+		}
+	}
+	for _, key := range keys {
+		for _, prefix := range reservedLabelPrefixes {
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(key)), prefix) {
+				return fmt.Sprintf("%q is reserved for the container runtime", key)
+			}
+		}
+	}
+	return ""
+}
+
 type composeVolume struct {
 	Driver   string    `yaml:"driver"`
+	Labels   yaml.Node `yaml:"labels"`
 	Name     string    `yaml:"name"`
 	External yaml.Node `yaml:"external"`
 }
@@ -326,6 +366,9 @@ func checkComposeVolume(node yaml.Node) string {
 		if hasVariable(value) {
 			return variableRefusal(value)
 		}
+	}
+	if problem := checkComposeLabels(volume.Labels); problem != "" {
+		return "labels " + problem
 	}
 	if volume.Name != "" && !composeVolumeName.MatchString(volume.Name) {
 		return fmt.Sprintf("name %q is not a volume name", volume.Name)
@@ -389,6 +432,9 @@ func checkComposeDocument(data []byte, baseDir string, checkExists bool, artifac
 		}
 		if logging, ok := raw.Services[name]["logging"]; ok {
 			report("logging", checkComposeLogging(logging))
+		}
+		if labels, ok := raw.Services[name]["labels"]; ok {
+			report("labels", checkComposeLabels(labels))
 		}
 		if deploy, ok := raw.Services[name]["deploy"]; ok {
 			report("deploy", checkComposeDeploy(deploy))
