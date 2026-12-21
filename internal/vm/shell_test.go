@@ -112,6 +112,7 @@ func countOccurrences(args []string, want string) int {
 }
 
 func TestRunContainerShell_MutesStderrAroundRawModeWindow(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origExecCommand := execCommand
 	origMakeRaw := termMakeRaw
@@ -161,6 +162,7 @@ func TestRunContainerShell_MutesStderrAroundRawModeWindow(t *testing.T) {
 }
 
 func TestRunContainerShell_LogsArgvAtDebug(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origExecCommand := execCommand
 	origMakeRaw := termMakeRaw
@@ -260,6 +262,7 @@ func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
 }
 
 func TestResolveShellNetwork_ExplicitFlagEnsuresNetworkAndReturnsName(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -300,6 +303,7 @@ func TestResolveShellNetwork_ExplicitFlagEnsuresNetworkAndReturnsName(t *testing
 }
 
 func TestResolveShellNetwork_AutoJoinExistingPatchesNeverCreates(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -338,6 +342,7 @@ func TestResolveShellNetwork_AutoJoinExistingPatchesNeverCreates(t *testing.T) {
 }
 
 func TestResolveShellNetwork_AutoJoinMissingReturnsEmpty(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
 
@@ -388,6 +393,7 @@ func TestAnnounceNetworkAttach(t *testing.T) {
 }
 
 func TestProbeNetworkReachable_LoopbackDownReturnsChecklist(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell := runShellExec
 	t.Cleanup(func() { runShellExec = origShell })
 
@@ -422,6 +428,7 @@ func TestProbeNetworkReachable_LoopbackDownReturnsChecklist(t *testing.T) {
 }
 
 func TestProbeNetworkReachable_HealthyEmptyNetworkPassesSilently(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell := runShellExec
 	t.Cleanup(func() { runShellExec = origShell })
 
@@ -440,6 +447,7 @@ func TestProbeNetworkReachable_HealthyEmptyNetworkPassesSilently(t *testing.T) {
 }
 
 func TestProbeNetworkReachable_UnrecognizedFailureWraps(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell := runShellExec
 	t.Cleanup(func() { runShellExec = origShell })
 
@@ -717,6 +725,7 @@ func TestRunWithTerminalRestoreOnPanic_NoPanicDoesNotCallRestore(t *testing.T) {
 }
 
 func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origExecCommand := execCommand
 	origMakeRaw := termMakeRaw
@@ -967,6 +976,7 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 }
 
 func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origShell := runContainerShell
 	origExec := runShellExec
 	origBuild := runBuildImage
@@ -1180,6 +1190,7 @@ func TestEnterShell_ResumeDoesNotResync(t *testing.T) {
 }
 
 func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origPush := runRsyncPush
 	t.Cleanup(func() {
@@ -1237,6 +1248,7 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 }
 
 func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origPush := runRsyncPush
 	t.Cleanup(func() {
@@ -1620,6 +1632,7 @@ type workspacePopulateProbe struct {
 }
 
 func stubWorkspacePopulateSeams(t *testing.T, state workspaceState, sentinelPresent bool) *workspacePopulateProbe {
+	routeShellOutputToShellExec(t)
 	t.Helper()
 
 	origExec := runShellExec
@@ -2190,4 +2203,17 @@ func TestEnterShell_ResumeCallOrderIsImageProbeChownShell(t *testing.T) {
 		"the absence of any copy step between the probe and the shell is the point of this assertion")
 	require.Contains(t, chownArgs, "-Rh",
 		"this recursive chown runs as guest root over a tree the sandboxed agent controls; without -h it would follow an agent-planted symlink and change ownership outside the workspace")
+}
+
+func TestWorkspaceDestFor_IgnoresLimaWarnings(t *testing.T) {
+	orig := runShellOutput
+	t.Cleanup(func() { runShellOutput = orig })
+	runShellOutput = func(string, ...string) ([]byte, []byte, error) {
+		return []byte("/home/lima\n"), []byte("time=now level=warning msg=noise\n"), nil
+	}
+	cfg := syncWorkspaceTestConfig(t)
+
+	dest, err := workspaceDestFor(cfg.Name, cfg)
+	require.NoError(t, err)
+	require.Equal(t, "/home/lima/"+config.VMWorkspaceDir, dest)
 }

@@ -73,6 +73,7 @@ func TestBuildContainerCommandArgs_CarriesPresetMountsAndNetwork(t *testing.T) {
 }
 
 func stubRunContainerCommandDeps(t *testing.T, removed *[]string) {
+	routeShellOutputToShellExec(t)
 	t.Helper()
 	origExec := runShellExec
 	origExecCommand := execCommand
@@ -323,6 +324,7 @@ func TestRunCommand_WrapsNonExitError(t *testing.T) {
 }
 
 func TestRunCommand_EmptyCommandErrorsBeforeTouchingVM(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	t.Cleanup(func() { runShellExec = origExec })
 	runShellExec = func(name string, args ...string) ([]byte, error) {

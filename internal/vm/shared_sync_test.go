@@ -33,6 +33,7 @@ func stageFakeLimaSSHConfig(t *testing.T, vmName string) {
 }
 
 func TestSharedSyncUsesRsyncPushWithTransport(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origPush := runRsyncPush
 	t.Cleanup(func() {
@@ -77,6 +78,7 @@ func TestSharedSyncUsesRsyncPushWithTransport(t *testing.T) {
 }
 
 func captureSharedSyncDest(t *testing.T, cfg config.Config, projectDir string) []string {
+	routeShellOutputToShellExec(t)
 	t.Helper()
 	origExec := runShellExec
 	origPush := runRsyncPush
@@ -162,6 +164,7 @@ func TestSharedSyncNoVMLifecycleCalls(t *testing.T) {
 }
 
 func TestSharedSyncEmptyProjectCreatesWorkspace(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origPush := runRsyncPush
 	t.Cleanup(func() {
@@ -218,6 +221,7 @@ func TestSharedSyncRunsReceivingRsyncAsRoot(t *testing.T) {
 }
 
 func TestDefaultSyncUsesRsyncPathOverride(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origPush := runRsyncPush
 	t.Cleanup(func() {
@@ -251,6 +255,7 @@ func TestDefaultSyncUsesRsyncPathOverride(t *testing.T) {
 }
 
 func TestDefaultSyncUsesRsyncPush(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origPush := runRsyncPush
 	t.Cleanup(func() {

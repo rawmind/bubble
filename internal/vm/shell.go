@@ -136,14 +136,6 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	return append(args, containerCmd...), nil
 }
 
-func resolveVMWorkspacePath(vmName string, cfg config.Config) (string, error) {
-	homeOut, err := runShellExec(vmName, "sh", "-c", "echo $HOME")
-	if err != nil {
-		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
-	}
-	return strings.TrimSpace(string(homeOut)) + "/" + workspaceRelPathFor(vmName, cfg), nil
-}
-
 var newRunContainerName = func(cfg config.Config) (string, error) {
 	suffix := make([]byte, 6)
 	if _, err := rand.Read(suffix); err != nil {
@@ -169,7 +161,7 @@ func removeRunContainer(vmName, containerName string) {
 var runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	announceNetworkAttach(stderr, networkName)
 
-	vmWorkspacePath, err := resolveVMWorkspacePath(vmName, cfg)
+	vmWorkspacePath, err := workspaceDestFor(vmName, cfg)
 	if err != nil {
 		return err
 	}
@@ -214,7 +206,7 @@ var runContainerCommand = func(vmName string, cfg config.Config, networkName str
 var runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
 	announceNetworkAttach(stderr, networkName)
 
-	vmWorkspacePath, err := resolveVMWorkspacePath(vmName, cfg)
+	vmWorkspacePath, err := workspaceDestFor(vmName, cfg)
 	if err != nil {
 		return err
 	}
@@ -297,12 +289,10 @@ func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 		return err
 	}
 
-	homeOut, err := runShellExec(vmName, "sh", "-c", "echo $HOME")
+	workspaceDest, err := workspaceDestFor(vmName, cfg)
 	if err != nil {
-		return subprocess.WrapExitError("Failed to resolve sandbox home directory", homeOut, err)
+		return err
 	}
-	guestHome := strings.TrimSpace(string(homeOut))
-	workspaceDest := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
 	if out, err := runShellExec(vmName, "mkdir", "-p", workspaceDest); err != nil {
 		return subprocess.WrapExitError("Failed to prepare sandbox workspace directory", out, err)
