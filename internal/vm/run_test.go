@@ -2,6 +2,7 @@ package vm
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -80,7 +81,9 @@ func stubRunContainerCommandDeps(t *testing.T, removed *[]string) {
 	origName := newRunContainerName
 	origNotify := notifyRunSignals
 	origStop := stopRunSignals
+	origCleanup := runCleanupExec
 	t.Cleanup(func() {
+		runCleanupExec = origCleanup
 		runShellExec = origExec
 		execCommand = origExecCommand
 		newRunContainerName = origName
@@ -90,11 +93,11 @@ func stubRunContainerCommandDeps(t *testing.T, removed *[]string) {
 	newRunContainerName = func(cfg config.Config) (string, error) { return "bubble-test-run-abc", nil }
 	notifyRunSignals = func(c chan<- os.Signal) {}
 	stopRunSignals = func(c chan<- os.Signal) {}
+	runCleanupExec = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		*removed = append(*removed, strings.Join(args[len(args)-2:], ""))
+		return nil, nil
+	}
 	runShellExec = func(name string, args ...string) ([]byte, error) {
-		if len(args) >= 5 && args[0] == "sudo" && args[2] == "rm" && args[3] == "-f" {
-			*removed = append(*removed, args[4])
-			return []byte(""), nil
-		}
 		return []byte("/home/testuser\n"), nil
 	}
 }
@@ -120,7 +123,8 @@ func TestRunContainerCommand_WiresStdioAndArgv(t *testing.T) {
 	require.Equal(t, "err\n", stderr.String())
 	require.Equal(t, "cat", gotArgs[len(gotArgs)-1])
 	require.Contains(t, gotArgs, "/home/testuser/"+workspaceRelPathFor("bubble-testshell-0000000000000000", cfg)+":/home/wanderer/bubble")
-	require.Equal(t, []string{"bubble-test-run-abc"}, removed, "the named container is removed best-effort after every run")
+	require.Equal(t, []string{"bubble-test-run-abc"}, removed, "the named container is removed after every run")
+	require.Equal(t, []string{"--", "sudo", "sh", "-c", startRunScript, "bubble-start", "bubble-test-run-abc", "nerdctl", "run"}, gotArgs[2:11])
 }
 
 func TestRunContainerCommand_SignalRemovesContainerAndKillsClient(t *testing.T) {
@@ -155,6 +159,117 @@ func TestRunContainerCommand_SignalRemovesContainerAndKillsClient(t *testing.T) 
 		t.Fatal("a signal must tear the run down instead of waiting for the sandboxed command")
 	}
 	require.Contains(t, removed, "bubble-test-run-abc", "the remote container must be removed, since killing the local limactl does not stop it")
+}
+
+func interruptedRun(t *testing.T, stderr io.Writer, script string, cleanup func(ctx context.Context) ([]byte, error)) (chan<- os.Signal, <-chan error) {
+	t.Helper()
+	var removed []string
+	stubRunContainerCommandDeps(t, &removed)
+	registered := make(chan chan<- os.Signal, 1)
+	notifyRunSignals = func(c chan<- os.Signal) { registered <- c }
+	execCommand = func(string, ...string) *exec.Cmd { return exec.Command("sh", "-c", script) }
+	runCleanupExec = func(ctx context.Context, _ string, _ ...string) ([]byte, error) { return cleanup(ctx) }
+	cfg := bareRunArgsTestConfig(t, "bubble-testshell-0000000000000000", "wanderer")
+	result := make(chan error, 1)
+	go func() {
+		result <- runContainerCommand("bubble-testshell-0000000000000000", cfg, "", []string{"claude"}, strings.NewReader(""), io.Discard, stderr)
+	}()
+	select {
+	case sigs := <-registered:
+		return sigs, result
+	case <-time.After(5 * time.Second):
+		t.Fatal("run never registered for signals")
+		return nil, nil
+	}
+}
+
+func awaitRun(t *testing.T, result <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-result:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not return")
+		return nil
+	}
+}
+
+func TestRunContainerCommand_ReportsContainerItCouldNotRemove(t *testing.T) {
+	sigs, result := interruptedRun(t, io.Discard, "exec sleep 30", func(context.Context) ([]byte, error) {
+		return []byte("the container is still listed\n"), fakeExitError(1)
+	})
+	sigs <- syscall.SIGTERM
+	err := awaitRun(t, result)
+	require.ErrorContains(t, err, "interrupted by terminated")
+	require.ErrorContains(t, err, "still listed")
+	require.ErrorContains(t, err, "limactl shell bubble-testshell-0000000000000000 -- sudo nerdctl rm -f bubble-test-run-abc")
+	require.Contains(t, err.Error(), "could not confirm")
+}
+
+func TestRunContainerCommand_SecondSignalStopsCleanup(t *testing.T) {
+	cleaning := make(chan struct{})
+	sigs, result := interruptedRun(t, io.Discard, "exec sleep 30", func(ctx context.Context) ([]byte, error) {
+		close(cleaning)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	sigs <- os.Interrupt
+	<-cleaning
+	sigs <- os.Interrupt
+	err := awaitRun(t, result)
+	require.ErrorContains(t, err, "stopped by a second signal")
+	require.ErrorContains(t, err, "nerdctl rm -f")
+}
+
+func TestRunContainerCommand_CleanupTimesOut(t *testing.T) {
+	orig := runCleanupTimeout
+	t.Cleanup(func() { runCleanupTimeout = orig })
+	runCleanupTimeout = 50 * time.Millisecond
+	sigs, result := interruptedRun(t, io.Discard, "exec sleep 30", func(ctx context.Context) ([]byte, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	sigs <- syscall.SIGTERM
+	require.ErrorContains(t, awaitRun(t, result), "timed out")
+}
+
+func TestRunContainerCommand_SignalAfterExitDoesNotStopCleanup(t *testing.T) {
+	cleaning, finish := make(chan struct{}), make(chan struct{})
+	sigs, result := interruptedRun(t, io.Discard, "exit 130", func(ctx context.Context) ([]byte, error) {
+		close(cleaning)
+		select {
+		case <-finish:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	<-cleaning
+	sigs <- os.Interrupt
+	time.Sleep(50 * time.Millisecond)
+	close(finish)
+	err := awaitRun(t, result)
+	require.ErrorContains(t, err, "interrupted by interrupt")
+	require.ErrorContains(t, err, "was removed")
+}
+
+func TestRunContainerCommand_FailedCleanupKeepsExitCodeAndWarns(t *testing.T) {
+	var stderr bytes.Buffer
+	_, result := interruptedRun(t, &stderr, "exit 3", func(context.Context) ([]byte, error) { return nil, fakeExitError(1) })
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, awaitRun(t, result), &exitErr)
+	require.Equal(t, 3, exitErr.ExitCode())
+	require.Contains(t, stderr.String(), "bubble: warning: could not confirm")
+}
+
+func TestRemoveRunContainer_NeverPassesTheWholeName(t *testing.T) {
+	orig := runCleanupExec
+	t.Cleanup(func() { runCleanupExec = orig })
+	var got []string
+	runCleanupExec = func(_ context.Context, _ string, args ...string) ([]byte, error) { got = args; return nil, nil }
+	require.NoError(t, removeRunContainer(context.Background(), "vm", "bubble-x-run-abc"))
+	require.NotContains(t, strings.Join(got, " "), "bubble-x-run-abc", "pkill -f would match and kill the cleanup itself")
+	require.Equal(t, []string{"b", "ubble-x-run-abc"}, got[len(got)-2:])
 }
 
 func TestNewRunContainerName_UniqueAndScopedToSandbox(t *testing.T) {

@@ -283,10 +283,12 @@ echo input | bubble run -- cat
   another shell or run is live there.
 - With `--shared`, the shared-VM binding is recorded before the command runs, so a failing
   command does not leave the project unbound.
-- Interrupting `bubble run` (`SIGINT`/`SIGTERM`/`SIGHUP`) removes its container in the VM,
-  best-effort: an interrupt that lands before the container exists, or a `SIGKILL`, can
-  leave it running. `bubble status` then shows "Own session live: yes", and later runs in
-  that directory refuse to start until it is gone.
+- Interrupting `bubble run` (`SIGINT`/`SIGTERM`/`SIGHUP`) removes its container in the VM and
+  checks that it is gone, also when the container was still starting. This takes at most
+  about 30 seconds; a second interrupt stops waiting. If bubble cannot confirm the removal, it
+  prints the command that removes the container.
+- A `SIGKILL` can leave the container running. `bubble status` then shows
+  "Own session live: yes", and later runs in that directory refuse to start until it is gone.
 
 > **Output from `bubble run` is untrusted.** It was produced inside the sandbox. If a
 > script or another AI agent consumes it, treat it as data, not instructions, and keep
