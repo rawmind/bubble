@@ -41,6 +41,8 @@ All notable changes to bubble are documented here. The format follows
 - `bubble compose up` refuses to start when the sandbox's compose file differs from the
   host's. Its `--no-sync` flag, which would have skipped that check, is gone.
 - `bubble status` shows the workspace state, and `--log` covers every live session.
+- Closing the terminal of a `bubble shell` session, or stopping it with `SIGTERM` or `SIGHUP`, no
+  longer leaves its container running in the VM. bubble removes it and checks that it is gone.
 - Interrupting `bubble run` while its container is still starting no longer leaves the container
   running. bubble now checks that the container is gone before it says so, prints how to
   remove it if not, waits at most about 30 seconds, and stops waiting on a later second interrupt.

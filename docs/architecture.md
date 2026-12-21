@@ -285,6 +285,9 @@ That makes two rules part of the model:
   `run` → `export --apply` in a loop removes the review the isolation model relies on.
   Automate up to `bubble export --dry-run` or `-o <file>`, and have a person apply.
 
+`bubble shell` ends its container the same way as described below for `bubble run`, except that it
+skips the check after a session that exits with 0, because nerdctl has removed the container by then.
+
 A run's container is named, and `bubble run` removes it when it exits, including on `SIGINT`,
 `SIGTERM` or `SIGHUP`, and checks that it is gone. Stopping the local `limactl` does not stop
 the command it started in the VM, so bubble first leaves a marker in the VM that keeps a late

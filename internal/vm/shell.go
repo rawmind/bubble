@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/creack/pty"
@@ -91,8 +92,8 @@ func hostTerminalEnv() []string {
 	return pairs
 }
 
-func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) ([]string, error) {
-	return buildContainerArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName, []string{"-it"}, []string{"bash", "-l"})
+func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string, containerName string) ([]string, error) {
+	return buildContainerArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName, []string{"-it", "--name", containerName}, []string{"bash", "-l"})
 }
 
 func buildContainerCommandArgs(vmName, vmWorkspacePath string, cfg config.Config, networkName string, containerName string, command []string) ([]string, error) {
@@ -141,12 +142,12 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	return append(args, containerCmd...), nil
 }
 
-var newRunContainerName = func(cfg config.Config) (string, error) {
+var newContainerName = func(cfg config.Config, kind string) (string, error) {
 	suffix := make([]byte, 6)
 	if _, err := rand.Read(suffix); err != nil {
 		return "", fmt.Errorf("bubble: error: could not generate a sandbox container name: %w", err)
 	}
-	return cfg.Name + "-run-" + hex.EncodeToString(suffix), nil
+	return cfg.Name + "-" + kind + "-" + hex.EncodeToString(suffix), nil
 }
 
 var notifyRunSignals = func(c chan<- os.Signal) {
@@ -165,7 +166,7 @@ var runContainerCommand = func(vmName string, cfg config.Config, networkName str
 		return err
 	}
 
-	containerName, err := newRunContainerName(cfg)
+	containerName, err := newContainerName(cfg, "run")
 	if err != nil {
 		return err
 	}
@@ -192,7 +193,12 @@ var runContainerCommand = func(vmName string, cfg config.Config, networkName str
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	return waitForRun(cmd, sigs, vmName, containerName, stderr)
+	client := containerClient{
+		wait:  cmd.Wait,
+		kill:  func() { _ = cmd.Process.Kill() },
+		ended: func() {},
+	}
+	return waitForRun(client, sigs, vmName, containerName, stderr)
 }
 
 var runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -203,12 +209,44 @@ var runContainerShell = func(vmName string, cfg config.Config, networkName strin
 		return err
 	}
 
-	args, err := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, hostTerminalEnv(), networkName)
+	containerName, err := newContainerName(cfg, "shell")
 	if err != nil {
 		return err
 	}
-	cmd := execCommand("limactl", args...)
+
+	args, err := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, hostTerminalEnv(), networkName, containerName)
+	if err != nil {
+		return err
+	}
+	cmd := execCommand("limactl", guardRunStart(args, containerName)...)
 	slog.Debug("exec", "argv", cmd.Args)
+
+	sigs := make(chan os.Signal, 2)
+	notifyRunSignals(sigs)
+	defer stopRunSignals(sigs)
+
+	muteStderr()
+	defer unmuteStderr()
+
+	oldState, err := termMakeRaw(int(os.Stdin.Fd()))
+	if err != nil {
+		return err
+	}
+	var restoreOnce sync.Once
+	restoreTerminal := func() {
+		restoreOnce.Do(func() {
+			if restoreErr := termRestore(int(os.Stdin.Fd()), oldState); restoreErr != nil {
+				fmt.Fprintf(os.Stderr, "bubble: warning: failed to restore terminal mode: %v\n", restoreErr)
+			}
+		})
+	}
+	defer restoreTerminal()
+
+	select {
+	case sig := <-sigs:
+		return fmt.Errorf("bubble: error: interrupted by %s before the session started", sig)
+	default:
+	}
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
@@ -221,30 +259,24 @@ var runContainerShell = func(vmName string, cfg config.Config, networkName strin
 	winch <- syscall.SIGWINCH
 	defer func() { signal.Stop(winch); close(winch) }()
 
-	muteStderr()
-	defer unmuteStderr()
-
-	oldState, err := termMakeRaw(int(os.Stdin.Fd()))
-	if err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return err
-	}
-	defer func() {
-		if restoreErr := termRestore(int(os.Stdin.Fd()), oldState); restoreErr != nil {
-			fmt.Fprintf(os.Stderr, "bubble: warning: failed to restore terminal mode: %v\n", restoreErr)
-		}
-	}()
-
 	go runWithTerminalRestoreOnPanic(int(os.Stdin.Fd()), oldState, func() {
 		for range winch {
 			_ = pty.InheritSize(os.Stdin, ptmx)
 		}
 	})
 	go runWithTerminalRestoreOnPanic(int(os.Stdin.Fd()), oldState, func() { _, _ = io.Copy(ptmx, stdin) })
-	_, _ = io.Copy(stdout, ptmx)
 
-	return cmd.Wait()
+	client := containerClient{
+		wait: func() error {
+			_, _ = io.Copy(stdout, ptmx)
+			_ = ptmx.Close()
+			return cmd.Wait()
+		},
+		kill:        func() { _ = cmd.Process.Kill() },
+		ended:       restoreTerminal,
+		trustsExit0: true,
+	}
+	return waitForRun(client, sigs, vmName, containerName, stderr)
 }
 
 func buildRsyncArgs(ignoreMatcher IgnoreMatcher, source, dest string) []string {
