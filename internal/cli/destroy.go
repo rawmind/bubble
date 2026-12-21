@@ -17,6 +17,7 @@ import (
 )
 
 var destroyVM = vm.DestroyVM
+var destroyLeftoverVM = vm.DestroyLeftoverVM
 var listLiveSessions = vm.ListLiveSessions
 var destroyShared = vm.DestroyShared
 
@@ -70,6 +71,11 @@ var destroyCmd = &cobra.Command{
 				fmt.Fprintf(os.Stderr, "bubble: this project runs in the shared VM — nothing to destroy here; use `bubble destroy --shared` to remove the shared VM\n")
 				return nil
 			}
+			if err := destroyLeftoverVM(name); err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "bubble: removed this project's old per-project VM; its sandbox in the shared VM and its exports are kept\n")
+			return nil
 		}
 
 		return destroyVM(name)

@@ -667,6 +667,9 @@ export you want to keep before destroying.
 
 - If the project runs in the shared VM and has no per-project VM, there is nothing to
   destroy locally — bubble points you to `bubble destroy --shared`.
+- If the project runs in the shared VM and still has an old per-project VM, `bubble destroy`
+  removes only that VM. The project's files under `~/.config/bubble` and its exports stay,
+  because they belong to its sandbox in the shared VM.
 - `destroy --shared` **refuses** while any session is live in the shared VM.
 - `destroy --shared` **prompts `[y/N]`** when other projects are still bound to the
   shared VM, since removing it discards all their in-VM workspaces.

@@ -2,11 +2,14 @@ package vm
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"bubble/internal/config"
 )
 
 func isolateBubbleHome(t *testing.T) string {
@@ -210,4 +213,26 @@ func TestDestroyVMSucceedsWhenConfigEntitiesAbsent(t *testing.T) {
 	stubStopDestroy(t)
 
 	require.NoError(t, DestroyVM("bubble-git-never-created"), "cleanup must be idempotent")
+}
+
+func TestDestroyLeftoverVM_KeepsTheProjectFiles(t *testing.T) {
+	restoreEnsureVars(t)
+	isolateBubbleHome(t)
+	calls := stubStopDestroy(t)
+	cfg := syncWorkspaceTestConfig(t)
+	cfg, err := config.New(cfg.Name)
+	require.NoError(t, err)
+	held, err := joinSession(cfg, io.Discard)
+	require.NoError(t, err)
+	defer held.release()
+	require.NoError(t, os.MkdirAll(cfg.OutputDir(), 0o755))
+	require.NoError(t, os.WriteFile(cfg.PatchFilePath(), []byte("patch"), 0o644))
+
+	require.NoError(t, DestroyLeftoverVM(cfg.Name))
+
+	require.Equal(t, []string{"stop:" + cfg.Name, "delete:" + cfg.Name}, *calls)
+	require.FileExists(t, cfg.PatchFilePath())
+	require.FileExists(t, filepath.Join(cfg.SandboxDir, sessionLockFileName))
+	_, err = acquireExclusiveSession(cfg)
+	require.Error(t, err, "the open session must still keep a reset out")
 }

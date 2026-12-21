@@ -281,6 +281,17 @@ func DestroyVM(name string) error {
 	return removeVMConfigEntities(name)
 }
 
+// DestroyLeftoverVM deletes a per-project VM that the project no longer uses
+// and keeps the project's files: they belong to its sandbox in the shared VM,
+// and session.lock must survive while a session there holds it.
+func DestroyLeftoverVM(name string) error {
+	stopBestEffort(name)
+	if out, err := runDestroy(name); err != nil {
+		return subprocess.WrapExitError("Failed to destroy VM", out, err)
+	}
+	return nil
+}
+
 func removeVMConfigEntities(name string) error {
 	cfg, err := config.New(name)
 	if err != nil {
