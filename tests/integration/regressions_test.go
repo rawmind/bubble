@@ -73,6 +73,19 @@ func TestIntegration_RealSandbox(t *testing.T) {
 			"a bare relaunch declares no credential paths, so ~/.claude.json must NOT be mounted into it: %s", gone)
 	})
 
+	t.Run("ClaudeSettings_SeededOnceAndEditsPersist", func(t *testing.T) {
+		okCmd, okWant := okSignal("SETTINGSOK")
+		seeded := enterShellWithArgs(t, bin, proj,
+			`grep -qxF '{"tui": "default"}' ~/.claude/settings.json && printf '{"tui": "fullscreen"}' > ~/.claude/settings.json && `+okCmd,
+			"--preset", "claude-code")
+		require.Contains(t, seeded, okWant, "a new sandbox must start with the classic renderer setting and let it be changed: %s", seeded)
+
+		kept := enterShellWithArgs(t, bin, proj,
+			`grep -qF fullscreen ~/.claude/settings.json && `+okCmd,
+			"--preset", "claude-code")
+		require.Contains(t, kept, okWant, "a changed setting must survive the next session: %s", kept)
+	})
+
 	t.Run("Export_InSandboxCommitExportsAndIsIdempotent", func(t *testing.T) {
 		okCmd, okWant := okSignal("COMMITOK")
 		failCmd, failWant := okSignal("COMMITFAIL")

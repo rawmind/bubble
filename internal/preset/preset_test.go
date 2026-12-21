@@ -30,7 +30,7 @@ func TestBuiltinClaudeCode_Decodes(t *testing.T) {
 	require.Contains(t, p.Install, "npm install -g @anthropic-ai/claude-code")
 	require.Contains(t, p.Verify, "claude --version")
 
-	require.Len(t, p.Mounts, 2)
+	require.Len(t, p.Mounts, 3)
 
 	require.Equal(t, ".claude", p.Mounts[0].Path)
 	require.Equal(t, "dir", p.Mounts[0].Kind)
@@ -44,6 +44,13 @@ func TestBuiltinClaudeCode_Decodes(t *testing.T) {
 	mode1, err := p.Mounts[1].ParsedMode()
 	require.NoError(t, err)
 	require.Equal(t, 0o600, mode1)
+
+	require.Equal(t, ".claude/settings.json", p.Mounts[2].Path)
+	require.Equal(t, "file", p.Mounts[2].Kind)
+	require.JSONEq(t, `{"tui": "default"}`, p.Mounts[2].Init)
+	mode2, err := p.Mounts[2].ParsedMode()
+	require.NoError(t, err)
+	require.Equal(t, 0o600, mode2)
 
 	for _, m := range p.Mounts {
 		require.False(t, strings.HasPrefix(m.Path, "/"), "mount paths are home-relative, got %q", m.Path)
@@ -374,6 +381,8 @@ func TestBuiltins_ReproduceLegacyHardcodedBehavior(t *testing.T) {
 		".claude.json":   {kind: "file", mode: 0o600, init: "{}"},
 		".cursor":        {kind: "dir", mode: 0o700},
 		".config/cursor": {kind: "dir", mode: 0o700},
+
+		".claude/settings.json": {kind: "file", mode: 0o600, init: "{\"tui\": \"default\"}\n"},
 	}
 
 	gotMounts := map[string]mountFact{}
@@ -385,7 +394,7 @@ func TestBuiltins_ReproduceLegacyHardcodedBehavior(t *testing.T) {
 			gotMounts[m.Path] = mountFact{kind: m.Kind, mode: mode, init: m.Init}
 		}
 	}
-	require.Equal(t, wantMounts, gotMounts, "%s: the four credential mount paths, kinds, modes and seeds must match exactly", drift)
+	require.Equal(t, wantMounts, gotMounts, "%s: the mount paths, kinds, modes and seeds must match exactly", drift)
 
 	require.Equal(t, []string{".local/bin"}, HoistPaths(selection),
 		"%s: exactly one PATH entry, contributed by cursor-agent", drift)
