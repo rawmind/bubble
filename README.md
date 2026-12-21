@@ -43,8 +43,8 @@ Every layer nests inside the previous one:
 
 bubble uses a **VM-native credential model**. The agent's credential files
 (`~/.claude` / `~/.claude.json` for the `claude-code` preset) exist **only inside the
-Lima VM**. They are created empty when the sandbox launches, from the mount list the
-selected presets declare, and are **never synced from — or mounted from — your host**.
+Lima VM**. They are created without credentials when the sandbox launches, from the mount
+list the selected presets declare, and are **never synced from — or mounted from — your host**.
 Every container bind-mounts them read-write, so once you authenticate **once** with
 `claude login` inside a `bubble shell` session, that login persists for the lifetime of
 the VM across every future container spun from it.
