@@ -155,7 +155,7 @@ func shrinkStartTiming(t *testing.T) *syncedBuffer {
 	t.Helper()
 	notices := shrinkLimaTimeouts(t)
 	limits := map[*time.Duration]time.Duration{
-		&startQuietPeriod:  200 * time.Millisecond,
+		&startPatience:     200 * time.Millisecond,
 		&startCheckEvery:   50 * time.Millisecond,
 		&startCheckTimeout: 3 * time.Second,
 		&startReadyGrace:   200 * time.Millisecond,
@@ -205,4 +205,17 @@ esac`)
 	out, err := runStart("vm0", "0s")
 	require.Error(t, err)
 	require.Contains(t, string(out), "broken")
+}
+
+func TestRunStart_GoesOnAlthoughLimaKeepsLogging(t *testing.T) {
+	notices := shrinkStartTiming(t)
+	stageFakeLimactl(t, `case "$1" in
+start) while :; do echo "Time sync: guest clock adjusted"; sleep 0.1; done ;;
+shell) echo ready ;;
+esac`)
+	started := time.Now()
+	_, err := runStart("vm0", "0s")
+	require.NoError(t, err)
+	require.Less(t, time.Since(started), 8*time.Second)
+	require.Contains(t, notices.String(), "the VM is ready, so bubble goes on")
 }

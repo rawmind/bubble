@@ -45,9 +45,9 @@ All notable changes to bubble are documented here. The format follows
   not answer at the start of a command, bubble says so after 15 seconds, gives up after a minute, and
   prints how to restart the VM and keep the workspace. Later steps end after 8 minutes. Waiting for another command that sets up the shared VM is announced
   and ends after an hour.
-- When Lima gets stuck while it starts a VM, bubble no longer waits for up to an hour. If Lima reports
-  nothing for a minute, bubble asks the VM itself, and goes on once the VM has been ready for 30
-  seconds.
+- When Lima gets stuck while it starts a VM, bubble no longer waits for up to an hour. If the
+  start takes longer than a minute, bubble asks the VM itself, and goes on once the VM has been ready
+  for 30 seconds.
 - A stray log line during an image build no longer ends up in the saved sandbox user ID, which made
   every later start fail with "malformed cached sandbox user UID/GID". A sandbox that already has this
   problem repairs itself: the next `bubble shell` or `bubble run` rebuilds its image.
