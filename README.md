@@ -409,6 +409,12 @@ After an interrupted copy, `bubble export` and `bubble run --no-sync` refuse unt
 the next `bubble shell`, `bubble run` or `bubble compose up` has copied the project in again. Sandboxes from an older bubble can still be
 exported first.
 
+**Ending a session.** Closing the terminal, or stopping `bubble shell` with `SIGTERM` or
+`SIGHUP`, ends the session: bubble removes its container in the VM and checks that it is gone,
+like `bubble run` does. Files in the workspace stay. Sessions
+cannot be detached: Ctrl-P Ctrl-Q goes to the program in the sandbox. A `SIGKILL` can leave the container running;
+`bubble status` then shows "Own session live: yes".
+
 **Concurrent shells.** Several `bubble shell` sessions can share one workspace. Nothing
 locks files between them; the last writer wins. Copies into one workspace never overlap.
 

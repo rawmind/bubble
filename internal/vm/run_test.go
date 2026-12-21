@@ -69,7 +69,8 @@ func TestBuildContainerCommandArgs_CarriesPresetMountsAndNetwork(t *testing.T) {
 	itAt := indexOf(shellPrefix, "-it")
 	require.Equal(t, []string{"-i", "--name", "bubble-x-run-abc"}, runPrefix[itAt:itAt+3])
 	runPrefix = append(append([]string{}, runPrefix[:itAt]...), runPrefix[itAt+3:]...)
-	shellPrefix = append(append([]string{}, shellPrefix[:itAt]...), shellPrefix[itAt+1:]...)
+	require.Equal(t, []string{"-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc"}, shellPrefix[itAt:itAt+5])
+	shellPrefix = append(append([]string{}, shellPrefix[:itAt]...), shellPrefix[itAt+5:]...)
 	require.Equal(t, shellPrefix, runPrefix, "run must launch the same sandbox as shell, differing only in tty, container name and command")
 }
 
@@ -78,7 +79,7 @@ func stubRunContainerCommandDeps(t *testing.T, removed *[]string) {
 	t.Helper()
 	origExec := runShellExec
 	origExecCommand := execCommand
-	origName := newRunContainerName
+	origName := newContainerName
 	origNotify := notifyRunSignals
 	origStop := stopRunSignals
 	origCleanup := runCleanupExec
@@ -86,11 +87,11 @@ func stubRunContainerCommandDeps(t *testing.T, removed *[]string) {
 		runCleanupExec = origCleanup
 		runShellExec = origExec
 		execCommand = origExecCommand
-		newRunContainerName = origName
+		newContainerName = origName
 		notifyRunSignals = origNotify
 		stopRunSignals = origStop
 	})
-	newRunContainerName = func(cfg config.Config) (string, error) { return "bubble-test-run-abc", nil }
+	newContainerName = func(config.Config, string) (string, error) { return "bubble-test-run-abc", nil }
 	notifyRunSignals = func(c chan<- os.Signal) {}
 	stopRunSignals = func(c chan<- os.Signal) {}
 	runCleanupExec = func(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -337,9 +338,9 @@ func TestRemoveRunContainer_NeverPassesTheWholeName(t *testing.T) {
 
 func TestNewRunContainerName_UniqueAndScopedToSandbox(t *testing.T) {
 	cfg := config.Config{Name: "bubble-proj-0123456789abcdef"}
-	a, err := newRunContainerName(cfg)
+	a, err := newContainerName(cfg, "run")
 	require.NoError(t, err)
-	b, err := newRunContainerName(cfg)
+	b, err := newContainerName(cfg, "run")
 	require.NoError(t, err)
 	require.NotEqual(t, a, b)
 	require.True(t, strings.HasPrefix(a, cfg.Name+"-run-"))

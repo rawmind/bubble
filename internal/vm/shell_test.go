@@ -50,7 +50,7 @@ func buildContainerRunArgsTestConfig(t *testing.T, name, user string) config.Con
 
 func mustRunArgs(t *testing.T, vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string) []string {
 	t.Helper()
-	args, err := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName)
+	args, err := buildContainerRunArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName, "bubble-x-shell-abc")
 	require.NoError(t, err)
 	return args
 }
@@ -63,7 +63,7 @@ func TestBuildContainerRunArgs_MountSetErrorAborts(t *testing.T) {
 		}, nil, "echo claude", "", "claude-ish", []byte("name: claude-ish\n")),
 	}
 
-	args, err := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "")
+	args, err := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "", "bubble-x-shell-abc")
 
 	require.Error(t, err, "a mount set that cannot be built must abort the launch, not degrade it")
 	require.Nil(t, args, "no argv may be returned — an argv missing its -v entries is the half-provisioned sandbox this guards against")
@@ -83,7 +83,7 @@ func TestBuildContainerRunArgs_BareDefault(t *testing.T) {
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it",
+		"sudo", "nerdctl", "run", "--rm", "-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
@@ -209,7 +209,7 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it",
+		"sudo", "nerdctl", "run", "--rm", "-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
@@ -245,7 +245,7 @@ func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
 	require.NotContains(t, args, "--network")
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it",
+		"sudo", "nerdctl", "run", "--rm", "-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
@@ -565,15 +565,6 @@ func TestEnterShell_ProbeRunsOnNetworkedPath(t *testing.T) {
 	require.Equal(t, networkNameFor(cfg.Name), attachedNet)
 }
 
-func TestBuildContainerRunArgs_NoNameFlag(t *testing.T) {
-	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
-	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
-
-	for _, a := range args {
-		require.NotEqual(t, "--name", a)
-	}
-}
-
 func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
 	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
@@ -617,7 +608,7 @@ func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it",
+		"sudo", "nerdctl", "run", "--rm", "-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
@@ -724,7 +715,7 @@ func TestRunWithTerminalRestoreOnPanic_NoPanicDoesNotCallRestore(t *testing.T) {
 	require.False(t, restoreCalled, "termRestore must not be called when fn does not panic")
 }
 
-func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.T) {
+func TestRunContainerShell_MakeRawFailureStartsNothing(t *testing.T) {
 	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origExecCommand := execCommand
@@ -760,7 +751,7 @@ func TestRunContainerShell_MakeRawFailureKillsAndWaitsStartedProcess(t *testing.
 	require.Contains(t, err.Error(), "not a tty (test)")
 
 	require.NotNil(t, capturedCmd)
-	require.NotNil(t, capturedCmd.ProcessState, "the started process must be killed and waited on, not left running")
+	require.Nil(t, capturedCmd.Process, "without a terminal the session must not start, or its container would be left in the VM")
 }
 
 func TestEnterShell_SuccessPassesThroughStdIO(t *testing.T) {

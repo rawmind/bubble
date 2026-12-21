@@ -83,9 +83,16 @@ func leftoverRunContainer(vmName, containerName string, err error) string {
 	return fmt.Sprintf("could not confirm that the sandbox container %s was removed (%s), so the command may still be running. Remove it with: limactl shell %s -- sudo nerdctl rm -f %s", containerName, reason, vmName, containerName)
 }
 
-func waitForRun(cmd *exec.Cmd, sigs <-chan os.Signal, vmName, containerName string, stderr io.Writer) error {
+type containerClient struct {
+	wait        func() error
+	kill        func()
+	ended       func()
+	trustsExit0 bool
+}
+
+func waitForRun(client containerClient, sigs <-chan os.Signal, vmName, containerName string, stderr io.Writer) error {
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- client.wait() }()
 
 	var interrupt os.Signal
 	var interruptedAt time.Time
@@ -96,12 +103,17 @@ func waitForRun(cmd *exec.Cmd, sigs <-chan os.Signal, vmName, containerName stri
 		succeeded = runErr == nil
 	case interrupt = <-sigs:
 		interruptedAt = time.Now()
-		_ = cmd.Process.Kill()
+		client.kill()
 		select {
 		case err := <-done:
 			succeeded = err == nil
 		case <-time.After(runClientWait):
 		}
+	}
+
+	client.ended()
+	if succeeded && client.trustsExit0 {
+		return nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), runCleanupTimeout)
