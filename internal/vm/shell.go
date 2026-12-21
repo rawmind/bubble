@@ -157,12 +157,6 @@ var stopRunSignals = func(c chan<- os.Signal) {
 	signal.Stop(c)
 }
 
-func removeRunContainer(vmName, containerName string) {
-	if out, err := runShellExec(vmName, "sudo", "nerdctl", "rm", "-f", containerName); err != nil {
-		slog.Debug("removing run container best-effort", "name", containerName, "err", err, "output", string(out))
-	}
-}
-
 var runContainerCommand = func(vmName string, cfg config.Config, networkName string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	announceNetworkAttach(stderr, networkName)
 
@@ -180,32 +174,25 @@ var runContainerCommand = func(vmName string, cfg config.Config, networkName str
 	if err != nil {
 		return err
 	}
-	cmd := execCommand("limactl", args...)
+	cmd := execCommand("limactl", guardRunStart(args, containerName)...)
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	slog.Debug("exec", "argv", cmd.Args)
 
-	sigs := make(chan os.Signal, 1)
+	sigs := make(chan os.Signal, 2)
 	notifyRunSignals(sigs)
 	defer stopRunSignals(sigs)
 
+	select {
+	case sig := <-sigs:
+		return fmt.Errorf("bubble: error: interrupted by %s before the command started", sig)
+	default:
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-
-	select {
-	case runErr := <-done:
-		removeRunContainer(vmName, containerName)
-		return runErr
-	case sig := <-sigs:
-		removeRunContainer(vmName, containerName)
-		_ = cmd.Process.Kill()
-		<-done
-		return fmt.Errorf("bubble: error: interrupted by %s; the sandbox container %s was removed", sig, containerName)
-	}
+	return waitForRun(cmd, sigs, vmName, containerName, stderr)
 }
 
 var runContainerShell = func(vmName string, cfg config.Config, networkName string, stdin io.Reader, stdout, stderr io.Writer) error {

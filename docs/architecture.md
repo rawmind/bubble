@@ -285,10 +285,15 @@ That makes two rules part of the model:
   `run` → `export --apply` in a loop removes the review the isolation model relies on.
   Automate up to `bubble export --dry-run` or `-o <file>`, and have a person apply.
 
-A run's container is named, and `bubble run` removes it best-effort when it exits,
-including on `SIGINT`, `SIGTERM` or `SIGHUP`. Removal can miss a container in two cases:
-a signal that arrives before the VM has created the container, and a `SIGKILL`, which
-cannot be intercepted. A container left behind keeps its session label, so
+A run's container is named, and `bubble run` removes it when it exits, including on `SIGINT`,
+`SIGTERM` or `SIGHUP`, and checks that it is gone. Stopping the local `limactl` does not stop
+the command it started in the VM, so bubble first leaves a marker in the VM that keeps a late
+start from going ahead, then kills the starting `nerdctl run`, and only then removes the
+container. If it cannot confirm the removal within about 30 seconds, or a second signal stops
+the wait, it prints the command that removes the container. `SIGHUP`, and any signal within a
+second of the first, does not stop the wait, because closing a terminal sends several at once.
+A `SIGKILL` cannot be
+intercepted and can leave the container running. A container left behind keeps its session label, so
 `bubble status` reports "Own session live: yes", and the next `bubble run` in that
 directory refuses to start. The refusal prints
 the `nerdctl ps` command that lists the leftover container.

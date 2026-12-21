@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"os"
@@ -146,6 +147,82 @@ func TestIntegration_Run(t *testing.T) {
 
 		_, stderr, code := runBubbleRun(t, bin, proj, "", "--no-sync", "--", "true")
 		require.Equal(t, 0, code, "the next run must not be blocked by an orphan; stderr: %s", stderr)
+	})
+
+	t.Run("a run stopped while it is starting leaves no container", func(t *testing.T) {
+		_, stderr, code := runBubbleRun(t, bin, proj, "", "--", "true")
+		require.Zero(t, code, "stderr: %s", stderr)
+		for _, delay := range []time.Duration{0, 200, 800} {
+			delay *= time.Millisecond
+			cmd := bubbleRunCmd(bin, proj, "", "--no-sync", "--", "sleep", "600")
+			var errBuf bytes.Buffer
+			cmd.Stderr = &errBuf
+			require.NoError(t, cmd.Start())
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+
+			require.Eventually(t, func() bool { return exec.Command("pgrep", "-f", "--", "--name "+name+"-run-").Run() == nil }, time.Minute, 5*time.Millisecond,
+				"the run command never started")
+			time.Sleep(delay)
+			require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
+			select {
+			case <-done:
+			case <-time.After(time.Minute):
+				_ = cmd.Process.Kill()
+				t.Fatalf("bubble run did not exit after SIGTERM at %s; stderr: %s", delay, errBuf.String())
+			}
+			t.Logf("signal after %s: %s", delay, strings.TrimSpace(errBuf.String()))
+			require.Contains(t, errBuf.String(), "was removed", "signal after %s", delay)
+
+			time.Sleep(4 * time.Second)
+			out, err := exec.Command("limactl", "shell", name, "--", "sudo", "nerdctl", "ps", "-a", "--format", "{{.Names}}").CombinedOutput()
+			require.NoError(t, err, "listing containers: %s", out)
+			require.NotContains(t, string(out), name+"-run-", "a container appeared after bubble run was stopped at %s", delay)
+		}
+	})
+
+	t.Run("a start that is still pending in the VM does not go ahead after the run was stopped", func(t *testing.T) {
+		inVM := func(script string) *exec.Cmd {
+			return exec.Command("limactl", "shell", "--workdir", "/", name, "--", "sudo", "sh", "-c", script)
+		}
+		pattern := "'--name " + name + "-[r]un-'"
+		freeze := inVM("echo ready; i=0; until pkill -STOP -f -- " + pattern + "; do i=$((i+1)); [ $i -lt 20000 ] || exit 1; done; pkill -STOP -f -- " + pattern + "; echo frozen")
+		freezeOut, err := freeze.StdoutPipe()
+		require.NoError(t, err)
+		frozen := bufio.NewReader(freezeOut)
+		require.NoError(t, freeze.Start())
+		line, err := frozen.ReadString('\n')
+		require.NoError(t, err)
+		require.Equal(t, "ready\n", line)
+
+		cmd := bubbleRunCmd(bin, proj, "", "--no-sync", "--", "sleep", "600")
+		var errBuf bytes.Buffer
+		cmd.Stderr = &errBuf
+		cmd.WaitDelay = 5 * time.Second
+		require.NoError(t, cmd.Start())
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+
+		line, err = frozen.ReadString('\n')
+		require.NoError(t, err, "the start was never seen in the VM")
+		require.Equal(t, "frozen\n", line)
+		require.NoError(t, freeze.Wait())
+		require.Empty(t, liveRunContainers(t, name, name), "the start must be frozen before the container exists")
+
+		require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
+		select {
+		case <-done:
+		case <-time.After(time.Minute):
+			_ = cmd.Process.Kill()
+			t.Fatalf("bubble run did not exit after SIGTERM; stderr: %s", errBuf.String())
+		}
+		t.Logf("stderr: %s", strings.TrimSpace(errBuf.String()))
+
+		out, _ := inVM("pkill -CONT -f -- " + pattern + "; echo resumed").CombinedOutput()
+		require.Contains(t, string(out), "resumed")
+		time.Sleep(6 * time.Second)
+		require.Empty(t, liveRunContainers(t, name, name), "the container started after bubble run said it was removed")
+		require.Contains(t, errBuf.String(), "was removed")
 	})
 
 	t.Run("sandbox work survives a run and is replaced by --sync", func(t *testing.T) {
