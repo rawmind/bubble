@@ -34,6 +34,11 @@ var unmuteStderr = logging.UnmuteStderr
 type workspaceState string
 
 const (
+	sandboxRuntime     = "runsc"
+	sandboxSecurityOpt = "no-new-privileges"
+)
+
+const (
 	workspaceAbsent    workspaceState = "absent"
 	workspaceEmpty     workspaceState = "empty"
 	workspacePopulated workspaceState = "populated"
@@ -107,8 +112,8 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	}
 	args = append(args, runFlags...)
 	args = append(args,
-		"--runtime", "runsc",
-		"--security-opt=no-new-privileges",
+		"--runtime", sandboxRuntime,
+		"--security-opt="+sandboxSecurityOpt,
 		"--user", runUser,
 	)
 	if networkName != "" {
@@ -764,7 +769,7 @@ func networkProbeChecklistError(networkName string, failures []string) error {
 }
 
 var probeNetworkReachable = func(vmName string, cfg config.Config, networkName string) error {
-	out, err := runShellExec(vmName, "sudo", "nerdctl", "run", "--rm", "--runtime", "runsc", "--network", networkName, imageTagFor(vmName, cfg), "sh", "-lc", networkProbeScript)
+	out, err := runShellExec(vmName, "sudo", "nerdctl", "run", "--rm", "--runtime", sandboxRuntime, "--network", networkName, imageTagFor(vmName, cfg), "sh", "-lc", networkProbeScript)
 	if err == nil {
 		return nil
 	}

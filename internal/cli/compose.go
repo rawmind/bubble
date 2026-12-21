@@ -38,8 +38,17 @@ var composeCmd = &cobra.Command{
 var composeUpCmd = &cobra.Command{
 	Use:   "up [service...]",
 	Short: "Bring the project's compose stack up detached inside the sandbox",
-	Args:  cobra.ArbitraryArgs,
-	RunE:  runComposeUp,
+	Long: `Bring the project's compose stack up detached inside the sandbox.
+
+Every service runs under gVisor with no-new-privileges. The compose file is checked
+first and refused if it uses a setting that could reach outside the sandbox, such as
+privileged, cap_add, devices, network_mode, extends, include or secrets, or a
+variable in volumes, env_file or ports.
+
+A bind mount or env_file path is also refused if a symlink takes it outside the
+workspace.`,
+	Args: cobra.ArbitraryArgs,
+	RunE: runComposeUp,
 }
 
 var composeDownCmd = &cobra.Command{

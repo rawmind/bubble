@@ -103,8 +103,8 @@ func buildExportContainerArgs(vmWorkspacePath, hostHEAD, runUser, projectName, i
 
 	return []string{
 		"sudo", "nerdctl", "run", "--rm",
-		"--runtime", "runsc",
-		"--security-opt=no-new-privileges",
+		"--runtime", sandboxRuntime,
+		"--security-opt=" + sandboxSecurityOpt,
 		"--user", runUser,
 		"--label", exportLabelKey + "=" + projectName,
 		"-e", "HOST_HEAD=" + hostHEAD,

@@ -111,11 +111,34 @@ you to run `bubble shell` first.
 bubble: error: compose.yaml differs between the host project and the sandbox workspace (...)
 ```
 
-**What it means:** bubble checks the host's compose file, but the stack runs the copy in the
-sandbox workspace, which persists between sessions. One of the two was edited.
+**What it means:** the stack runs the copy in the sandbox workspace, which persists between
+sessions, and bubble only starts it if it matches yours. One of the two was edited.
 
 **Fix:** make the same edit inside `bubble shell`, bring the sandbox's version out with
 `bubble export`, or run `bubble reset`.
+
+## `bubble compose up` refuses: the file cannot run in the sandbox
+
+```
+bubble: error: this compose file cannot run in the sandbox (...). Fix these before retrying:
+```
+
+**What it means:** the file uses a setting that could reach outside the sandbox, or that a
+file written by the agent could change. Each line names the service and the setting.
+
+**Fix:** change the listed settings. See
+[what a compose file can use](compose-networking.md#what-a-compose-file-can-use).
+
+## `bubble compose up` reports services outside gVisor
+
+```
+bubble: error: these compose services are running outside gVisor: ...
+```
+
+**What it means:** some of the stack's containers were started without gVisor, usually by an
+older bubble.
+
+**Fix:** run `bubble compose down`, then `bubble compose up`. Named volumes are kept.
 
 ## `bubble reset` refuses
 

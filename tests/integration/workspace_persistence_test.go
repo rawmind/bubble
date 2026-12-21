@@ -385,6 +385,87 @@ func TestIntegration_ComposeRefusesDriftedWorkspaceFile(t *testing.T) {
 		"once the two files match again the stack must come up: %s", restoredOut)
 }
 
+const composeHardenedManifest = `services:
+  web:
+    image: nginx:alpine
+    volumes:
+      - ./data:/data
+      - webcache:/var/cache/nginx
+volumes:
+  webcache:
+`
+
+func TestIntegration_ComposeServicesAreConfined(t *testing.T) {
+	requireRealVM(t)
+
+	bin := buildBinary(t)
+	proj := scratchProject(t)
+	require.NoError(t, os.Mkdir(filepath.Join(proj, "data"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(proj, "data", "hello.txt"), []byte("hello\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(composeHardenedManifest), 0o644))
+
+	name, err := naming.NameWithPostfix(proj)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		out, derr := runBubble(t, bin, proj, "destroy")
+		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
+		_ = os.RemoveAll(cfg.OutputDir())
+		_ = os.RemoveAll(cfg.SandboxDir)
+	})
+
+	up := func(wantErr string) {
+		t.Helper()
+		out, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
+		if wantErr == "" {
+			require.NoError(t, err, out)
+			return
+		}
+		require.Error(t, err, out)
+		require.Contains(t, out, wantErr)
+	}
+	down := func() {
+		t.Helper()
+		out, err := runBubble(t, bin, proj, "compose", "down")
+		require.NoError(t, err, out)
+	}
+	inWeb := func(script string) string {
+		t.Helper()
+		out, err := vmExec(t, name, "sudo nerdctl exec $(sudo nerdctl ps -q --filter label=com.docker.compose.service=web) sh -c '"+script+"'")
+		require.NoError(t, err, out)
+		return out
+	}
+
+	up("")
+	require.Contains(t, inWeb("cat /proc/version"), "gvisor")
+	require.Contains(t, inWeb("cat /proc/self/status"), "NoNewPrivs:\t1")
+	require.Contains(t, inWeb("cat /data/hello.txt"), "hello")
+	left, err := vmExec(t, name, "sudo ls -A /run/bubble")
+	require.NoError(t, err, left)
+	require.NotContains(t, left, "compose-", "staged files must be removed")
+	down()
+
+	workspace := "$HOME/" + config.VMWorkspaceDir
+	out, err := vmExec(t, name, "mv "+workspace+"/data "+workspace+"/data.real && ln -s /etc "+workspace+"/data")
+	require.NoError(t, err, out)
+	up("leads outside the workspace")
+	out, err = vmExec(t, name, "rm "+workspace+"/data && mv "+workspace+"/data.real "+workspace+"/data && ln -s /etc/environment "+workspace+"/.env")
+	require.NoError(t, err, out)
+	up(".env")
+	out, err = vmExec(t, name, "rm "+workspace+"/.env")
+	require.NoError(t, err, out)
+
+	up("")
+	composeProject := strings.TrimSuffix(vm.ProjectNetworkName(name), "_default")
+	out, err = vmExec(t, name, "sudo nerdctl compose -p "+composeProject+" -f "+workspace+"/compose.yaml --project-directory "+workspace+" up -d")
+	require.NoError(t, err, out)
+	require.NotContains(t, inWeb("cat /proc/version"), "gvisor")
+	up("")
+	require.Contains(t, inWeb("cat /proc/version"), "gvisor", "a container an older bubble started must be replaced")
+}
+
 func TestIntegration_SharedWorkspacePersistence(t *testing.T) {
 	requireRealVM(t)
 

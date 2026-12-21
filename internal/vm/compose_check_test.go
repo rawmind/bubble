@@ -1,0 +1,350 @@
+package vm
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+
+	"bubble/internal/config"
+)
+
+func checkCompose(body string) error {
+	return checkComposeDocument([]byte(body), "/ws", false, "compose.yaml")
+}
+
+func TestComposeCheck_RefusesEscapes(t *testing.T) {
+	service := func(lines string) string {
+		return "services:\n  web:\n    image: nginx\n    " + strings.ReplaceAll(lines, "\n", "\n    ") + "\n"
+	}
+	for name, tc := range map[string]struct{ body, want string }{
+		"privileged":            {service("privileged: true"), "privileged"},
+		"privileged false":      {service("privileged: false"), "privileged"},
+		"cap_add":               {service("cap_add: [SYS_ADMIN]"), "cap_add"},
+		"devices":               {service("devices: [/dev/vda:/dev/vda]"), "devices"},
+		"device cgroup rules":   {service("device_cgroup_rules: ['a *:* rwm']"), "device_cgroup_rules"},
+		"gpu reservation":       {service("deploy: {resources: {reservations: {devices: [{capabilities: [gpu]}]}}}"), "reserves devices"},
+		"pid":                   {service("pid: host"), "pid"},
+		"ipc":                   {service("ipc: host"), "ipc"},
+		"uts":                   {service("uts: host"), "uts"},
+		"cgroup":                {service("cgroup: host"), "cgroup"},
+		"userns":                {service("userns_mode: host"), "userns_mode"},
+		"network mode":          {service("network_mode: host"), "network_mode"},
+		"runtime":               {service("runtime: runc"), "runtime"},
+		"security_opt":          {service("security_opt: [seccomp=unconfined]"), "security_opt"},
+		"extends":               {service("extends: {file: other.yaml, service: x}"), "extends"},
+		"volumes_from":          {service("volumes_from: [db]"), "volumes_from"},
+		"annotations":           {service("annotations: {dev.gvisor.x: y}"), "annotations"},
+		"service secrets":       {service("secrets: [s]"), "secrets"},
+		"service configs":       {service("configs: [c]"), "configs"},
+		"log path":              {service("logging: {driver: json-file, options: {log-path: /root/x}}"), "log-path"},
+		"log driver":            {service("logging: {driver: syslog}"), "syslog"},
+		"key through merge":     {"x-b: &b {privileged: true}\n" + service("<<: *b"), "privileged"},
+		"variable bind":         {service("volumes: ['${SRC}:/x']"), "uses a variable"},
+		"variable whole volume": {service("volumes: ['$MOUNT']"), "uses a variable"},
+		"variable long bind":    {service("volumes: [{type: bind, source: './${A}', target: /x}]"), "uses a variable"},
+		"variable volume type":  {service("volumes: [{type: '${T}', source: data, target: /x}]"), "uses a variable"},
+		"aliased bind":          {"x-v: &v '/:/host'\n" + service("volumes: [*v]"), "absolute path"},
+		"absolute long bind":    {service("volumes: [{type: bind, source: /etc, target: /x}]"), "absolute path"},
+		"typeless long bind":    {service("volumes: [{source: /etc, target: /x}]"), "absolute path"},
+		"bind without dot":      {service("volumes: [{type: bind, source: ../up, target: /x}]"), "escapes"},
+		"volume type with path": {service("volumes: [{type: volume, source: /etc, target: /x}]"), "not a volume name"},
+		"path without dot":      {service("volumes: ['sub/../../etc:/x']"), "neither a volume name"},
+		"home bind":             {service("volumes: ['~/x:/x']"), "home-relative"},
+		"odd volume type":       {service("volumes: [{type: npipe, source: x, target: /x}]"), "npipe"},
+		"variable env_file":     {service("env_file: '${F}'"), "uses a variable"},
+		"absolute env_file":     {service("env_file: [{path: /etc/environment}]"), "absolute path"},
+		"variable port":         {service("ports: ['${P}:80']"), "uses a variable"},
+		"variable long port":    {service("ports: [{target: 80, published: '${P}'}]"), "uses a variable"},
+		"include":               {"include: [other.yaml]\n" + service("tty: true"), "include"},
+		"secrets":               {service("tty: true") + "secrets: {s: {file: /etc/shadow}}\n", "secrets"},
+		"configs":               {service("tty: true") + "configs: {c: {file: /etc/shadow}}\n", "configs"},
+		"driver_opts":           {service("tty: true") + "volumes: {v: {driver_opts: {type: none, o: bind, device: /}}}\n", "driver_opts"},
+		"volume driver":         {service("tty: true") + "volumes: {v: {driver: nfs}}\n", "nfs"},
+		"volume name path":      {service("tty: true") + "volumes: {v: {name: /etc}}\n", "not a volume name"},
+		"volume name variable":  {service("tty: true") + "volumes: {v: {name: '${N}'}}\n", "uses a variable"},
+		"second document":       {service("tty: true") + "---\nservices: {}\n", "more than one YAML document"},
+		"custom tag":            {service("tty: !reset null"), "custom YAML tag"},
+		"self reference":        {"x-a: &a {b: *a}\n" + service("tty: true"), "expand too far"},
+		"no services":           {"volumes: {}\n", "no services"},
+		"empty file":            {"", "no services"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t, checkCompose(tc.body), tc.want)
+		})
+	}
+}
+
+func TestComposeCheck_AnchorExpansionIsBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("x-0: &a0 [x, x, x, x, x, x, x, x, x]\n")
+	for i := 1; i < 10; i++ {
+		prev, cur := string(rune('0'+i-1)), string(rune('0'+i))
+		b.WriteString("x-" + cur + ": &a" + cur + " [" + strings.TrimSuffix(strings.Repeat("*a"+prev+", ", 9), ", ") + "]\n")
+	}
+	b.WriteString("services: {web: {image: nginx}}\n")
+	require.ErrorContains(t, checkCompose(b.String()), "expand too far")
+}
+
+func TestComposeCheck_OrdinaryFilePasses(t *testing.T) {
+	require.NoError(t, checkCompose(`name: app
+x-common: &common
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+services:
+  db:
+    <<: *common
+    image: postgres:${PG_VERSION:-17}
+    environment: {POSTGRES_PASSWORD: "${PW}"}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - /var/cache/anonymous
+      - {type: volume, source: pgdata, target: /backup}
+      - {type: tmpfs, target: /tmp}
+    ports: ["5432:5432", 8080, {target: 80, published: "8081"}]
+    env_file: [db.env, {path: ./more.env, required: false}]
+    healthcheck: {test: [CMD, pg_isready], interval: 5s}
+    deploy: {resources: {limits: {memory: 512M}}}
+    networks: [back]
+  web:
+    image: nginx
+    depends_on: {db: {condition: service_healthy}}
+    cap_drop: [ALL]
+networks:
+  back:
+volumes:
+  pgdata:
+  named: {name: other, external: true}
+`))
+}
+
+func TestComposeWorkspacePaths(t *testing.T) {
+	doc := parseComposeDoc(t, "services:\n  db:\n    image: x\n    volumes: ['./data:/d', 'vol:/v']\n    env_file: [db.env]\n")
+	require.Equal(t, []string{"./data", ".env", "db.env"}, composeWorkspacePaths(doc))
+}
+
+func TestComposeOverride_ConfinesEveryService(t *testing.T) {
+	doc := parseComposeDoc(t, "x-w: &w {image: nginx}\nservices:\n  api: *w\n  off: {image: x, profiles: [debug]}\nnetworks:\n  app:\n")
+	data, err := composeOverride(doc, "proj_default")
+	require.NoError(t, err)
+	var got struct {
+		Services map[string]struct {
+			Runtime     string   `yaml:"runtime"`
+			SecurityOpt []string `yaml:"security_opt"`
+		} `yaml:"services"`
+		Networks map[string]struct {
+			Name     string `yaml:"name"`
+			External bool   `yaml:"external"`
+		} `yaml:"networks"`
+	}
+	require.NoError(t, yaml.Unmarshal(data, &got))
+	require.Len(t, got.Services, 2)
+	for name, svc := range got.Services {
+		require.Equal(t, "runsc", svc.Runtime, name)
+		require.Equal(t, []string{"no-new-privileges"}, svc.SecurityOpt, name)
+	}
+	require.Equal(t, "proj_default", got.Networks["app"].Name)
+	require.True(t, got.Networks["app"].External)
+}
+
+func TestComposeUp_RunsTheCheckedFileOrNothing(t *testing.T) {
+	const body = "services: {web: {image: nginx}}\n"
+	boom := errors.New("boom")
+	for name, tc := range map[string]struct {
+		body    string
+		arrange func()
+		want    string
+		started bool
+	}{
+		"starts":        {body: body, started: true},
+		"refused file":  {body: "services: {web: {image: nginx, privileged: true}}\n", want: "privileged"},
+		"escaping path": {body: body, arrange: func() { refuseEscapingPaths = func(string, string, string, []string) error { return boom } }, want: "boom"},
+		"staging fails": {body: body, want: "boom", arrange: func() {
+			stageComposeFiles = func(string, string, []byte, []byte) (string, string, func(), error) { return "", "", nil, boom }
+		}},
+		"not in a gVisor": {body: body, started: true, want: "boom", arrange: func() { verifyServicesSandboxed = func(string, string) error { return boom } }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			routeShellOutputToShellExec(t)
+			origShell := runShellExec
+			t.Cleanup(func() { runShellExec = origShell })
+			cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+			var order, args []string
+			runShellExec = composeFakeExec(t, &order, &args, nil, nil)
+			stubComposeRsyncPush(t, cfg.Name, &order)
+			loadComposeFile = func(string, config.Config, string, string, bool) ([]byte, error) { return []byte(tc.body), nil }
+			var staged string
+			cleaned := false
+			stageComposeFiles = func(_, _ string, compose, _ []byte) (string, string, func(), error) {
+				staged = string(compose)
+				return "/s/compose.yaml", "/s/override.yaml", func() { cleaned = true }, nil
+			}
+			if tc.arrange != nil {
+				tc.arrange()
+			}
+
+			err := ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", false, nil)
+			if tc.want == "" {
+				require.NoError(t, err)
+				require.Equal(t, tc.body, staged)
+				require.True(t, cleaned)
+			} else {
+				require.ErrorContains(t, err, tc.want)
+			}
+			require.Equal(t, tc.started, args != nil)
+		})
+	}
+}
+
+func TestStagedComposeFiles_ArePrivateAndRemoved(t *testing.T) {
+	origInput, origExec := runShellInput, runShellExec
+	t.Cleanup(func() { runShellInput, runShellExec = origInput, origExec })
+	written := map[string]string{}
+	runShellInput = func(_ string, stdin []byte, args ...string) ([]byte, error) {
+		script := args[len(args)-1]
+		require.Contains(t, script, "umask 077")
+		written[strings.Trim(script[strings.Index(script, "cat > ")+6:], "'")] = string(stdin)
+		return nil, nil
+	}
+	var removed []string
+	runShellExec = func(_ string, args ...string) ([]byte, error) { removed = args; return nil, nil }
+
+	compose, override, cleanup, err := writeStagedComposeFiles("vm", "proj", []byte("a"), []byte("b"))
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{compose: "a", override: "b"}, written)
+	require.True(t, strings.HasPrefix(compose, "/run/bubble/compose-proj-"))
+	cleanup()
+	require.Equal(t, []string{"sudo", "rm", "-rf", filepath.Dir(compose)}, removed)
+
+	again, _, _, err := writeStagedComposeFiles("vm", "proj", nil, nil)
+	require.NoError(t, err)
+	require.NotEqual(t, compose, again)
+}
+
+func TestCheckWorkspacePaths(t *testing.T) {
+	orig := runShellOutput
+	t.Cleanup(func() { runShellOutput = orig })
+	for name, tc := range map[string]struct{ out, want string }{
+		"inside":        {"/h/ws\x00/h/ws/data\x00", ""},
+		"through link":  {"/h/ws\x00/etc\x00", "./data → leads outside"},
+		"name prefix":   {"/h/ws\x00/h/ws-other/data\x00", "leads outside"},
+		"missing entry": {"/h/ws\x00", "could not read"},
+		"banner":        {"hello\n/h/ws\x00/h/ws/data\x00", "could not read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte(tc.out), nil, nil }
+			err := checkWorkspacePaths("vm", "/h/ws", "compose.yaml", []string{"./data"})
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestReadWorkspaceFile_LimitForUncomparedFile(t *testing.T) {
+	origOutput, origRead := runShellOutput, readWorkspaceFile
+	t.Cleanup(func() { runShellOutput, readWorkspaceFile = origOutput, origRead })
+	runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte("/home/testuser\n"), nil, nil }
+	readWorkspaceFile = func(_, _ string, limit int) ([]byte, error) { return make([]byte, limit), nil }
+	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+	_, err := readComposeFile(cfg.Name, cfg, t.TempDir(), "compose.yaml", false)
+	require.ErrorContains(t, err, "larger than")
+}
+
+func TestCheckServicesSandboxed(t *testing.T) {
+	orig := runShellOutput
+	t.Cleanup(func() { runShellOutput = orig })
+	container := func(service, options string) map[string]any {
+		return map[string]any{
+			"ID": service, "Labels": map[string]string{"com.docker.compose.service": service},
+			"Runtime": map[string]any{"Name": "io.containerd.runc.v2", "Options": map[string]string{"value": options}},
+		}
+	}
+	const gvisor, plain = "Mg4vdXNyL2Jpbi9ydW5zY0gB", "SAE="
+	decoded, err := base64.StdEncoding.DecodeString(gvisor)
+	require.NoError(t, err)
+	require.Contains(t, string(decoded), "/usr/bin/runsc")
+
+	for name, tc := range map[string]struct {
+		ids        string
+		containers []map[string]any
+		want       string
+	}{
+		"none running":  {},
+		"all sandboxed": {ids: "a\nb\n", containers: []map[string]any{container("web", gvisor), container("db", gvisor)}},
+		"one is not":    {ids: "a\nb\n", containers: []map[string]any{container("web", gvisor), container("db", plain)}, want: "outside gVisor: db"},
+		"one missing":   {ids: "a\nb\n", containers: []map[string]any{container("web", gvisor)}, want: "could not check"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runShellOutput = func(_ string, args ...string) ([]byte, []byte, error) {
+				if args[2] == "ps" {
+					return []byte(tc.ids), nil, nil
+				}
+				out, err := json.Marshal(tc.containers)
+				return out, nil, err
+			}
+			err := checkServicesSandboxed("vm", "proj")
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestComposeDown_VolumesOfAnotherProjectAreKept(t *testing.T) {
+	origLoad, origStage, origExec := loadComposeFile, stageComposeFiles, runShellExec
+	t.Cleanup(func() { loadComposeFile, stageComposeFiles, runShellExec = origLoad, origStage, origExec })
+	routeShellOutputToShellExec(t)
+	const head = "services: {web: {image: nginx}}\n"
+	for name, tc := range map[string]struct {
+		body, vm string
+		volumes  bool
+		want     string
+		file     string
+	}{
+		"own volume":            {body: head + "volumes: {data: }\n", vm: SharedVMName, volumes: true, file: "/s/compose.yaml"},
+		"explicit name":         {body: head + "volumes: {data: {name: other}}\n", vm: SharedVMName, volumes: true, want: "name: other"},
+		"name through an alias": {body: "x-v: &v {name: other}\n" + head + "volumes: {data: *v}\n", vm: SharedVMName, volumes: true, want: "name: other"},
+		"external":              {body: head + "volumes: {data: {external: true}}\n", vm: SharedVMName, volumes: true, want: "external"},
+		"without -v":            {body: head + "volumes: {data: {name: other}}\n", vm: SharedVMName},
+		"own VM":                {body: head + "volumes: {data: {name: other}}\n", vm: "bubble-compose-0000000000000000", volumes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
+			loadComposeFile = func(string, config.Config, string, string, bool) ([]byte, error) { return []byte(tc.body), nil }
+			stageComposeFiles = func(string, string, []byte, []byte) (string, string, func(), error) {
+				return "/s/compose.yaml", "", func() {}, nil
+			}
+			var args []string
+			runShellExec = composeDownFakeExec(t, &args, nil, nil)
+			err := ComposeDown(tc.vm, cfg, t.TempDir(), "compose.yaml", tc.volumes)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				require.Nil(t, args)
+				return
+			}
+			require.NoError(t, err)
+			require.Contains(t, args, "down")
+			if tc.file != "" {
+				require.Contains(t, args, tc.file)
+			}
+		})
+	}
+}
+
+func TestRunShellInput_PassesStdin(t *testing.T) {
+	stageFakeLimactl(t, `cat`)
+	out, err := runShellInput("vm", []byte("payload"), "cat")
+	require.NoError(t, err)
+	require.Equal(t, "payload", string(out))
+}
