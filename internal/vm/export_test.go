@@ -511,7 +511,7 @@ func TestExportChanges_HeadMismatchNeverWritesPatchFile(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bubble: error:")
 	require.Contains(t, err.Error(), "diverged")
-	require.Contains(t, err.Error(), "bubble run --sync")
+	require.Contains(t, err.Error(), "bubble reset")
 
 	after, readErr := os.ReadFile(cfg.PatchFilePath())
 	require.NoError(t, readErr)
@@ -543,7 +543,7 @@ func TestExportChanges_HeadMismatchMessage(t *testing.T) {
 	require.Contains(t, msg, hostHEAD)
 	require.Contains(t, msg, "container=aaaa host=bbbb")
 
-	require.Contains(t, msg, "bubble run --sync",
+	require.Contains(t, msg, "bubble reset",
 		"the remediation must name the command that actually re-imports host files")
 	require.NotContains(t, msg, "bubble shell",
 		"shell entry resumes a populated workspace and never re-copies it, so it is not a fix")
@@ -552,8 +552,8 @@ func TestExportChanges_HeadMismatchMessage(t *testing.T) {
 		"first divergence cause must still be offered")
 	require.Contains(t, msg, "rewritten",
 		"second divergence cause: the sandbox's own history was rewritten in place")
-	require.Contains(t, msg, "re-importing discards",
-		"the warning must describe what the re-import destroys, not a re-copy that no longer happens")
+	require.Contains(t, msg, "reset discards",
+		"the warning must describe what reset destroys, not a re-copy that no longer happens")
 }
 
 func TestExportChanges_GenericRunShellExecFailureWrapped(t *testing.T) {

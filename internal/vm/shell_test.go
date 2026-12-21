@@ -2327,7 +2327,7 @@ func TestEnsureWorkspacePopulated_NotesAMovedHostCommit(t *testing.T) {
 			}
 			require.Contains(t, observed.notice.String(), older[:12])
 			require.Contains(t, observed.notice.String(), head[:12])
-			require.Contains(t, observed.notice.String(), "bubble run --sync")
+			require.Contains(t, observed.notice.String(), "bubble reset")
 		})
 	}
 }

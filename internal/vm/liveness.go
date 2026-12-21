@@ -14,18 +14,22 @@ var listLiveSessions = ListLiveSessions
 var listProjectContainers = ListBubbleContainers
 var livenessPredicates = []struct {
 	live          func(vmName string, cfg config.Config) (bool, error)
+	refusal       string
 	catchUpRemedy string
 }{
 	{
 		live:          liveSessionForProject,
+		refusal:       "bubble: error: refusing to reset the sandbox workspace while a bubble session for this directory is live — its in-sandbox changes would be discarded; exit that session first, then re-run",
 		catchUpRemedy: "the workspace a live bubble session for this directory is using — run `bubble export` on the host first if it holds work worth keeping, then exit that session and re-run",
 	},
 	{
 		live:          composeStackRunningFor,
+		refusal:       "bubble: error: refusing to reset the sandbox workspace while this project's compose stack is running — the copy deletes the bind-mount sources its services hold open, which corrupts data directories and databases mid-write; run `bubble compose down` first, then re-run",
 		catchUpRemedy: "the bind-mount sources this project's running compose services hold open, which corrupts data directories and databases mid-write — run `bubble compose down` first, then re-run",
 	},
 	{
 		live:          liveExportForProject,
+		refusal:       "bubble: error: refusing to reset the sandbox workspace while an export for this project is in flight — its patch would be computed against a tree being deleted underneath it; let the export finish, then re-run",
 		catchUpRemedy: "the tree an in-flight `bubble export` for this project is computing its patch against — let the export finish, then re-run",
 	},
 }

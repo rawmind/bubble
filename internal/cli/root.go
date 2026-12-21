@@ -17,7 +17,8 @@ var rootCmd = &cobra.Command{
 
 It populates a durable sandbox workspace from your current project on first entry,
 mounts your host credentials, and drops you into a shell with zero changes landing on
-the host until you explicitly export a patch. The workspace persists across sessions.
+the host until you explicitly export a patch. The workspace persists across sessions;
+"bubble reset" re-imports the host project into it.
 
 Run "bubble shell" from any project directory to get started.`,
 	SilenceErrors: true,
@@ -41,6 +42,7 @@ func init() {
 	rootCmd.AddCommand(runCmd)
 	rootCmd.AddCommand(exportCmd)
 	rootCmd.AddCommand(destroyCmd)
+	rootCmd.AddCommand(resetCmd)
 	rootCmd.AddCommand(statusCmd)
 	rootCmd.AddCommand(composeCmd)
 	rootCmd.AddCommand(lsCmd)

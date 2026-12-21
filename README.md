@@ -245,8 +245,7 @@ bubble export --no-untracked       # tracked-only export (exclude untracked file
 **Requirements / guard:** `export` needs an existing sandbox — run `bubble shell`
 first if none exists. It also requires your host's `git rev-parse HEAD` to match the
 sandbox's. If they have diverged, check out the matching commit on the host, or
-[re-import the host project](#the-persistent-workspace), which discards unexported sandbox
-changes.
+run [`bubble reset`](#bubble-reset), which discards unexported sandbox changes.
 
 **Mutually exclusive combinations** (each errors out):
 
@@ -371,7 +370,7 @@ Per-subcommand flags:
 > **Compose files must match.** bubble checks the compose file on your host, but the stack
 > runs the copy in the sandbox workspace. If the two differ, `bubble compose up` refuses to
 > start. Make the same edit in both places, bring the sandbox's version out with
-> `bubble export`, or [re-import the host project](#the-persistent-workspace).
+> `bubble export`, or run [`bubble reset`](#bubble-reset).
 
 ---
 
@@ -382,9 +381,9 @@ honoring `.bubbleignore`. After that it persists: `bubble shell`, `bubble run`
 and `bubble compose up` resume the files the previous session left, including installed
 dependencies and unexported work. Host changes are not copied in, and sandbox-only files are not deleted.
 
-**Bringing host changes in.** `bubble run --sync` copies the host project in before
-running its command, and discards sandbox changes you have not exported. Pass your usual
-`--preset`, `-f` and `--shared` flags.
+**Bringing host changes in.** Run [`bubble reset`](#bubble-reset), or `bubble run --sync` to copy
+the host project in and run a command in one step. Both discard sandbox changes you have
+not exported.
 
 If the host project is on a different commit than when the workspace was copied, the next
 `bubble shell`, `bubble run` or `bubble compose up` prints a note on stderr and continues.
@@ -603,6 +602,22 @@ regardless of state.
 bubble status
 bubble status --log     # also print host log files + a tail of in-VM logs when running
 ```
+
+### `bubble reset`
+
+Clears the sandbox workspace and copies the host project in again, honoring `.bubbleignore`.
+
+```
+bubble reset            # asks for confirmation first
+bubble reset --force    # skip the prompt (short form: -y)
+```
+
+- It discards everything in the workspace that is not in the host project. Run
+  `bubble export` first to keep unexported work.
+- Without a terminal it refuses unless you pass `--force`.
+- It refuses while this project has a live session, a running compose stack or an export in
+  progress. Other projects in the shared VM never block it.
+- It uses the VM this project is bound to, and never creates a sandbox or rebuilds the image.
 
 ### `bubble destroy`
 

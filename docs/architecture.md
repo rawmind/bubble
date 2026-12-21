@@ -109,7 +109,7 @@ replaced by a symlink. Recreating the VM drops the mount; see the README's
 `bubble destroy` deletes.
 
 The copy is made once. After that the workspace is durable state, and re-entering resumes
-what the previous session left. See the
+what the previous session left; `bubble reset` re-imports the host project. See the
 [README's persistent-workspace section](../README.md#the-persistent-workspace).
 
 ## The VM-native credential model
@@ -246,8 +246,8 @@ in its own help text:
   unavailable), not that your sandbox is in a bad state.
 - **Mutating.** `bubble shell`, `bubble run` and `bubble compose up` ensure/create the VM
   and containers. `shell`, `run` and `compose up` populate the sandbox workspace from the host
-  the first time; `run --sync` copies it in again;
-  `bubble destroy` tears them down; `bubble export --apply` writes into your host working
+  the first time; `reset` and `run --sync` copy it in again; `bubble destroy` tears them
+  down; `bubble export --apply` writes into your host working
   tree. These are the commands that change state — on the VM, or (only for
   `export --apply`) on your host.
 

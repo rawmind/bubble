@@ -63,6 +63,7 @@ func stubResetExportProbe(t *testing.T, liveProject, ids string, err error) {
 
 func stubResetVMCalls(t *testing.T) (pushArgs *[]string, pushCount *int, sentinelPuts *int) {
 	t.Helper()
+	routeShellOutputToShellExec(t)
 	origExec := runShellExec
 	origPush := runRsyncPush
 	origWrite := writeWorkspaceSyncSentinel
@@ -218,7 +219,7 @@ func TestGuardAgainstLiveCatchUpClobber_RemediatesForEntryNotReset(t *testing.T)
 		"a sibling project's session on the shared VM must not block this project's entry")
 }
 
-func TestGuardAgainstLiveCatchUpClobber_CoversEveryPredicate(t *testing.T) {
+func TestGuardAgainstLiveCatchUpClobber_CoversEveryResetPredicate(t *testing.T) {
 	cfg := config.Config{Name: "bubble-testshell-0000000000000000"}
 
 	orig := livenessPredicates
@@ -234,9 +235,18 @@ func TestGuardAgainstLiveCatchUpClobber_CoversEveryPredicate(t *testing.T) {
 			extended[i].live = quiet
 		}
 		extended[len(orig)].live = func(vmName string, cfg config.Config) (bool, error) { return true, nil }
+		extended[len(orig)].refusal = "bubble: error: refusing to reset — " + sentinel
 		extended[len(orig)].catchUpRemedy = "the workspace — " + sentinel
 		livenessPredicates = extended
 	}
+
+	t.Run("the reset guard refuses on an injected fourth predicate", func(t *testing.T) {
+		tableWithFourthRow()
+
+		err := guardAgainstLiveResetClobber(cfg.Name, cfg)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), sentinel)
+	})
 
 	t.Run("the catch-up guard refuses on the same injected fourth predicate", func(t *testing.T) {
 		tableWithFourthRow()
@@ -251,6 +261,7 @@ func TestGuardAgainstLiveCatchUpClobber_CoversEveryPredicate(t *testing.T) {
 	t.Run("every row carries both messages", func(t *testing.T) {
 		livenessPredicates = orig
 		for i, predicate := range livenessPredicates {
+			require.NotEmpty(t, predicate.refusal, "row %d has no reset refusal", i)
 			require.NotEmpty(t, predicate.catchUpRemedy, "row %d has no catch-up remedy", i)
 		}
 	})

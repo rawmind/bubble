@@ -1,0 +1,121 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"bubble/internal/config"
+	"bubble/internal/logging"
+	"bubble/internal/naming"
+	"bubble/internal/vm"
+)
+
+var resetWorkspace = vm.ResetWorkspace
+var ensureExistingSandbox = vm.EnsureExisting
+
+var stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+var resetForce bool
+
+func init() {
+	resetCmd.Flags().BoolVarP(&resetForce, "force", "y", false, "skip the confirmation prompt and reset the workspace immediately")
+}
+
+var resetCmd = &cobra.Command{
+	Use:   "reset",
+	Short: "Clear the sandbox workspace and re-copy the host project into it",
+	Long: `Discard the sandbox workspace and re-copy the current host project into it.
+
+"bubble shell", "bubble compose up" and "bubble run" without --sync resume whatever
+the previous session left behind once the first copy has completed; use reset to
+bring host changes in.
+
+Everything in the sandbox workspace that is not present in the host project is
+discarded, including files the agent created and edits it has not exported.
+Run "bubble export" first if you want to keep any of it.
+
+".bubbleignore" is honored exactly as it is during first-run population, and the
+workspace is left owned by the sandbox run user.
+
+The VM is selected from this project's binding, so a shared-bound project resets
+its own subdirectory inside the shared VM and never touches a sibling project's.
+
+Three kinds of live work block a reset. Each names its own remedy when it refuses:
+
+  - a live bubble session for this directory — exit it first;
+  - a running compose stack for this project — run "bubble compose down" first;
+  - an in-flight "bubble export" for this project — let it finish, then re-run.
+
+A sibling project's session, stack or export in the shared VM never blocks this
+project's reset.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := checkPreflight(); err != nil {
+			return err
+		}
+
+		cwd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+		}
+
+		name, err := naming.NameWithPostfix(cwd)
+		if err != nil {
+			return err
+		}
+
+		cfg, err := newConfig(name)
+		if err != nil {
+			return err
+		}
+
+		if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
+			slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
+		}
+
+		binding, hasBinding, err := config.ReadBinding(cfg)
+		if err != nil {
+			return err
+		}
+
+		vmName := name
+		if hasBinding && binding.Mode == config.BindingModeShared {
+			vmName = vm.SharedVMName
+		}
+
+		if err := ensureExistingSandbox(vmName, cfg); err != nil {
+			return err
+		}
+
+		if resetForce {
+			return resetWorkspace(vmName, cfg, cwd, true)
+		}
+
+		err = resetWorkspace(vmName, cfg, cwd, false)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, vm.ErrResetNeedsConfirmation) {
+			return err
+		}
+
+		if !stdinIsTerminal() {
+			return fmt.Errorf("bubble: error: refusing to reset without a terminal to confirm on — re-run with --force (-y) if you are sure")
+		}
+
+		fmt.Fprintf(cmd.ErrOrStderr(), "bubble: this discards everything in the sandbox workspace that is not in the host project, including unexported agent changes — run `bubble export` first to keep them. Continue? [y/N] ")
+		reader := bufio.NewReader(cmd.InOrStdin())
+		line, _ := reader.ReadString('\n')
+		if !isYes(line) {
+			fmt.Fprintln(cmd.ErrOrStderr(), "bubble: aborted; the sandbox workspace was not reset")
+			return nil
+		}
+
+		return resetWorkspace(vmName, cfg, cwd, true)
+	},
+}

@@ -84,8 +84,7 @@ message (`internal/vm/export.go`) is:
 bubble: error: sandbox HEAD has diverged from host HEAD (<host-head>) — either the host has
 moved on since this sandbox was populated, or the sandbox's own history was rewritten in
 place by a rebase or an amend. Check out the matching commit on the host before retrying,
-or run any command with `bubble run --sync` (with your usual flags) to
-re-import the host project onto the host's current HEAD (WARNING: re-importing discards
+or run `bubble reset` to re-import the host project onto the host's current HEAD (WARNING: reset discards
 everything in the sandbox workspace that is not in the host project, including commits and
 changes made only inside the sandbox — export what you can first if unsure): ...
 ```
@@ -96,13 +95,12 @@ was built against, so the diff bubble would compute is not meaningful.
 **Fix — two options, as the message states:**
 
 1. **Check out the matching commit on the host**, then retry `bubble export`; or
-2. **Re-import the host project** with `bubble run --sync` and your usual flags: for example
-   `bubble run --sync --preset claude-code -- true`.
+2. **Run `bubble reset`** to re-import the host project.
 
-> **Warning (from the message itself):** re-importing **discards any
+> **Warning (from the message itself):** `bubble reset` **discards any
 > commits or changes made only inside the sandbox.** If you might have unexported work
 > in the sandbox, export what you can *first* (option 1 above, or export against the
-> old base) before you re-import.
+> old base) before you reset.
 
 Related guard: `export` also requires an existing sandbox — if none exists yet, it tells
 you to run `bubble shell` first.
@@ -117,7 +115,16 @@ bubble: error: compose.yaml differs between the host project and the sandbox wor
 sandbox workspace, which persists between sessions. One of the two was edited.
 
 **Fix:** make the same edit inside `bubble shell`, bring the sandbox's version out with
-`bubble export`, or re-import the host project as described above.
+`bubble export`, or run `bubble reset`.
+
+## `bubble reset` refuses
+
+```
+bubble: error: refusing to reset the sandbox workspace while ...
+```
+
+**Fix:** the message names what is still using the workspace. Exit the live session, run
+`bubble compose down`, or let the export finish, then run `bubble reset` again.
 
 ## A command refuses to copy the project in again
 
