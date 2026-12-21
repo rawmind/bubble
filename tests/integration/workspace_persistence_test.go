@@ -276,7 +276,7 @@ func TestIntegration_ConcurrentShells(t *testing.T) {
 	blockedOut, blockedErrOut, blockedErr := runBubbleSplit(t, bin, proj, "reset", "--force")
 	require.Error(t, blockedErr,
 		"reset must refuse while a session for this directory is live; stdout:\n%s\nstderr:\n%s", blockedOut, blockedErrOut)
-	require.Contains(t, blockedOut+blockedErrOut, "exit that session first",
+	require.Contains(t, blockedOut+blockedErrOut, "wait for it to finish or exit it first",
 		"the refusal must tell the user to exit the live session; stdout:\n%s\nstderr:\n%s", blockedOut, blockedErrOut)
 }
 
