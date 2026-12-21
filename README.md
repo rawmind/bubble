@@ -277,7 +277,7 @@ echo input | bubble run -- cat
 - The command runs against the workspace as the last session left it, like `bubble shell`.
   The host project is copied in on first use only.
 - `--sync` copies the host project in first and **discards sandbox changes you have not
-  exported**. It refuses while this project has a live session, a running compose stack or
+  exported**. It refuses while this project has a live session, a running or starting compose stack or
   an export in progress. `--no-sync` never copies, even on first use.
 - `run` refuses to start while another shell or run is live or starting in the same project
   directory. You can still open a `bubble shell` next to a run that has started.
@@ -403,7 +403,7 @@ Uncommitted host changes are not detected.
 **One-time copy.** If no completed copy is recorded for a workspace — the sandbox was
 created by an older bubble, or the last copy was interrupted — the next entry copies the
 project in again and says so on stderr first. It refuses while this project has a live
-session, a running compose stack or an export in progress. `bubble status` shows this state
+session, a running or starting compose stack or an export in progress. `bubble status` shows this state
 as `populated (will be re-imported from the host on next entry)`.
 After an interrupted copy, `bubble export` and `bubble run --no-sync` refuse until
 the next `bubble shell`, `bubble run` or `bubble compose up` has copied the project in again. Sandboxes from an older bubble can still be
@@ -644,7 +644,7 @@ bubble reset --force    # skip the prompt (short form: -y)
 - It discards everything in the workspace that is not in the host project. Run
   `bubble export` first to keep unexported work.
 - Without a terminal it refuses unless you pass `--force`.
-- It refuses while this project has a live session, a running compose stack or an export in
+- It refuses while this project has a live session, a running or starting compose stack or an export in
   progress. Other projects in the shared VM never block it.
 - It uses the VM this project is bound to, and never creates a sandbox or rebuilds the image.
 
