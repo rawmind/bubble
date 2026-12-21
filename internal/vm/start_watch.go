@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	startQuietPeriod  = time.Minute
+	startPatience     = time.Minute
 	startCheckEvery   = 10 * time.Second
 	startCheckTimeout = 15 * time.Second
 	startReadyGrace   = 30 * time.Second
@@ -22,13 +22,15 @@ const vmReadyScript = `if [ -f /run/lima-boot-done ] && [ -f "` + guestSentinelP
 type startWatch struct {
 	name       string
 	sink       io.Writer
+	started    time.Time
 	lastOutput atomic.Int64
 	vmIsUp     atomic.Bool
 }
 
 func newStartWatch(name string, sink io.Writer) *startWatch {
-	w := &startWatch{name: name, sink: sink}
-	w.lastOutput.Store(time.Now().UnixNano())
+	now := time.Now()
+	w := &startWatch{name: name, sink: sink, started: now}
+	w.lastOutput.Store(now.UnixNano())
 	return w
 }
 
@@ -40,7 +42,10 @@ func (w *startWatch) Write(p []byte) (int, error) {
 	return w.sink.Write(p)
 }
 
-func (w *startWatch) quietFor() time.Duration {
+func (w *startWatch) userSawNothingFor() time.Duration {
+	if w.sink == nil {
+		return time.Since(w.started)
+	}
 	return time.Since(time.Unix(0, w.lastOutput.Load()))
 }
 
@@ -55,15 +60,14 @@ func (w *startWatch) run(ctx context.Context, stopWaiting func()) {
 			return
 		case <-ticker.C:
 		}
-		if w.quietFor() < startQuietPeriod {
-			readySince = time.Time{}
+		if time.Since(w.started) < startPatience {
 			continue
 		}
 		if !w.answersReady(ctx) {
 			readySince = time.Time{}
-			if !announced && ctx.Err() == nil {
+			if !announced && ctx.Err() == nil && w.userSawNothingFor() >= startPatience {
 				announced = true
-				fmt.Fprintf(warnSink, "bubble: still waiting for sandbox VM %s to start; Lima has reported nothing for %s...\n", w.name, startQuietPeriod)
+				fmt.Fprintf(warnSink, "bubble: still waiting for sandbox VM %s to start...\n", w.name)
 			}
 			continue
 		}
