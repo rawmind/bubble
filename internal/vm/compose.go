@@ -584,8 +584,10 @@ func classifyComposeExit(context string, err error) error {
 	return subprocess.WrapExitError(context, nil, err)
 }
 
-var readWorkspaceFile = func(vmName, vmFile string) ([]byte, error) {
-	out, errOut, err := runShellOutput(vmName, "sudo", "cat", vmFile)
+var readWorkspaceFile = func(vmName, vmFile string, limit int) ([]byte, error) {
+	quoted := shellSingleQuote(vmFile)
+	script := "[ -f " + quoted + " ] || { echo 'not a regular file' >&2; exit 1; }; head -c " + strconv.Itoa(limit) + " " + quoted
+	out, errOut, err := runShellOutput(vmName, "sudo", "sh", "-c", script)
 	if err != nil {
 		return nil, subprocess.WrapExitError(fmt.Sprintf("Failed to read %s inside the sandbox", vmFile), errOut, err)
 	}
@@ -604,7 +606,7 @@ func guardAgainstComposeDrift(vmName string, cfg config.Config, projectDir, vmRe
 	if err != nil {
 		return err
 	}
-	vmData, err := readWorkspaceFile(vmName, vmFile)
+	vmData, err := readWorkspaceFile(vmName, vmFile, len(hostData)+1)
 	if err != nil {
 		return err
 	}
@@ -626,6 +628,8 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 		if err := checkComposeDrift(vmName, cfg, projectDir, vmRelComposeFile); err != nil {
 			return err
 		}
+	} else if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
+		return err
 	}
 
 	if cfg.IsShared(vmName) {

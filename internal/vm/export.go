@@ -274,7 +274,15 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	}
 	vmWorkspacePath := guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 
-	patch, out, err := runExportContainer(vmName, buildExportContainerArgs(vmWorkspacePath, hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
+	var patch, out []byte
+	err = withWorkspaceLock(cfg, func() error {
+		if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
+			return err
+		}
+		var runErr error
+		patch, out, runErr = runExportContainer(vmName, buildExportContainerArgs(vmWorkspacePath, hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
+		return runErr
+	})
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "bubble: error:") {
 			return err

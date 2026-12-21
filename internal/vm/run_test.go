@@ -184,6 +184,7 @@ func stubRunCommandVM(t *testing.T, order *[]string, live []string) {
 	origWrite := writeWorkspaceSyncSentinel
 	t.Cleanup(func() { writeWorkspaceSyncSentinel = origWrite })
 	stubClearSentinel(t)
+	stubUnfinishedCopy(t, false)
 	writeWorkspaceSyncSentinel = func(string, config.Config) error {
 		*order = append(*order, "mark")
 		return nil
@@ -335,4 +336,17 @@ func TestRunCommand_EmptyCommandErrorsBeforeTouchingVM(t *testing.T) {
 	err := RunCommand("bubble-testshell-0000000000000000", config.Config{}, t.TempDir(), "", nil, true)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no command given")
+}
+
+func TestRunCommand_NoSyncRefusesAnUnfinishedCopy(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, nil)
+	stubUnfinishedCopy(t, true)
+	cfg := syncWorkspaceTestConfig(t)
+	runContainerCommand = func(string, config.Config, string, []string, io.Reader, io.Writer, io.Writer) error {
+		t.Fatal("must not run on a partial workspace")
+		return nil
+	}
+
+	require.ErrorContains(t, RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, false), "did not finish")
 }

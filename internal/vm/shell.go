@@ -317,12 +317,17 @@ func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	return chownWorkspaceToRunUser(vmName, cfg, workspaceDest)
 }
 
-func chownWorkspaceToRunUser(vmName string, cfg config.Config, workspaceDest string) error {
+func repairRootOwnedWorkspaceFiles(vmName string, cfg config.Config, workspaceDest string) error {
+	return chownWorkspaceToRunUser(vmName, cfg, workspaceDest, "--from=0")
+}
+
+func chownWorkspaceToRunUser(vmName string, cfg config.Config, workspaceDest string, filter ...string) error {
 	uid, gid, err := readRunUserIDs(cfg)
 	if err != nil {
 		return err
 	}
-	if out, err := runShellExec(vmName, "sudo", "chown", "-Rh", uid+":"+gid, workspaceDest); err != nil {
+	args := append([]string{"sudo", "chown", "-Rh"}, filter...)
+	if out, err := runShellExec(vmName, append(args, uid+":"+gid, workspaceDest)...); err != nil {
 		return subprocess.WrapExitError("Failed to set sandbox workspace ownership", out, err)
 	}
 
@@ -348,6 +353,7 @@ func tokenAfterPrefix(out []byte, prefix string) (string, bool) {
 }
 
 const workspaceSentinelDirName = ".bubble-populated"
+const workspaceCopyingSuffix = ".copying"
 
 func workspaceDestFor(vmName string, cfg config.Config) (string, error) {
 	guestHome, err := resolveGuestHome(vmName)
@@ -420,8 +426,10 @@ var writeWorkspaceSyncSentinel = func(vmName string, cfg config.Config) error {
 		return err
 	}
 
+	marker := workspaceSentinelPathFor(guestHome, cfg)
 	script := "mkdir -p " + shellSingleQuote(guestHome+"/"+workspaceSentinelDirName) +
-		" && touch " + shellSingleQuote(workspaceSentinelPathFor(guestHome, cfg))
+		" && touch " + shellSingleQuote(marker) +
+		" && rm -f " + shellSingleQuote(marker+workspaceCopyingSuffix)
 	if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
 		return subprocess.WrapExitError("Failed to record sandbox workspace sync marker", out, err)
 	}
@@ -434,8 +442,42 @@ var clearWorkspaceSyncSentinel = func(vmName string, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	if out, err := runShellExec(vmName, "sudo", "rm", "-f", workspaceSentinelPathFor(guestHome, cfg)); err != nil {
+	marker := workspaceSentinelPathFor(guestHome, cfg)
+	script := "mkdir -p " + shellSingleQuote(guestHome+"/"+workspaceSentinelDirName) +
+		" && touch " + shellSingleQuote(marker+workspaceCopyingSuffix) +
+		" && rm -f " + shellSingleQuote(marker)
+	if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
 		return subprocess.WrapExitError("Failed to clear sandbox workspace sync marker", out, err)
+	}
+	return nil
+}
+
+var workspaceCopyUnfinished = func(vmName string, cfg config.Config) (bool, error) {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return false, err
+	}
+	quoted := shellSingleQuote(workspaceSentinelPathFor(guestHome, cfg) + workspaceCopyingSuffix)
+	script := "if [ -e " + quoted + " ]; then echo '" + workspaceMarkerTokenPrefix + " copying'; else echo '" +
+		workspaceMarkerTokenPrefix + " idle'; fi"
+	stdout, stderr, err := runShellOutput(vmName, "sudo", "sh", "-c", script)
+	if err != nil {
+		return false, subprocess.WrapExitError("Failed to check for an unfinished sandbox workspace copy", stderr, err)
+	}
+	token, prefixed := tokenAfterPrefix(stdout, workspaceMarkerTokenPrefix)
+	if !prefixed || (token != "copying" && token != "idle") {
+		return false, fmt.Errorf("bubble: error: unexpected sandbox workspace copy state %q", token)
+	}
+	return token == "copying", nil
+}
+
+func refuseUnfinishedWorkspace(vmName string, cfg config.Config) error {
+	unfinished, err := workspaceCopyUnfinished(vmName, cfg)
+	if err != nil {
+		return err
+	}
+	if unfinished {
+		return errors.New("bubble: error: the last copy of the host project into the sandbox workspace did not finish, so files are missing from it — run `bubble shell` to copy the project in again, then re-run")
 	}
 	return nil
 }
@@ -497,7 +539,7 @@ func ensureWorkspacePopulated(vmName string, cfg config.Config, projectDir strin
 		return err
 	}
 
-	needsPopulate := state != workspacePopulated
+	needsPopulate := state == workspaceAbsent
 	if !needsPopulate {
 		marked, markedErr := workspaceSyncSentinelPresent(vmName, cfg)
 		if markedErr != nil {
@@ -511,7 +553,7 @@ func ensureWorkspacePopulated(vmName string, cfg config.Config, projectDir strin
 			return populateUnderWorkspaceLock(vmName, cfg, projectDir, workspaceDest)
 		})
 	}
-	return chownWorkspaceToRunUser(vmName, cfg, workspaceDest)
+	return repairRootOwnedWorkspaceFiles(vmName, cfg, workspaceDest)
 }
 
 func populateUnderWorkspaceLock(vmName string, cfg config.Config, projectDir, workspaceDest string) error {
@@ -523,7 +565,7 @@ func populateUnderWorkspaceLock(vmName string, cfg config.Config, projectDir, wo
 		return err
 	}
 
-	if state != workspacePopulated {
+	if state == workspaceAbsent {
 		return populateWorkspace(vmName, cfg, projectDir)
 	}
 
@@ -532,7 +574,10 @@ func populateUnderWorkspaceLock(vmName string, cfg config.Config, projectDir, wo
 		return err
 	}
 	if marked {
-		return chownWorkspaceToRunUser(vmName, cfg, workspaceDest)
+		return repairRootOwnedWorkspaceFiles(vmName, cfg, workspaceDest)
+	}
+	if state == workspaceEmpty {
+		return populateWorkspace(vmName, cfg, projectDir)
 	}
 
 	if err := guardAgainstLiveCatchUpClobber(vmName, cfg); err != nil {
@@ -734,8 +779,13 @@ func RunCommand(vmName string, cfg config.Config, projectDir string, networkName
 		if err := reimportWorkspace(vmName, cfg, projectDir); err != nil {
 			return err
 		}
-	} else if err := guardAgainstConcurrentRun(vmName, cfg); err != nil {
-		return err
+	} else {
+		if err := guardAgainstConcurrentRun(vmName, cfg); err != nil {
+			return err
+		}
+		if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
+			return err
+		}
 	}
 
 	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)

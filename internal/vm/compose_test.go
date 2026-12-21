@@ -145,7 +145,8 @@ func TestGuardAgainstComposeDrift(t *testing.T) {
 		"unreadable": {err: errors.New("no such file"), want: "no such file"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			readWorkspaceFile = func(_, vmFile string) ([]byte, error) {
+			readWorkspaceFile = func(_, vmFile string, limit int) ([]byte, error) {
+				require.Equal(t, len("services: {}\n")+1, limit)
 				require.Equal(t, "/home/testuser/workspace/compose.yaml", vmFile)
 				return []byte(tc.body), tc.err
 			}
@@ -238,6 +239,7 @@ func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
 }
 
 func TestComposeUp_NoSyncSkipsWorkspaceRsync(t *testing.T) {
+	stubUnfinishedCopy(t, false)
 	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -298,6 +300,7 @@ func TestComposeUp_FailureNamesComposeLogPath(t *testing.T) {
 }
 
 func TestComposeUp_StaleBridgeDiagnosticNamesDestroy(t *testing.T) {
+	stubUnfinishedCopy(t, false)
 	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -368,6 +371,7 @@ func staleBridgeFakeExec(t *testing.T) func(string, ...string) ([]byte, error) {
 }
 
 func TestComposeUp_StaleBridgeMessage(t *testing.T) {
+	stubUnfinishedCopy(t, false)
 	routeShellOutputToShellExec(t)
 	t.Run("shared mode names the exact bridge link, never the whole-VM teardown", func(t *testing.T) {
 		origShell, origCopy := runShellExec, runCopy
@@ -409,6 +413,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 }
 
 func TestComposeUp_StaleBridgeInComposeOutputIsClassified(t *testing.T) {
+	stubUnfinishedCopy(t, false)
 	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
@@ -451,6 +456,7 @@ func TestComposeUp_StaleBridgeInComposeOutputIsClassified(t *testing.T) {
 }
 
 func TestComposeUp_CleanNetworkEmitsNoStaleBridgeDiagnostic(t *testing.T) {
+	stubUnfinishedCopy(t, false)
 	routeShellOutputToShellExec(t)
 	origShell, origCopy := runShellExec, runCopy
 	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })

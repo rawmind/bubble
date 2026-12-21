@@ -1185,7 +1185,7 @@ func TestEnterShell_ResumeDoesNotResync(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, entered, "the container shell must still start on the resume path")
 	require.Equal(t, "/home/testuser/workspace", probedDest, "the probe must target the project-scoped workspace path")
-	require.Equal(t, []string{"sudo", "chown", "-Rh", "1001:1001", "/home/testuser/workspace"}, chownArgs,
+	require.Equal(t, []string{"sudo", "chown", "-Rh", "--from=0", "1001:1001", "/home/testuser/workspace"}, chownArgs,
 		"ownership normalization must still run when the workspace is reused")
 }
 
@@ -1878,11 +1878,11 @@ func TestEnsureWorkspacePopulated_RaceResolvesToOneCopy(t *testing.T) {
 	require.Equal(t, 0, observed.liveSessionCalls,
 		"the re-probe found the workspace marked, so this is the resume path and must not be refused")
 	require.Equal(t, 0, observed.notice.Len())
-	require.Equal(t, []string{"sudo", "chown", "-Rh", "1001:1001", "/home/testuser/workspace"}, observed.chownArgs,
+	require.Equal(t, []string{"sudo", "chown", "-Rh", "--from=0", "1001:1001", "/home/testuser/workspace"}, observed.chownArgs,
 		"the loser falls through to ownership normalization, exactly as a plain resume does")
 }
 
-func TestEnsureWorkspacePopulated_PopulatedWithSentinelOnlyChowns(t *testing.T) {
+func TestEnsureWorkspacePopulated_PopulatedWithSentinelOnlyRepairsRootOwnedFiles(t *testing.T) {
 	routeShellOutputToShellExec(t)
 	observed := stubWorkspacePopulateSeams(t, workspacePopulated, true)
 	cfg := syncWorkspaceTestConfig(t)
@@ -1893,8 +1893,8 @@ func TestEnsureWorkspacePopulated_PopulatedWithSentinelOnlyChowns(t *testing.T) 
 	require.Equal(t, 0, observed.sentinelPuts, "no copy ran, so there is nothing new to mark")
 	require.Equal(t, 0, observed.liveSessionCalls,
 		"a marked, populated workspace is copied over by nothing, so a second concurrent session must not be refused")
-	require.Equal(t, []string{"sudo", "chown", "-Rh", "1001:1001", "/home/testuser/workspace"}, observed.chownArgs,
-		"ownership normalization repairs root-owned files left by service containers and must run on the resume path")
+	require.Equal(t, []string{"sudo", "chown", "-Rh", "--from=0", "1001:1001", "/home/testuser/workspace"}, observed.chownArgs,
+		"resume repairs root-owned files left by service containers, but must leave files owned by a service uid alone")
 }
 
 func referenceGraphFromSources(t *testing.T, sources map[string]string) map[string][]string {
@@ -2216,4 +2216,57 @@ func TestWorkspaceDestFor_IgnoresLimaWarnings(t *testing.T) {
 	dest, err := workspaceDestFor(cfg.Name, cfg)
 	require.NoError(t, err)
 	require.Equal(t, "/home/lima/"+config.VMWorkspaceDir, dest)
+}
+
+func stubUnfinishedCopy(t *testing.T, unfinished bool) {
+	t.Helper()
+	orig := workspaceCopyUnfinished
+	t.Cleanup(func() { workspaceCopyUnfinished = orig })
+	workspaceCopyUnfinished = func(string, config.Config) (bool, error) { return unfinished, nil }
+}
+
+func TestEnsureWorkspacePopulated_EmptyMarkedWorkspaceIsResumed(t *testing.T) {
+	routeShellOutputToShellExec(t)
+	observed := stubWorkspacePopulateSeams(t, workspaceEmpty, true)
+	cfg := syncWorkspaceTestConfig(t)
+
+	require.NoError(t, ensureWorkspacePopulated(cfg.Name, cfg, t.TempDir()))
+	require.Zero(t, observed.pushCount)
+}
+
+func TestWorkspaceMarker_CopyLifecycleInARealShell(t *testing.T) {
+	home := t.TempDir()
+	cfg := syncWorkspaceTestConfig(t)
+	origExec, origOutput := runShellExec, runShellOutput
+	t.Cleanup(func() { runShellExec, runShellOutput = origExec, origOutput })
+	run := func(args []string) ([]byte, error) {
+		if args[0] == "sudo" {
+			args = args[1:]
+		}
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		return cmd.Output()
+	}
+	runShellExec = func(_ string, args ...string) ([]byte, error) { return run(args) }
+	runShellOutput = func(_ string, args ...string) ([]byte, []byte, error) {
+		out, err := run(args)
+		return out, nil, err
+	}
+	requireState := func(marked, unfinished bool) {
+		t.Helper()
+		gotMarked, err := workspaceSyncSentinelPresent(cfg.Name, cfg)
+		require.NoError(t, err)
+		require.Equal(t, marked, gotMarked)
+		gotUnfinished, err := workspaceCopyUnfinished(cfg.Name, cfg)
+		require.NoError(t, err)
+		require.Equal(t, unfinished, gotUnfinished)
+	}
+
+	requireState(false, false)
+	require.NoError(t, refuseUnfinishedWorkspace(cfg.Name, cfg), "a sandbox from an older bubble must stay exportable")
+	require.NoError(t, clearWorkspaceSyncSentinel(cfg.Name, cfg))
+	requireState(false, true)
+	require.ErrorContains(t, refuseUnfinishedWorkspace(cfg.Name, cfg), "did not finish")
+	require.NoError(t, writeWorkspaceSyncSentinel(cfg.Name, cfg))
+	requireState(true, false)
 }

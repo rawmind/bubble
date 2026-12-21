@@ -289,7 +289,7 @@ func TestGuardAgainstLiveCatchUpClobber_SessionRefusalIsTheShippedString(t *test
 	err := guardAgainstLiveCatchUpClobber(cfg.Name, cfg)
 	require.Error(t, err)
 	require.Equal(t,
-		"bubble: error: no completed copy is recorded for this sandbox's workspace (it was created by an older bubble, or the last copy was interrupted), and copying the host project in again would overwrite the workspace a live bubble session for this directory is using — exit that session and re-enter, or run `bubble export` in it first if it holds work worth keeping",
+		"bubble: error: no completed copy is recorded for this sandbox's workspace (it was created by an older bubble, or the last copy was interrupted), and copying the host project in again would overwrite the workspace a live bubble session for this directory is using — run `bubble export` on the host first if it holds work worth keeping, then exit that session and re-run",
 		err.Error(),
 		"this string is quoted verbatim in docs/troubleshooting.md and paraphrased in README.md; a user searching for what they saw must find it")
 }

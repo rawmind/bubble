@@ -17,15 +17,15 @@ var livenessPredicates = []struct {
 }{
 	{
 		live:          liveSessionForProject,
-		catchUpRemedy: "the workspace a live bubble session for this directory is using — exit that session and re-enter, or run `bubble export` in it first if it holds work worth keeping",
+		catchUpRemedy: "the workspace a live bubble session for this directory is using — run `bubble export` on the host first if it holds work worth keeping, then exit that session and re-run",
 	},
 	{
 		live:          composeStackRunningFor,
-		catchUpRemedy: "the bind-mount sources this project's running compose services hold open, which corrupts data directories and databases mid-write — run `bubble compose down` first, then re-enter",
+		catchUpRemedy: "the bind-mount sources this project's running compose services hold open, which corrupts data directories and databases mid-write — run `bubble compose down` first, then re-run",
 	},
 	{
 		live:          liveExportForProject,
-		catchUpRemedy: "the tree an in-flight `bubble export` for this project is computing its patch against — let the export finish, then re-enter",
+		catchUpRemedy: "the tree an in-flight `bubble export` for this project is computing its patch against — let the export finish, then re-run",
 	},
 }
 

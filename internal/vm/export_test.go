@@ -366,6 +366,7 @@ func restoreExportChangesVars(t *testing.T) {
 
 func stubExportRun(t *testing.T, patch, diag []byte, exportErr error, calls *[][]string) {
 	t.Helper()
+	stubUnfinishedCopy(t, false)
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		*calls = append(*calls, append([]string{}, args...))
 		switch {
@@ -1458,4 +1459,22 @@ func TestExportChanges_DryRunAndMissingVMCreateNoOutputDir(t *testing.T) {
 	require.NoError(t, ExportChanges("sandbox", cfg, "/some/project", ExportOptions{DryRun: true, InfoWriter: &buf}))
 	_, statErr = os.Stat(cfg.OutputDir())
 	require.True(t, os.IsNotExist(statErr), "a dry-run writes nothing, not even the output dir")
+}
+
+func TestExportChanges_RefusesAnUnfinishedCopy(t *testing.T) {
+	routeShellOutputToShellExec(t)
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+	lookupHostGit = func(string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(string) ([]byte, error) { return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil }
+	ensureExistingVM = func(string, config.Config) error { return nil }
+	var calls [][]string
+	stubExportRun(t, nil, nil, nil, &calls)
+	stubUnfinishedCopy(t, true)
+	runExportContainer = func(string, ...string) ([]byte, []byte, error) {
+		t.Fatal("a partial workspace would export every missing file as a deletion")
+		return nil, nil, nil
+	}
+
+	require.ErrorContains(t, ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Apply: true}), "did not finish")
 }

@@ -70,7 +70,7 @@ func acquireWorkspaceLock(sandboxDir string) (release func(), err error) {
 		}
 		if time.Now().After(deadline) {
 			f.Close()
-			return nil, fmt.Errorf("bubble: error: another bubble process is currently copying into this project's sandbox workspace (lock held on %q) — wait for it to finish and try again", lockPath)
+			return nil, fmt.Errorf("bubble: error: another bubble process is copying into or exporting from this project's sandbox workspace (lock held on %q) — wait for it to finish and try again", lockPath)
 		}
 		time.Sleep(workspaceLockPoll)
 	}

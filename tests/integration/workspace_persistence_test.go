@@ -25,7 +25,7 @@ const workspaceMarkerDirName = ".bubble-populated"
 
 const catchUpNoticeFragment = "no completed copy is recorded"
 
-const lockContentionFragment = "is currently copying into this project's sandbox workspace"
+const lockContentionFragment = "is copying into or exporting from this project's sandbox workspace"
 
 const composeWorkspaceDriftedManifest = `services:
   web:
