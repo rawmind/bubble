@@ -83,7 +83,7 @@ func TestBuildContainerRunArgs_BareDefault(t *testing.T) {
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it", "--name", "bubble-x-shell-abc",
+		"sudo", "nerdctl", "run", "--rm", "-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
@@ -209,7 +209,7 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it", "--name", "bubble-x-shell-abc",
+		"sudo", "nerdctl", "run", "--rm", "-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
@@ -245,7 +245,7 @@ func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
 	require.NotContains(t, args, "--network")
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it", "--name", "bubble-x-shell-abc",
+		"sudo", "nerdctl", "run", "--rm", "-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
@@ -608,7 +608,7 @@ func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
 
 	require.Equal(t, []string{
 		"shell", "bubble-x", "--",
-		"sudo", "nerdctl", "run", "--rm", "-it", "--name", "bubble-x-shell-abc",
+		"sudo", "nerdctl", "run", "--rm", "-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc",
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",

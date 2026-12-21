@@ -69,8 +69,8 @@ func TestBuildContainerCommandArgs_CarriesPresetMountsAndNetwork(t *testing.T) {
 	itAt := indexOf(shellPrefix, "-it")
 	require.Equal(t, []string{"-i", "--name", "bubble-x-run-abc"}, runPrefix[itAt:itAt+3])
 	runPrefix = append(append([]string{}, runPrefix[:itAt]...), runPrefix[itAt+3:]...)
-	require.Equal(t, []string{"-it", "--name", "bubble-x-shell-abc"}, shellPrefix[itAt:itAt+3])
-	shellPrefix = append(append([]string{}, shellPrefix[:itAt]...), shellPrefix[itAt+3:]...)
+	require.Equal(t, []string{"-it", "--detach-keys", unusedDetachKeys, "--name", "bubble-x-shell-abc"}, shellPrefix[itAt:itAt+5])
+	shellPrefix = append(append([]string{}, shellPrefix[:itAt]...), shellPrefix[itAt+5:]...)
 	require.Equal(t, shellPrefix, runPrefix, "run must launch the same sandbox as shell, differing only in tty, container name and command")
 }
 

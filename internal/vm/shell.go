@@ -37,6 +37,7 @@ type workspaceState string
 const (
 	sandboxRuntime     = "runsc"
 	sandboxSecurityOpt = "no-new-privileges"
+	unusedDetachKeys   = "ctrl-^,ctrl-_,ctrl-^,ctrl-_,ctrl-^,ctrl-_,ctrl-^,ctrl-_"
 )
 
 const (
@@ -93,7 +94,7 @@ func hostTerminalEnv() []string {
 }
 
 func buildContainerRunArgs(vmName, vmWorkspacePath string, cfg config.Config, terminalEnv []string, networkName string, containerName string) ([]string, error) {
-	return buildContainerArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName, []string{"-it", "--name", containerName}, []string{"bash", "-l"})
+	return buildContainerArgs(vmName, vmWorkspacePath, cfg, terminalEnv, networkName, []string{"-it", "--detach-keys", unusedDetachKeys, "--name", containerName}, []string{"bash", "-l"})
 }
 
 func buildContainerCommandArgs(vmName, vmWorkspacePath string, cfg config.Config, networkName string, containerName string, command []string) ([]string, error) {
@@ -225,6 +226,10 @@ var runContainerShell = func(vmName string, cfg config.Config, networkName strin
 	notifyRunSignals(sigs)
 	defer stopRunSignals(sigs)
 
+	brokenPipes := make(chan os.Signal, 1)
+	signal.Notify(brokenPipes, syscall.SIGPIPE)
+	defer signal.Stop(brokenPipes)
+
 	muteStderr()
 	defer unmuteStderr()
 
@@ -256,10 +261,10 @@ var runContainerShell = func(vmName string, cfg config.Config, networkName strin
 
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
-	winch <- syscall.SIGWINCH
 	defer func() { signal.Stop(winch); close(winch) }()
 
 	go runWithTerminalRestoreOnPanic(int(os.Stdin.Fd()), oldState, func() {
+		_ = pty.InheritSize(os.Stdin, ptmx)
 		for range winch {
 			_ = pty.InheritSize(os.Stdin, ptmx)
 		}

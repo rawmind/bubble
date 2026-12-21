@@ -46,7 +46,15 @@ type liveShell struct {
 
 func openShell(t *testing.T, bin, proj string) *liveShell {
 	t.Helper()
+	return openShellTo(t, bin, proj, nil)
+}
+
+func openShellTo(t *testing.T, bin, proj string, stdout *os.File) *liveShell {
+	t.Helper()
 	cmd := exec.Command(bin, "shell")
+	if stdout != nil {
+		cmd.Stdout = stdout
+	}
 	cmd.Dir = proj
 	cmd.Env = os.Environ()
 	ptmx, err := pty.Start(cmd)
@@ -152,6 +160,37 @@ func TestIntegration_ShellTeardown(t *testing.T) {
 			require.Empty(t, liveRunContainers(t, name, name), "the session's container is still running in the VM")
 		})
 	}
+
+	t.Run("a reader of its output that goes away leaves no container", func(t *testing.T) {
+		reader, writer, err := os.Pipe()
+		require.NoError(t, err)
+		s := openShellTo(t, bin, proj, writer)
+		require.NoError(t, writer.Close())
+		require.Eventually(t, func() bool { return len(liveRunContainers(t, name, name)) == 1 }, time.Minute, 200*time.Millisecond)
+		require.NoError(t, reader.Close())
+		_, err = io.WriteString(s.pty, "echo more\n")
+		require.NoError(t, err)
+		require.Greater(t, s.wait(t), 0, "bubble must exit by itself, not be killed by SIGPIPE")
+		require.Empty(t, liveRunContainers(t, name, name))
+	})
+
+	t.Run("the detach keys do not end the session", func(t *testing.T) {
+		s := openShell(t, bin, proj)
+		s.runUntilReady(t, "echo RE''ADY")
+		_, err := io.WriteString(s.pty, "\x10\x11")
+		require.NoError(t, err)
+		time.Sleep(time.Second)
+		_, err = io.WriteString(s.pty, "\x03")
+		require.NoError(t, err)
+		time.Sleep(300 * time.Millisecond)
+		_, err = io.WriteString(s.pty, " \n")
+		require.NoError(t, err)
+		_, err = io.WriteString(s.pty, "echo STILL''HERE; exit 0\n")
+		require.NoError(t, err)
+		require.Equal(t, 0, s.wait(t))
+		require.Contains(t, s.out.String(), "STILLHERE")
+		require.Empty(t, liveRunContainers(t, name, name))
+	})
 
 	t.Run("ending one session leaves the other running", func(t *testing.T) {
 		first := openShell(t, bin, proj)

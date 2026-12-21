@@ -43,6 +43,7 @@ All notable changes to bubble are documented here. The format follows
 - `bubble status` shows the workspace state, and `--log` covers every live session.
 - Closing the terminal of a `bubble shell` session, or stopping it with `SIGTERM` or `SIGHUP`, no
   longer leaves its container running in the VM. bubble removes it and checks that it is gone.
+  Ctrl-P Ctrl-Q no longer detaches a session, which also left its container running.
 - Interrupting `bubble run` while its container is still starting no longer leaves the container
   running. bubble now checks that the container is gone before it says so, prints how to
   remove it if not, waits at most about 30 seconds, and stops waiting on a later second interrupt.

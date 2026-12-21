@@ -287,6 +287,7 @@ That makes two rules part of the model:
 
 `bubble shell` ends its container the same way as described below for `bubble run`, except that it
 skips the check after a session that exits with 0, because nerdctl has removed the container by then.
+nerdctl's detach keys are set to a sequence nobody types, since bubble cannot reattach a session.
 
 A run's container is named, and `bubble run` removes it when it exits, including on `SIGINT`,
 `SIGTERM` or `SIGHUP`, and checks that it is gone. Stopping the local `limactl` does not stop
