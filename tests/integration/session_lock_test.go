@@ -35,6 +35,7 @@ func TestIntegration_SessionLock(t *testing.T) {
 	require.Equal(t, 0, code, stderr)
 
 	t.Run("only one of two runs started together goes ahead", func(t *testing.T) {
+		refusedByLock := 0
 		for _, gap := range []time.Duration{100, 200, 300, 400, 500} {
 			var cmds [2]*exec.Cmd
 			var errs [2]bytes.Buffer
@@ -52,13 +53,18 @@ func TestIntegration_SessionLock(t *testing.T) {
 					ok++
 				} else {
 					require.Regexp(t, "already using|already live|already setting up", errs[i].String())
+					if strings.Contains(errs[i].String(), "already using") {
+						refusedByLock++
+					}
 				}
 			}
 			require.Equal(t, 1, ok, "gap %dms: both runs used one workspace; stderr: %q %q", gap, errs[0].String(), errs[1].String())
 		}
+		require.Positive(t, refusedByLock, "no attempt reached the session lock, so this proved nothing")
 	})
 
 	t.Run("reset never replaces the files of a session that is opening", func(t *testing.T) {
+		refusedByLock := 0
 		for _, gap := range []time.Duration{100, 200, 300, 400} {
 			s := openShell(t, bin, proj)
 			time.Sleep(gap * time.Millisecond)
@@ -68,13 +74,17 @@ func TestIntegration_SessionLock(t *testing.T) {
 			if rerr == nil {
 				require.Zero(t, live, "the session opened while reset was replacing its files")
 			} else {
-				require.Regexp(t, "is live|already setting up", out)
+				require.Regexp(t, "is live|just starting|already setting up", out)
+				if strings.Contains(out, "just starting") {
+					refusedByLock++
+				}
 			}
 			s.runUntilReady(t, "echo RE''ADY")
 			_, err := io.WriteString(s.pty, "exit 0\n")
 			require.NoError(t, err)
 			require.Equal(t, 0, s.wait(t))
 		}
+		require.Positive(t, refusedByLock, "no attempt reached the session lock, so this proved nothing")
 	})
 
 	t.Run("a shell can still join a live run", func(t *testing.T) {

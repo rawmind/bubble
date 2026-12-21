@@ -6,6 +6,8 @@ import (
 	"bubble/internal/config"
 )
 
+const resetBusyRefusal = "bubble: error: refusing to reset the sandbox workspace while another bubble session, run or reset is using it or just starting — wait for it to finish or exit it first, then re-run"
+
 var ErrResetNeedsConfirmation = errors.New("bubble: error: resetting the sandbox workspace requires confirmation")
 
 func guardAgainstLiveResetClobber(vmName string, cfg config.Config) error {
@@ -24,7 +26,7 @@ func guardAgainstLiveResetClobber(vmName string, cfg config.Config) error {
 func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirmed bool) error {
 	session, err := acquireExclusiveSession(cfg)
 	if errors.Is(err, errWorkspaceInUse) {
-		return errors.New(resetSessionRefusal)
+		return errors.New(resetBusyRefusal)
 	}
 	if err != nil {
 		return err

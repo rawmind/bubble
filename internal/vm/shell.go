@@ -822,7 +822,7 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
-	session, err := joinSession(cfg)
+	session, err := joinSession(cfg, workspaceNoticeWriter)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package vm
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -12,6 +13,8 @@ import (
 )
 
 const sessionLockFileName = "session.lock"
+
+var sessionWaitNotice = 2 * time.Second
 
 var errWorkspaceInUse = errors.New("workspace in use")
 
@@ -59,12 +62,13 @@ func acquireExclusiveSession(cfg config.Config) (*sessionLock, error) {
 	return lock, nil
 }
 
-func joinSession(cfg config.Config) (*sessionLock, error) {
+func joinSession(cfg config.Config, notices io.Writer) (*sessionLock, error) {
 	lock, err := openSessionLock(cfg)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(workspaceLockTimeout)
+	started := time.Now()
+	announced := false
 	for {
 		err := lock.share()
 		if err == nil {
@@ -74,9 +78,14 @@ func joinSession(cfg config.Config) (*sessionLock, error) {
 			lock.release()
 			return nil, err
 		}
-		if time.Now().After(deadline) {
+		waited := time.Since(started)
+		if waited > workspaceLockTimeout {
 			lock.release()
 			return nil, fmt.Errorf("bubble: error: a `bubble run` or `bubble reset` is still preparing this project's sandbox workspace (lock held on %q) — wait for it to finish and try again", lock.path)
+		}
+		if !announced && waited > sessionWaitNotice {
+			announced = true
+			fmt.Fprintln(notices, "bubble: waiting for a `bubble run` or `bubble reset` that is preparing this project's sandbox workspace...")
 		}
 		time.Sleep(workspaceLockPoll)
 	}

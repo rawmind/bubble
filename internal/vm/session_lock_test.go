@@ -21,16 +21,16 @@ func requireInUse(t *testing.T, cfg config.Config) {
 
 func requireCanJoin(t *testing.T, cfg config.Config) {
 	t.Helper()
-	other, err := joinSession(cfg)
+	other, err := joinSession(cfg, io.Discard)
 	require.NoError(t, err)
 	other.release()
 }
 
 func TestSessionLock_SessionsShareAndKeepOthersOut(t *testing.T) {
 	cfg := syncWorkspaceTestConfig(t)
-	first, err := joinSession(cfg)
+	first, err := joinSession(cfg, io.Discard)
 	require.NoError(t, err)
-	second, err := joinSession(cfg)
+	second, err := joinSession(cfg, io.Discard)
 	require.NoError(t, err)
 	first.release()
 	requireInUse(t, cfg)
@@ -51,8 +51,13 @@ func TestSessionLock_JoinWaitsForPreparation(t *testing.T) {
 	alone, err := acquireExclusiveSession(cfg)
 	require.NoError(t, err)
 
-	_, err = joinSession(cfg)
+	origNotice := sessionWaitNotice
+	t.Cleanup(func() { sessionWaitNotice = origNotice })
+	sessionWaitNotice = 20 * time.Millisecond
+	var notices strings.Builder
+	_, err = joinSession(cfg, &notices)
 	require.ErrorContains(t, err, "still preparing")
+	require.Equal(t, 1, strings.Count(notices.String(), "waiting for"))
 
 	workspaceLockTimeout = 10 * time.Second
 	time.AfterFunc(50*time.Millisecond, alone.release)
@@ -74,7 +79,7 @@ func TestRunCommand_RefusesWhileASessionIsOpening(t *testing.T) {
 		var order []string
 		stubRunCommandVM(t, &order, nil)
 		cfg := syncWorkspaceTestConfig(t)
-		opening, err := joinSession(cfg)
+		opening, err := joinSession(cfg, io.Discard)
 		require.NoError(t, err)
 		err = RunCommand(lockTestVM, cfg, t.TempDir(), "", []string{"true"}, mode)
 		opening.release()
@@ -89,7 +94,7 @@ func TestRunCommand_HoldsTheWorkspaceAloneOnlyWhilePreparing(t *testing.T) {
 	stubRunCommandVM(t, &order, nil)
 	cfg := syncWorkspaceTestConfig(t)
 	runRsyncPush = func(...string) ([]byte, error) {
-		_, err := joinSession(cfg)
+		_, err := joinSession(cfg, io.Discard)
 		require.ErrorContains(t, err, "still preparing", "a session must not open on a workspace that is being replaced")
 		return []byte("ok"), nil
 	}
@@ -112,11 +117,11 @@ func TestResetWorkspace_RefusesWhileASessionIsOpening(t *testing.T) {
 		cfg := syncWorkspaceTestConfig(t)
 		stubResetLiveSessions(t, nil)
 		stubResetVMCallsFatal(t, "reset must not touch the workspace of a session that is opening")
-		opening, err := joinSession(cfg)
+		opening, err := joinSession(cfg, io.Discard)
 		require.NoError(t, err)
 		err = ResetWorkspace(cfg.Name, cfg, t.TempDir(), confirmed)
 		opening.release()
-		require.EqualError(t, err, resetSessionRefusal)
+		require.EqualError(t, err, resetBusyRefusal)
 	}
 }
 
