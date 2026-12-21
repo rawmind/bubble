@@ -77,8 +77,25 @@ var runStart = func(name string, timeout string) ([]byte, error) {
 	defer cancel()
 	cmd := boundedCommand(ctx, "limactl", "start", "--timeout", timeout, name)
 	slog.Debug("exec", "argv", cmd.Args)
-	out, err := runStreaming(cmd, setupSink)
-	return out, explainTimeout(ctx, limit, err)
+	watch := newStartWatch(name, setupSink)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watch.run(ctx, cancel)
+	}()
+	out, err := runStreaming(cmd, watch)
+	err = explainTimeout(ctx, limit, err)
+	cancel()
+	<-watched
+	var silent *noAnswerError
+	switch {
+	case err != nil && watch.vmIsUp.Load():
+		fmt.Fprintf(warnSink, "bubble: Lima got stuck while starting sandbox VM %s, but the VM is ready, so bubble goes on without waiting for Lima.\n", name)
+		return out, nil
+	case errors.As(err, &silent):
+		return out, fmt.Errorf("sandbox VM %s did not start within %s. %s", name, limit, stuckVMHelp(name))
+	}
+	return out, err
 }
 
 var probeVM = func(name string, args ...string) ([]byte, error) {
