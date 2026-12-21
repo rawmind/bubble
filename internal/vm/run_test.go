@@ -228,9 +228,10 @@ func TestRunCommand_CallOrderIsImageGuardSyncMarkRun(t *testing.T) {
 		return nil
 	}
 
-	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"claude", "-p", "x"}, true)
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"claude", "-p", "x"}, WorkspaceSync)
 	require.NoError(t, err)
-	require.Equal(t, []string{"image", "guard", "sync", "mark", "run"}, order)
+	require.Equal(t, []string{"image", "guard", "guard", "guard", "guard", "sync", "mark", "run"}, order,
+		"one concurrent-run check, then session, compose and export checks under the lock")
 	require.Equal(t, []string{"claude", "-p", "x"}, gotCommand)
 }
 
@@ -244,7 +245,7 @@ func TestRunCommand_NoSyncChecksForConcurrentRunButNeverResyncs(t *testing.T) {
 		return nil
 	}
 
-	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"git", "status"}, false)
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"git", "status"}, WorkspaceNoSync)
 	require.NoError(t, err)
 	require.Equal(t, []string{"image", "guard", "run"}, order)
 }
@@ -259,7 +260,7 @@ func TestRunCommand_NoSyncRefusesWhenSameDirSessionLive(t *testing.T) {
 		return nil
 	}
 
-	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"git", "status"}, false)
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"git", "status"}, WorkspaceNoSync)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "concurrent runs would share one workspace")
 	require.Contains(t, err.Error(), "label=bubble.session=bubble-testshell-0000000000000000")
@@ -275,7 +276,7 @@ func TestRunCommand_NoSyncIgnoresSessionsOfOtherProjects(t *testing.T) {
 		return nil
 	}
 
-	require.NoError(t, RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, false))
+	require.NoError(t, RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, WorkspaceNoSync))
 	require.Contains(t, order, "run")
 }
 
@@ -289,7 +290,7 @@ func TestRunCommand_RefusesBeforeResyncWhenSameDirSessionLive(t *testing.T) {
 		return nil
 	}
 
-	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, true)
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, WorkspaceSync)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "already live in this directory")
 	require.NotContains(t, order, "sync")
@@ -304,7 +305,7 @@ func TestRunCommand_PropagatesExitCodeSilently(t *testing.T) {
 		return fakeExitError(9)
 	}
 
-	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"false"}, true)
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"false"}, WorkspaceSync)
 	var silentErr *subprocess.SilentExitError
 	require.True(t, errors.As(err, &silentErr))
 	require.Equal(t, 9, silentErr.Code)
@@ -319,7 +320,7 @@ func TestRunCommand_WrapsNonExitError(t *testing.T) {
 		return errors.New("limactl vanished")
 	}
 
-	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, true)
+	err := RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, WorkspaceSync)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to run command in sandbox")
 }
@@ -333,7 +334,7 @@ func TestRunCommand_EmptyCommandErrorsBeforeTouchingVM(t *testing.T) {
 		return nil, nil
 	}
 
-	err := RunCommand("bubble-testshell-0000000000000000", config.Config{}, t.TempDir(), "", nil, true)
+	err := RunCommand("bubble-testshell-0000000000000000", config.Config{}, t.TempDir(), "", nil, WorkspaceSync)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no command given")
 }
@@ -348,5 +349,44 @@ func TestRunCommand_NoSyncRefusesAnUnfinishedCopy(t *testing.T) {
 		return nil
 	}
 
-	require.ErrorContains(t, RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, false), "did not finish")
+	require.ErrorContains(t, RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, WorkspaceNoSync), "did not finish")
+}
+
+func TestRunCommand_ResumesAPopulatedWorkspace(t *testing.T) {
+	var order []string
+	stubRunCommandVM(t, &order, nil)
+	origProbe, origRead := probeWorkspaceState, workspaceSyncSentinelPresent
+	t.Cleanup(func() { probeWorkspaceState, workspaceSyncSentinelPresent = origProbe, origRead })
+	probeWorkspaceState = func(string, config.Config, string) (workspaceState, error) { return workspacePopulated, nil }
+	workspaceSyncSentinelPresent = func(string, config.Config) (bool, error) { return true, nil }
+	cfg := syncWorkspaceTestConfig(t)
+	runContainerCommand = func(string, config.Config, string, []string, io.Reader, io.Writer, io.Writer) error {
+		order = append(order, "run")
+		return nil
+	}
+
+	require.NoError(t, RunCommand("bubble-testshell-0000000000000000", cfg, t.TempDir(), "", []string{"true"}, WorkspaceResume))
+	require.NotContains(t, order, "sync")
+	require.Equal(t, "run", order[len(order)-1])
+}
+
+func TestReimportWorkspace_RefusesOverLiveWork(t *testing.T) {
+	cfg := syncWorkspaceTestConfig(t)
+	orig := livenessPredicates
+	t.Cleanup(func() { livenessPredicates = orig })
+	origPush := runRsyncPush
+	t.Cleanup(func() { runRsyncPush = origPush })
+	runRsyncPush = func(...string) ([]byte, error) {
+		t.Fatal("must not copy over live work")
+		return nil, nil
+	}
+	for i := range orig {
+		only := append(orig[:0:0], orig...)
+		for j := range only {
+			live := i == j
+			only[j].live = func(string, config.Config) (bool, error) { return live, nil }
+		}
+		livenessPredicates = only
+		require.EqualError(t, reimportWorkspace(cfg.Name, cfg, t.TempDir()), syncRefusalPrefix+orig[i].catchUpRemedy)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"bubble/internal/subprocess"
 )
 
+const syncRefusalPrefix = "bubble: error: refusing to copy the host project in, because that would overwrite "
 const catchUpRefusalPrefix = "bubble: error: no completed copy is recorded for this sandbox's workspace (it was created by an older bubble, or the last copy was interrupted), and copying the host project in again would overwrite "
 
 var listLiveSessions = ListLiveSessions

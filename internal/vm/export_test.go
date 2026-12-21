@@ -511,7 +511,7 @@ func TestExportChanges_HeadMismatchNeverWritesPatchFile(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bubble: error:")
 	require.Contains(t, err.Error(), "diverged")
-	require.Contains(t, err.Error(), "bubble run")
+	require.Contains(t, err.Error(), "bubble run --sync")
 
 	after, readErr := os.ReadFile(cfg.PatchFilePath())
 	require.NoError(t, readErr)
@@ -543,7 +543,7 @@ func TestExportChanges_HeadMismatchMessage(t *testing.T) {
 	require.Contains(t, msg, hostHEAD)
 	require.Contains(t, msg, "container=aaaa host=bbbb")
 
-	require.Contains(t, msg, "bubble run",
+	require.Contains(t, msg, "bubble run --sync",
 		"the remediation must name the command that actually re-imports host files")
 	require.NotContains(t, msg, "bubble shell",
 		"shell entry resumes a populated workspace and never re-copies it, so it is not a fix")

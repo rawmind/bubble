@@ -84,7 +84,7 @@ message (`internal/vm/export.go`) is:
 bubble: error: sandbox HEAD has diverged from host HEAD (<host-head>) — either the host has
 moved on since this sandbox was populated, or the sandbox's own history was rewritten in
 place by a rebase or an amend. Check out the matching commit on the host before retrying,
-or run any command with `bubble run` (without --no-sync, with your usual flags) to
+or run any command with `bubble run --sync` (with your usual flags) to
 re-import the host project onto the host's current HEAD (WARNING: re-importing discards
 everything in the sandbox workspace that is not in the host project, including commits and
 changes made only inside the sandbox — export what you can first if unsure): ...
@@ -96,8 +96,8 @@ was built against, so the diff bubble would compute is not meaningful.
 **Fix — two options, as the message states:**
 
 1. **Check out the matching commit on the host**, then retry `bubble export`; or
-2. **Re-import the host project** with `bubble run`, without `--no-sync` and with your
-   usual flags: for example `bubble run --preset claude-code -- true`.
+2. **Re-import the host project** with `bubble run --sync` and your usual flags: for example
+   `bubble run --sync --preset claude-code -- true`.
 
 > **Warning (from the message itself):** re-importing **discards any
 > commits or changes made only inside the sandbox.** If you might have unexported work

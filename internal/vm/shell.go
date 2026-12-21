@@ -484,7 +484,7 @@ func refuseUnfinishedWorkspace(vmName string, cfg config.Config) error {
 
 func reimportWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	return withWorkspaceLock(cfg, func() error {
-		if err := guardAgainstLiveSessionClobber(vmName, cfg); err != nil {
+		if err := refuseCopyOverLiveWork(vmName, cfg, syncRefusalPrefix); err != nil {
 			return err
 		}
 		return populateWorkspace(vmName, cfg, projectDir)
@@ -502,13 +502,17 @@ func populateWorkspace(vmName string, cfg config.Config, projectDir string) erro
 }
 
 func guardAgainstLiveCatchUpClobber(vmName string, cfg config.Config) error {
+	return refuseCopyOverLiveWork(vmName, cfg, catchUpRefusalPrefix)
+}
+
+func refuseCopyOverLiveWork(vmName string, cfg config.Config, prefix string) error {
 	for _, predicate := range livenessPredicates {
 		live, err := predicate.live(vmName, cfg)
 		if err != nil {
 			return err
 		}
 		if live {
-			return errors.New(catchUpRefusalPrefix + predicate.catchUpRemedy)
+			return errors.New(prefix + predicate.catchUpRemedy)
 		}
 	}
 	return nil
@@ -707,17 +711,6 @@ var probeNetworkReachable = func(vmName string, cfg config.Config, networkName s
 	return networkProbeChecklistError(networkName, failures)
 }
 
-func guardAgainstLiveSessionClobber(vmName string, cfg config.Config) error {
-	live, err := liveSessionForProject(vmName, cfg)
-	if err != nil {
-		return err
-	}
-	if live {
-		return fmt.Errorf("bubble: error: a bubble session is already live in this directory — its in-sandbox changes would be overwritten by re-syncing; exit that session first, or run from a different directory")
-	}
-	return nil
-}
-
 func guardAgainstConcurrentRun(vmName string, cfg config.Config) error {
 	live, err := liveSessionForProject(vmName, cfg)
 	if err != nil {
@@ -766,7 +759,29 @@ func containerExitError(err error, context string) error {
 	return subprocess.WrapExitError(context, nil, err)
 }
 
-func RunCommand(vmName string, cfg config.Config, projectDir string, networkName string, command []string, sync bool) error {
+type WorkspaceMode int
+
+const (
+	WorkspaceResume WorkspaceMode = iota
+	WorkspaceSync
+	WorkspaceNoSync
+)
+
+func prepareRunWorkspace(vmName string, cfg config.Config, projectDir string, mode WorkspaceMode) error {
+	if err := guardAgainstConcurrentRun(vmName, cfg); err != nil {
+		return err
+	}
+	switch mode {
+	case WorkspaceSync:
+		return reimportWorkspace(vmName, cfg, projectDir)
+	case WorkspaceNoSync:
+		return refuseUnfinishedWorkspace(vmName, cfg)
+	default:
+		return ensureWorkspacePopulated(vmName, cfg, projectDir)
+	}
+}
+
+func RunCommand(vmName string, cfg config.Config, projectDir string, networkName string, command []string, mode WorkspaceMode) error {
 	if len(command) == 0 {
 		return fmt.Errorf("bubble: error: no command given to run")
 	}
@@ -775,17 +790,8 @@ func RunCommand(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
-	if sync {
-		if err := reimportWorkspace(vmName, cfg, projectDir); err != nil {
-			return err
-		}
-	} else {
-		if err := guardAgainstConcurrentRun(vmName, cfg); err != nil {
-			return err
-		}
-		if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
-			return err
-		}
+	if err := prepareRunWorkspace(vmName, cfg, projectDir, mode); err != nil {
+		return err
 	}
 
 	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)

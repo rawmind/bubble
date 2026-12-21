@@ -245,8 +245,8 @@ in its own help text:
   non-zero exit means the inspection itself failed (for example `limactl` being
   unavailable), not that your sandbox is in a bad state.
 - **Mutating.** `bubble shell`, `bubble run` and `bubble compose up` ensure/create the VM
-  and containers. `shell` and `compose up` populate the sandbox workspace from the host the
-  first time; `run` re-imports it every time unless given `--no-sync`;
+  and containers. `shell`, `run` and `compose up` populate the sandbox workspace from the host
+  the first time; `run --sync` copies it in again;
   `bubble destroy` tears them down; `bubble export --apply` writes into your host working
   tree. These are the commands that change state — on the VM, or (only for
   `export --apply`) on your host.
@@ -280,9 +280,8 @@ including on `SIGINT`, `SIGTERM` or `SIGHUP`. Removal can miss a container in tw
 a signal that arrives before the VM has created the container, and a `SIGKILL`, which
 cannot be intercepted. A container left behind keeps its session label, so
 `bubble status` reports "Own session live: yes", and the next `bubble run` in that
-directory refuses to start. Only the refusal from
-`bubble run --no-sync` prints the `nerdctl ps` command that lists the leftover container;
-the other refusal says a session is already live.
+directory refuses to start. The refusal prints
+the `nerdctl ps` command that lists the leftover container.
 
 ---
 

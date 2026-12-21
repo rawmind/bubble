@@ -141,7 +141,7 @@ func TestGuardAgainstComposeDrift(t *testing.T) {
 		want string
 	}{
 		"identical":  {body: "services: {}\n"},
-		"different":  {body: "services: {evil: {privileged: true}}\n", want: "bubble run"},
+		"different":  {body: "services: {evil: {privileged: true}}\n", want: "bubble run --sync"},
 		"unreadable": {err: errors.New("no such file"), want: "no such file"},
 	} {
 		t.Run(name, func(t *testing.T) {

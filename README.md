@@ -265,8 +265,9 @@ sandbox without a pty.
 
 ```
 bubble run --preset claude-code -- claude -p "Do the task in .handoff/TASK.md"
-bubble run --no-sync -- git status --short
-echo input | bubble run --no-sync -- cat
+bubble run -- git status --short
+bubble run --sync -- make test     # start from a fresh copy of the host project
+echo input | bubble run -- cat
 ```
 
 - Arguments after `--` are passed to the container as an exact argv. They are never
@@ -274,12 +275,13 @@ echo input | bubble run --no-sync -- cat
   command name belong to the command, not to bubble.
 - stdin, stdout and stderr are passed through; there is no TTY, so interactive TUIs will
   not work — use `bubble shell` for those.
-- By default the host project is **re-synced into the sandbox first**, which discards
-  sandbox changes you have not exported — unlike `bubble shell`, which resumes the
-  workspace. `--no-sync` runs
-  against the workspace as the last session left it.
+- The command runs against the workspace as the last session left it, like `bubble shell`.
+  The host project is copied in on first use only.
+- `--sync` copies the host project in first and **discards sandbox changes you have not
+  exported**. It refuses while this project has a live session, a running compose stack or
+  an export in progress. `--no-sync` never copies, even on first use.
 - Only one session or run per project directory at a time: `run` refuses to start while
-  another shell or run is live there, with or without `--no-sync`.
+  another shell or run is live there.
 - With `--shared`, the shared-VM binding is recorded before the command runs, so a failing
   command does not leave the project unbound.
 - Interrupting `bubble run` (`SIGINT`/`SIGTERM`/`SIGHUP`) removes its container in the VM,
@@ -376,13 +378,13 @@ Per-subcommand flags:
 ## The persistent workspace
 
 The first time a sandbox is used, its workspace is populated from your host project,
-honoring `.bubbleignore`. After that it persists: `bubble shell` and `bubble compose up`
-resume the files the previous session left, including installed dependencies and
-unexported work. Host changes are not copied in, and sandbox-only files are not deleted.
+honoring `.bubbleignore`. After that it persists: `bubble shell`, `bubble run`
+and `bubble compose up` resume the files the previous session left, including installed
+dependencies and unexported work. Host changes are not copied in, and sandbox-only files are not deleted.
 
-**Bringing host changes in.** `bubble run` without `--no-sync` re-imports the host project
-before running its command, and discards sandbox changes you have not exported. Pass your
-usual `--preset`, `-f` and `--shared` flags.
+**Bringing host changes in.** `bubble run --sync` copies the host project in before
+running its command, and discards sandbox changes you have not exported. Pass your usual
+`--preset`, `-f` and `--shared` flags.
 
 **One-time copy.** If no completed copy is recorded for a workspace — the sandbox was
 created by an older bubble, or the last copy was interrupted — the next entry copies the
