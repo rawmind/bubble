@@ -733,7 +733,7 @@ cmd_run() {
 
   sandbox_args
   local args=(run)
-  [ -z "$nosync" ] || args+=(--no-sync)
+  if [ -n "$nosync" ]; then args+=(--no-sync); else args+=(--sync); fi
   args+=("${BUBBLE_ARGS[@]}" -- claude -p --dangerously-skip-permissions)
 
   print_cmd "${args[@]}"

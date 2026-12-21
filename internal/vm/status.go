@@ -14,6 +14,8 @@ import (
 	"bubble/internal/subprocess"
 )
 
+const SessionLogDelimiterPrefix = "--- container "
+
 type Instance struct {
 	State  string
 	CPUs   string
@@ -87,15 +89,21 @@ func SessionContainerLogs(vmName, sessionLabel string) ([]byte, error) {
 	if err != nil {
 		return nil, subprocess.WrapExitError("Failed to find live session container", idOut, err)
 	}
-	id := strings.TrimSpace(string(idOut))
-	if id == "" {
-		return nil, nil
+
+	var out []byte
+	for _, id := range sessionContainerIDs(idOut) {
+		logsOut, err := runShellExec(vmName, "sudo", "nerdctl", "logs", id)
+		if err != nil {
+			return nil, subprocess.WrapExitError("Failed to read session container logs", logsOut, err)
+		}
+		out = append(out, []byte(SessionLogDelimiterPrefix+id+" ---\n")...)
+		out = append(out, logsOut...)
 	}
-	logsOut, err := runShellExec(vmName, "sudo", "nerdctl", "logs", id)
-	if err != nil {
-		return nil, subprocess.WrapExitError("Failed to read session container logs", logsOut, err)
-	}
-	return logsOut, nil
+	return out, nil
+}
+
+func sessionContainerIDs(idOut []byte) []string {
+	return strings.Fields(string(idOut))
 }
 
 func formatCPUs(n int) string {

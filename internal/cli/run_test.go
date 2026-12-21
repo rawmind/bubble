@@ -10,6 +10,7 @@ import (
 	"bubble/internal/config"
 	"bubble/internal/naming"
 	"bubble/internal/subprocess"
+	"bubble/internal/vm"
 )
 
 type runCall struct {
@@ -17,7 +18,7 @@ type runCall struct {
 	cfgName string
 	network string
 	command []string
-	sync    bool
+	mode    vm.WorkspaceMode
 }
 
 func stubRunCmd(t *testing.T) *[]runCall {
@@ -30,6 +31,10 @@ func stubRunCmd(t *testing.T) *[]runCall {
 		sharedFlag = false
 		networkFlag = ""
 		noSyncFlag = false
+		syncFlag = false
+		for _, name := range []string{"sync", "no-sync"} {
+			runCmd.Flags().Lookup(name).Changed = false
+		}
 	})
 
 	t.Setenv("HOME", t.TempDir())
@@ -39,8 +44,8 @@ func stubRunCmd(t *testing.T) *[]runCall {
 	ensureVM = func(name string, cfg config.Config, projectDir string) error { return nil }
 
 	calls := &[]runCall{}
-	runVMCommand = func(vmName string, cfg config.Config, projectDir string, networkName string, command []string, sync bool) error {
-		*calls = append(*calls, runCall{vmName: vmName, cfgName: cfg.Name, network: networkName, command: command, sync: sync})
+	runVMCommand = func(vmName string, cfg config.Config, projectDir string, networkName string, command []string, mode vm.WorkspaceMode) error {
+		*calls = append(*calls, runCall{vmName: vmName, cfgName: cfg.Name, network: networkName, command: command, mode: mode})
 		return nil
 	}
 	return calls
@@ -60,7 +65,7 @@ func TestRunCmd_PassesCommandAfterDoubleDashVerbatim(t *testing.T) {
 	require.Len(t, *calls, 1)
 	require.Equal(t, expectedName, (*calls)[0].vmName)
 	require.Equal(t, []string{"claude", "-p", "do .handoff/TASK.md", "--dangerously-skip-permissions"}, (*calls)[0].command)
-	require.True(t, (*calls)[0].sync, "run re-syncs the host project by default, like shell")
+	require.Equal(t, vm.WorkspaceResume, (*calls)[0].mode, "run must not discard sandbox work unless asked")
 }
 
 func TestRunCmd_FlagsAfterTheCommandBelongToTheCommand(t *testing.T) {
@@ -71,7 +76,24 @@ func TestRunCmd_FlagsAfterTheCommandBelongToTheCommand(t *testing.T) {
 
 	require.Len(t, *calls, 1)
 	require.Equal(t, []string{"git", "status", "--short", "--no-sync"}, (*calls)[0].command)
-	require.False(t, (*calls)[0].sync)
+	require.Equal(t, vm.WorkspaceNoSync, (*calls)[0].mode)
+}
+
+func TestRunCmd_SyncFlagAsksForAFreshCopy(t *testing.T) {
+	calls := stubRunCmd(t)
+
+	_, err := execRoot(t, []string{"run", "--sync", "--", "true"})
+	require.NoError(t, err)
+	require.Len(t, *calls, 1)
+	require.Equal(t, vm.WorkspaceSync, (*calls)[0].mode)
+}
+
+func TestRunCmd_SyncAndNoSyncConflict(t *testing.T) {
+	calls := stubRunCmd(t)
+
+	_, err := execRoot(t, []string{"run", "--sync", "--no-sync", "--", "true"})
+	require.Error(t, err)
+	require.Empty(t, *calls)
 }
 
 func TestRunCmd_RequiresACommand(t *testing.T) {
@@ -84,7 +106,7 @@ func TestRunCmd_RequiresACommand(t *testing.T) {
 
 func TestRunCmd_PropagatesExitCode(t *testing.T) {
 	stubRunCmd(t)
-	runVMCommand = func(vmName string, cfg config.Config, projectDir string, networkName string, command []string, sync bool) error {
+	runVMCommand = func(vmName string, cfg config.Config, projectDir string, networkName string, command []string, mode vm.WorkspaceMode) error {
 		return &subprocess.SilentExitError{Code: 4}
 	}
 
@@ -104,7 +126,7 @@ func TestRunCmd_SharedBindingIsRecordedEvenWhenTheCommandFails(t *testing.T) {
 	cfg, err := config.New(expectedName)
 	require.NoError(t, err)
 
-	runVMCommand = func(vmName string, c config.Config, projectDir string, networkName string, command []string, sync bool) error {
+	runVMCommand = func(vmName string, c config.Config, projectDir string, networkName string, command []string, mode vm.WorkspaceMode) error {
 		require.Equal(t, "bubble-shared", vmName)
 		_, bound, err := config.ReadBinding(cfg)
 		require.NoError(t, err)

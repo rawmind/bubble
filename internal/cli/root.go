@@ -15,9 +15,9 @@ var rootCmd = &cobra.Command{
 
 	[Host] => [Lima VM] => [gVisor container] => [your code here]
 
-It rsyncs your current project into the sandbox, mounts your host
-credentials, and drops you into a shell with zero changes landing on the host until you
-explicitly export a patch.
+It populates a durable sandbox workspace from your current project on first entry,
+mounts your host credentials, and drops you into a shell with zero changes landing on
+the host until you explicitly export a patch. The workspace persists across sessions.
 
 Run "bubble shell" from any project directory to get started.`,
 	SilenceErrors: true,

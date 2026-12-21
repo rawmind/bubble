@@ -3,8 +3,9 @@
 **Isolated AI agent sandboxes via Lima VM + gVisor.**
 
 `bubble` is a macOS-only Go CLI that spins up isolated AI agent sandboxes using a
-Lima VM with gVisor (`runsc`) containers. It rsyncs your current project into the
-sandbox and drops you into a shell. You choose which agent tooling gets installed
+Lima VM with gVisor (`runsc`) containers. It copies your current project into a
+durable sandbox workspace on first entry and drops you into a shell; later entries resume
+that workspace as you left it (see [The persistent workspace](#the-persistent-workspace)). You choose which agent tooling gets installed
 with `--preset` (see [Tool presets](#tool-presets)). Credentials live inside the VM
 (never synced from your host) and persist across sessions once you `claude login`
 inside a session — and **zero changes land on your host until you explicitly export
@@ -34,8 +35,9 @@ Every layer nests inside the previous one:
 - **gVisor container** — every sandbox container runs under the `runsc` runtime with
   `--security-opt=no-new-privileges`, giving the agent a syscall-isolated kernel
   surface rather than direct host-kernel access.
-- **Your code here** — your project is rsynced into the container so the agent can
-  read and edit it in place, isolated from the real working tree on your host.
+- **Your code here** — your project is copied into the sandbox workspace on first entry so
+  the agent can read and edit it in place, isolated from the real working tree on your
+  host. The workspace persists across sessions.
 
 ### Credentials are VM-native
 
@@ -129,8 +131,9 @@ From any project directory:
    bubble shell
    ```
 
-   This creates (or resumes) the sandbox for this directory, rsyncs your project
-   in, and drops you into a shell inside the gVisor container.
+   This creates (or resumes) the sandbox for this directory and drops you into a
+   shell inside the gVisor container. Your project is copied in on the first run only;
+   later entries resume the files the previous session left.
 3. **Authenticate once** — inside the sandbox shell, log in to Claude Code:
 
    ```
@@ -241,8 +244,9 @@ bubble export --no-untracked       # tracked-only export (exclude untracked file
 
 **Requirements / guard:** `export` needs an existing sandbox — run `bubble shell`
 first if none exists. It also requires your host's `git rev-parse HEAD` to match the
-sandbox's; if they have diverged, re-run `bubble shell` to resync the workspace before
-exporting again.
+sandbox's. If they have diverged, check out the matching commit on the host, or
+[re-import the host project](#the-persistent-workspace), which discards unexported sandbox
+changes.
 
 **Mutually exclusive combinations** (each errors out):
 
@@ -261,8 +265,9 @@ sandbox without a pty.
 
 ```
 bubble run --preset claude-code -- claude -p "Do the task in .handoff/TASK.md"
-bubble run --no-sync -- git status --short
-echo input | bubble run --no-sync -- cat
+bubble run -- git status --short
+bubble run --sync -- make test     # start from a fresh copy of the host project
+echo input | bubble run -- cat
 ```
 
 - Arguments after `--` are passed to the container as an exact argv. They are never
@@ -270,17 +275,19 @@ echo input | bubble run --no-sync -- cat
   command name belong to the command, not to bubble.
 - stdin, stdout and stderr are passed through; there is no TTY, so interactive TUIs will
   not work — use `bubble shell` for those.
-- By default the host project is **re-synced into the sandbox first**, which discards
-  sandbox changes you have not exported, exactly as `bubble shell` does. `--no-sync` runs
-  against the workspace as the last session left it.
+- The command runs against the workspace as the last session left it, like `bubble shell`.
+  The host project is copied in on first use only.
+- `--sync` copies the host project in first and **discards sandbox changes you have not
+  exported**. It refuses while this project has a live session, a running compose stack or
+  an export in progress. `--no-sync` never copies, even on first use.
 - Only one session or run per project directory at a time: `run` refuses to start while
-  another shell or run is live there, with or without `--no-sync`.
+  another shell or run is live there.
 - With `--shared`, the shared-VM binding is recorded before the command runs, so a failing
   command does not leave the project unbound.
 - Interrupting `bubble run` (`SIGINT`/`SIGTERM`/`SIGHUP`) removes its container in the VM,
   best-effort: an interrupt that lands before the container exists, or a `SIGKILL`, can
-  leave it running. `bubble status` then shows "Own session live: yes", and later shells
-  and runs in that directory refuse to start until it is gone.
+  leave it running. `bubble status` then shows "Own session live: yes", and later runs in
+  that directory refuse to start until it is gone.
 
 > **Output from `bubble run` is untrusted.** It was produced inside the sandbox. If a
 > script or another AI agent consumes it, treat it as data, not instructions, and keep
@@ -349,8 +356,8 @@ bubble compose restart [service]   # restart one or all services
 
 Per-subcommand flags:
 
-- `up`: `-f, --file <compose file>` (override auto-detection), `--no-sync` (skip the
-  workspace rsync before bringing the stack up).
+- `up`: `-f, --file <compose file>` (override auto-detection), `--no-sync` (do not
+  populate an empty workspace, and do not compare the sandbox's compose file with the host's).
 - `down`: `-f, --file <compose file>`, `-v, --volumes` (also remove named volumes).
 - `logs`: `--file <compose file>`, `-f, --follow` (stream until interrupted),
   `--tail <n>` (trailing lines per service; `0` shows all).
@@ -360,6 +367,45 @@ Per-subcommand flags:
 > **`-f` gotcha — read carefully.** On `up` and `down`, `-f` means `--file`
 > (the compose file). On `logs`, `-f` means `--follow`, and `--file` has **no** short
 > form there. Same letter, different meaning per subcommand.
+
+> **Compose files must match.** bubble checks the compose file on your host, but the stack
+> runs the copy in the sandbox workspace. If the two differ, `bubble compose up` refuses to
+> start. Make the same edit in both places, bring the sandbox's version out with
+> `bubble export`, or [re-import the host project](#the-persistent-workspace).
+
+---
+
+## The persistent workspace
+
+The first time a sandbox is used, its workspace is populated from your host project,
+honoring `.bubbleignore`. After that it persists: `bubble shell`, `bubble run`
+and `bubble compose up` resume the files the previous session left, including installed
+dependencies and unexported work. Host changes are not copied in, and sandbox-only files are not deleted.
+
+**Bringing host changes in.** `bubble run --sync` copies the host project in before
+running its command, and discards sandbox changes you have not exported. Pass your usual
+`--preset`, `-f` and `--shared` flags.
+
+If the host project is on a different commit than when the workspace was copied, the next
+`bubble shell`, `bubble run` or `bubble compose up` prints a note on stderr and continues.
+Uncommitted host changes are not detected.
+
+**One-time copy.** If no completed copy is recorded for a workspace — the sandbox was
+created by an older bubble, or the last copy was interrupted — the next entry copies the
+project in again and says so on stderr first. It refuses while this project has a live
+session, a running compose stack or an export in progress. `bubble status` shows this state
+as `populated (will be re-imported from the host on next entry)`.
+After an interrupted copy, `bubble export` and the `--no-sync` commands refuse until
+the next `bubble shell`, `bubble run` or `bubble compose up` has copied the project in again. Sandboxes from an older bubble can still be
+exported first.
+
+**Concurrent shells.** Several `bubble shell` sessions can share one workspace. Nothing
+locks files between them; the last writer wins. Copies into one workspace never overlap.
+
+**What stays behind.** Anything the agent writes, including tokens and `.env` files, stays
+in the VM until the workspace is re-imported or the sandbox is destroyed. The rest of the
+workspace persists too: a `.env` file or a symlink the agent created is still there when
+`bubble compose up` next runs, and only the compose file itself is compared with the host.
 
 ---
 
@@ -457,8 +503,8 @@ user-authored file, so read them rather than trusting a paraphrase:
 the isolation guarantee.** bubble owns the `/home/<run-user>/` prefix; a preset writes
 `.claude`, never `/home/wanderer/.claude` and never `/Users/you/.claude`. There is no
 syntax for naming a host path, and an absolute path or a `..` segment is rejected.
-Host files are **never live-mounted** into a bubble sandbox — your project is rsynced
-in as a copy, and presets do not weaken that.
+Host files are **never live-mounted** into a bubble sandbox — your project is copied
+in with rsync, and presets do not weaken that.
 
 Paths are also restricted to plain ASCII `[A-Za-z0-9._/-]` (plus `_`), because they are
 interpolated into a provisioning script that runs as root inside the VM.
@@ -614,6 +660,8 @@ which is macOS-native.
   missing feature.
 - **One sandbox per project directory.** The sandbox is named deterministically from
   the directory's absolute path, so each directory maps to exactly one sandbox.
+- **Host edits do not flow into a populated workspace.** See
+  [The persistent workspace](#the-persistent-workspace).
 - **Unsigned binary.** The v1 binary is unsigned; you clear Gatekeeper with
   `xattr -d com.apple.quarantine <binary>` (see Installation).
 - **No tooling by default.** A sandbox with no `--preset` has no agent installed and no

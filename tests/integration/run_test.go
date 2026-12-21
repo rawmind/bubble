@@ -147,4 +147,13 @@ func TestIntegration_Run(t *testing.T) {
 		_, stderr, code := runBubbleRun(t, bin, proj, "", "--no-sync", "--", "true")
 		require.Equal(t, 0, code, "the next run must not be blocked by an orphan; stderr: %s", stderr)
 	})
+
+	t.Run("sandbox work survives a run and is replaced by --sync", func(t *testing.T) {
+		_, stderr, code := runBubbleRun(t, bin, proj, "", "--", "touch", "agent-work.txt")
+		require.Zero(t, code, "stderr: %s", stderr)
+		_, stderr, code = runBubbleRun(t, bin, proj, "", "--", "test", "-f", "agent-work.txt")
+		require.Zero(t, code, "a plain run must keep the workspace; stderr: %s", stderr)
+		_, stderr, code = runBubbleRun(t, bin, proj, "", "--sync", "--", "test", "!", "-e", "agent-work.txt")
+		require.Zero(t, code, "--sync must start from the host project; stderr: %s", stderr)
+	})
 }

@@ -75,17 +75,19 @@ xattr -d com.apple.quarantine ./bin/bubble
 ## `bubble export` refuses: sandbox HEAD has diverged from host HEAD
 
 `bubble export` compares the sandbox's git `HEAD` against your host's
-`git rev-parse HEAD`. If the host has moved on since the sandbox was last synced (you
+`git rev-parse HEAD`. If the host has moved on since the sandbox was populated (you
 committed, rebased, or checked out a different commit on the host after entering the
 sandbox), export refuses rather than produce a patch against the wrong base. The exact
 message (`internal/vm/export.go`) is:
 
 ```
-bubble: error: sandbox HEAD has diverged from host HEAD (<host-head>) — the host has
-moved on since this sandbox was last synced. Check out the matching commit on the host
-before retrying, or re-run `bubble shell` to resync the workspace onto the host's
-current HEAD (WARNING: resyncing discards any commits/changes made only inside the
-sandbox — export what you can first if unsure): ...
+bubble: error: sandbox HEAD has diverged from host HEAD (<host-head>) — either the host has
+moved on since this sandbox was populated, or the sandbox's own history was rewritten in
+place by a rebase or an amend. Check out the matching commit on the host before retrying,
+or run any command with `bubble run --sync` (with your usual flags) to
+re-import the host project onto the host's current HEAD (WARNING: re-importing discards
+everything in the sandbox workspace that is not in the host project, including commits and
+changes made only inside the sandbox — export what you can first if unsure): ...
 ```
 
 **What it means:** your host's current commit no longer matches the commit the sandbox
@@ -94,15 +96,42 @@ was built against, so the diff bubble would compute is not meaningful.
 **Fix — two options, as the message states:**
 
 1. **Check out the matching commit on the host**, then retry `bubble export`; or
-2. **Re-run `bubble shell`** to resync the workspace onto the host's current `HEAD`.
+2. **Re-import the host project** with `bubble run --sync` and your usual flags: for example
+   `bubble run --sync --preset claude-code -- true`.
 
-> **Warning (from the message itself):** resyncing with `bubble shell` **discards any
+> **Warning (from the message itself):** re-importing **discards any
 > commits or changes made only inside the sandbox.** If you might have unexported work
 > in the sandbox, export what you can *first* (option 1 above, or export against the
-> old base) before you resync.
+> old base) before you re-import.
 
 Related guard: `export` also requires an existing sandbox — if none exists yet, it tells
 you to run `bubble shell` first.
+
+## `bubble compose up` refuses: the compose file differs
+
+```
+bubble: error: compose.yaml differs between the host project and the sandbox workspace (...)
+```
+
+**What it means:** bubble checks the host's compose file, but the stack runs the copy in the
+sandbox workspace, which persists between sessions. One of the two was edited.
+
+**Fix:** make the same edit inside `bubble shell`, bring the sandbox's version out with
+`bubble export`, or re-import the host project as described above.
+
+## A command refuses to copy the project in again
+
+```
+bubble: error: no completed copy is recorded for this sandbox's workspace (it was created by
+an older bubble, or the last copy was interrupted), and copying the host project in again
+would overwrite ...
+```
+
+**What it means:** the next entry has to copy the host project in once more, but a session,
+compose stack or export for this project is still using the workspace.
+
+**Fix:** follow the end of the message: exit the session, run `bubble compose down`, or let
+the export finish. Then run the command again.
 
 ## Stale-bridge error on shared-VM compose
 

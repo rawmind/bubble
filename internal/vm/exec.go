@@ -51,6 +51,19 @@ var runShellExec = func(name string, args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+var runShellOutput = func(name string, args ...string) (stdout []byte, stderr []byte, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
+	defer cancel()
+	fullArgs := append([]string{"shell", name, "--"}, args...)
+	cmd := exec.CommandContext(ctx, "limactl", fullArgs...)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	slog.Debug("exec", "argv", cmd.Args)
+	runErr := cmd.Run()
+	return outBuf.Bytes(), errBuf.Bytes(), runErr
+}
+
 func buildLimaShellCmd(name string, args ...string) *exec.Cmd {
 	fullArgs := append([]string{"shell", name, "--"}, args...)
 	return exec.Command("limactl", fullArgs...)

@@ -17,7 +17,7 @@ import (
 )
 
 func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent", false, false)
+	args := buildExportContainerArgs("/home/wanderer/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 
 	for _, a := range args {
 		require.NotEqual(t, "-it", a)
@@ -25,7 +25,7 @@ func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) 
 }
 
 func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent", false, false)
+	args := buildExportContainerArgs("/home/wanderer/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 
 	forbidden := []string{
 		"/root/.claude:/root/.claude",
@@ -41,7 +41,7 @@ func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
 
 func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", hostHEAD, "wanderer", "bubble-agent", false, false)
+	args := buildExportContainerArgs("/guest/workspace", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 
 	require.Contains(t, args, "bubble-agent")
 
@@ -121,7 +121,7 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 }
 
 func TestBuildExportContainerArgs_DisablesGitCodeExecutionHooks(t *testing.T) {
-	args := buildExportContainerArgs("/guest/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-agent", false, false)
+	args := buildExportContainerArgs("/guest/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 	env := map[string]bool{}
 	for i := 0; i < len(args)-1; i++ {
 		if args[i] == "-e" {
@@ -140,7 +140,7 @@ func TestBuildExportContainerArgs_DisablesGitCodeExecutionHooks(t *testing.T) {
 
 func TestBuildExportContainerArgs_ScriptNeverContainsLiteralInjectedValues(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", hostHEAD, "wanderer", "bubble-agent", true, true)
+	args := buildExportContainerArgs("/guest/workspace", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", true, true)
 
 	script := args[len(args)-1]
 	require.NotContains(t, script, hostHEAD)
@@ -152,8 +152,8 @@ func TestBuildExportContainerArgs_ScriptNeverContainsLiteralInjectedValues(t *te
 func TestBuildExportContainerArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
-	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", hostHEAD, "wanderer", "bubble-agent", false, false)
-	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", hostHEAD, "otheruser", "bubble-agent", false, false)
+	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", hostHEAD, "otheruser", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 
 	for _, args := range []struct {
 		name string
@@ -190,6 +190,50 @@ func TestBuildExportContainerArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 	}
 
 	require.NotEqual(t, wandererArgs, otherArgs)
+}
+
+func TestBuildExportContainerArgs_CarriesProjectLabel(t *testing.T) {
+	const project = "bubble-testproj-0000000000000000"
+	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+	args := buildExportContainerArgs("/guest/workspace", hostHEAD, "wanderer", project, "bubble-agent", false, false)
+
+	indexOf := func(want string) int {
+		for i, a := range args {
+			if a == want {
+				return i
+			}
+		}
+		return -1
+	}
+
+	labelIdx := -1
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == "--label" && args[i+1] == "bubble.export="+project {
+			labelIdx = i
+		}
+	}
+	require.GreaterOrEqual(t, labelIdx, 0,
+		"without a project-scoped label a reset cannot tell an export of this project from a sibling's, and refuses for neither")
+
+	runtimeIdx := indexOf("--runtime")
+	require.GreaterOrEqual(t, runtimeIdx, 0, "the export container must still run under a runtime flag")
+	require.Equal(t, "runsc", args[runtimeIdx+1])
+
+	nnpIdx := indexOf("--security-opt=no-new-privileges")
+	require.GreaterOrEqual(t, nnpIdx, 0)
+
+	userIdx := indexOf("--user")
+	require.GreaterOrEqual(t, userIdx, 0)
+	require.Equal(t, "wanderer", args[userIdx+1])
+
+	require.Greater(t, nnpIdx, runtimeIdx, "the hardening flags must keep their existing relative order")
+	require.Greater(t, userIdx, nnpIdx, "the hardening flags must keep their existing relative order")
+	require.Greater(t, labelIdx, userIdx, "the label belongs with the other identity flags, after --user")
+
+	script := args[len(args)-1]
+	require.Contains(t, script, "git merge-base --is-ancestor \"$HOST_HEAD\" HEAD",
+		"the HEAD-divergence guard must be untouched by the label addition")
+	require.Contains(t, script, headMismatchMarker)
 }
 
 func TestValidateHostHEAD(t *testing.T) {
@@ -322,6 +366,7 @@ func restoreExportChangesVars(t *testing.T) {
 
 func stubExportRun(t *testing.T, patch, diag []byte, exportErr error, calls *[][]string) {
 	t.Helper()
+	stubUnfinishedCopy(t, false)
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		*calls = append(*calls, append([]string{}, args...))
 		switch {
@@ -358,7 +403,49 @@ func captureOutput(t *testing.T, fn func()) (stdout, stderr string) {
 	return string(outBytes), string(errBytes)
 }
 
+func TestResolveGuestHome_RejectsNonAbsoluteAnswer(t *testing.T) {
+	orig := runShellOutput
+	t.Cleanup(func() { runShellOutput = orig })
+
+	cases := []struct {
+		name   string
+		stdout string
+	}{
+		{"empty answer", ""},
+		{"whitespace only", "  \n\n"},
+		{"a diagnostic instead of a path", "sudo: unable to resolve host bubble\n"},
+		{"a relative path", "home/testuser\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runShellOutput = func(string, ...string) ([]byte, []byte, error) {
+				return []byte(tc.stdout), nil, nil
+			}
+
+			_, err := resolveGuestHome("bubble-x-abc")
+			require.Error(t, err,
+				"the answer becomes the workspace path, the copy destination and the marker location, so a non-absolute one must fail here rather than downstream")
+			require.Contains(t, err.Error(), "not an absolute path")
+		})
+	}
+}
+
+func TestResolveGuestHome_ReadsLastStdoutLineAndIgnoresStderr(t *testing.T) {
+	orig := runShellOutput
+	t.Cleanup(func() { runShellOutput = orig })
+
+	runShellOutput = func(string, ...string) ([]byte, []byte, error) {
+		return []byte("/home/testuser\n"), []byte("WARN[0000] `vmType: qemu` is discouraged\n"), nil
+	}
+
+	home, err := resolveGuestHome("bubble-x-abc")
+	require.NoError(t, err)
+	require.Equal(t, "/home/testuser", home)
+}
+
 func TestExportChanges_HostGitUnavailableReturnsImmediately(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -382,6 +469,7 @@ func TestExportChanges_HostGitUnavailableReturnsImmediately(t *testing.T) {
 }
 
 func TestExportChanges_EnsureExistingFailureReturnsImmediately(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -402,6 +490,7 @@ func TestExportChanges_EnsureExistingFailureReturnsImmediately(t *testing.T) {
 }
 
 func TestExportChanges_HeadMismatchNeverWritesPatchFile(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -422,14 +511,53 @@ func TestExportChanges_HeadMismatchNeverWritesPatchFile(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bubble: error:")
 	require.Contains(t, err.Error(), "diverged")
-	require.Contains(t, err.Error(), "bubble shell")
+	require.Contains(t, err.Error(), "bubble run --sync")
 
 	after, readErr := os.ReadFile(cfg.PatchFilePath())
 	require.NoError(t, readErr)
 	require.Equal(t, preSeeded, after, "HEAD mismatch must never write/truncate/delete a pre-existing patch file")
 }
 
+func TestExportChanges_HeadMismatchMessage(t *testing.T) {
+	routeShellOutputToShellExec(t)
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+
+	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(projectDir string) ([]byte, error) {
+		return []byte(hostHEAD + "\n"), nil
+	}
+	ensureExistingVM = func(name string, cfg config.Config) error { return nil }
+
+	mismatchOut := []byte(headMismatchMarker + ": container=aaaa host=bbbb")
+	var calls [][]string
+	stubExportRun(t, nil, mismatchOut, errors.New("exit status 17"), &calls)
+
+	err := ExportChanges("sandbox", cfg, "/some/project", ExportOptions{})
+	require.Error(t, err)
+	msg := err.Error()
+
+	require.Contains(t, msg, "bubble: error:")
+	require.Contains(t, msg, "diverged")
+	require.Contains(t, msg, hostHEAD)
+	require.Contains(t, msg, "container=aaaa host=bbbb")
+
+	require.Contains(t, msg, "bubble run --sync",
+		"the remediation must name the command that actually re-imports host files")
+	require.NotContains(t, msg, "bubble shell",
+		"shell entry resumes a populated workspace and never re-copies it, so it is not a fix")
+
+	require.Contains(t, msg, "the host has moved on",
+		"first divergence cause must still be offered")
+	require.Contains(t, msg, "rewritten",
+		"second divergence cause: the sandbox's own history was rewritten in place")
+	require.Contains(t, msg, "re-importing discards",
+		"the warning must describe what the re-import destroys, not a re-copy that no longer happens")
+}
+
 func TestExportChanges_GenericRunShellExecFailureWrapped(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -448,6 +576,7 @@ func TestExportChanges_GenericRunShellExecFailureWrapped(t *testing.T) {
 }
 
 func TestExportChanges_UntrackedWarningGatedOnNoUntracked(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	t.Run("DefaultCapturePathPrintsNoWarning", func(t *testing.T) {
 		restoreExportChangesVars(t)
 		cfg := exportTestConfig(t)
@@ -501,6 +630,7 @@ func TestExportChanges_UntrackedWarningGatedOnNoUntracked(t *testing.T) {
 }
 
 func TestExportChanges_EmptyDiffPrintsNoChangesMessage(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -523,6 +653,7 @@ func TestExportChanges_EmptyDiffPrintsNoChangesMessage(t *testing.T) {
 }
 
 func TestExportChanges_DryRunWritesNothing(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -561,6 +692,7 @@ func TestExportChanges_DryRunWritesNothing(t *testing.T) {
 }
 
 func TestExportChanges_SummaryPrintedOnRealExport(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -581,6 +713,7 @@ func TestExportChanges_SummaryPrintedOnRealExport(t *testing.T) {
 }
 
 func TestExportChanges_OutputPath(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -620,6 +753,7 @@ func TestExportChanges_OutputPath(t *testing.T) {
 }
 
 func TestExportChanges_OutputPointingAtDefaultPatchKeepsIt(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	patchContent := []byte("diff --git a/foo b/foo\n+bar\n")
 	cases := map[string]func(t *testing.T, cfg config.Config) string{
 		"exact path": func(t *testing.T, cfg config.Config) string { return cfg.PatchFilePath() },
@@ -666,6 +800,7 @@ func TestExportChanges_OutputPointingAtDefaultPatchKeepsIt(t *testing.T) {
 }
 
 func TestExportChanges_OutputPointingAtDefaultPatchReplacesPlantedSymlink(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 	lookupHostGit = func(file string) (string, error) { return "/usr/bin/git", nil }
@@ -693,6 +828,7 @@ func TestExportChanges_OutputPointingAtDefaultPatchReplacesPlantedSymlink(t *tes
 }
 
 func TestExportChanges_StdoutClean(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -721,6 +857,7 @@ func TestExportChanges_StdoutClean(t *testing.T) {
 }
 
 func TestExportChanges_NeverInvokesRsync(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -974,6 +1111,7 @@ func TestNoUntracked_GatingExcludesUntrackedFromPatch(t *testing.T) {
 }
 
 func TestApplyMerge_UsesThreeWayPathOnlyWhenSet(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -1012,6 +1150,7 @@ func TestApplyMerge_UsesThreeWayPathOnlyWhenSet(t *testing.T) {
 }
 
 func TestExportChanges_MergeWithoutApplyErrors(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -1060,6 +1199,7 @@ func TestEnsureExportOutputDir_CreatesMissingPerNameSubdir(t *testing.T) {
 }
 
 func TestExportChanges_KeepsOutputDirPrivate(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 	require.NoError(t, os.Chmod(cfg.OutputDir(), 0o777))
@@ -1083,6 +1223,7 @@ func TestExportChanges_KeepsOutputDirPrivate(t *testing.T) {
 }
 
 func TestExportChanges_ReplacesPlantedSymlinkWithoutFollowingIt(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -1117,6 +1258,7 @@ func TestExportChanges_ReplacesPlantedSymlinkWithoutFollowingIt(t *testing.T) {
 }
 
 func TestExportChanges_OversizedPatchErrorsWithoutWriting(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -1149,6 +1291,7 @@ func TestCappedBuffer_FlagsOverflowAndKeepsDraining(t *testing.T) {
 }
 
 func TestExportChanges_ApplyUsesTheExportedBytesNotTheFileOnDisk(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -1226,6 +1369,7 @@ func TestRunHostGitApply_CheckFromStdinWritesNothingAndRejectsBadPatches(t *test
 }
 
 func TestExportChanges_RefusesSymlinkedOutputDir(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -1266,6 +1410,7 @@ func TestExportChanges_RefusesSymlinkedOutputDir(t *testing.T) {
 }
 
 func TestExportChanges_RefusesSymlinkedOutputRoot(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 
@@ -1292,6 +1437,7 @@ func TestExportChanges_RefusesSymlinkedOutputRoot(t *testing.T) {
 }
 
 func TestExportChanges_DryRunAndMissingVMCreateNoOutputDir(t *testing.T) {
+	routeShellOutputToShellExec(t)
 	restoreExportChangesVars(t)
 	cfg := exportTestConfig(t)
 	require.NoError(t, os.RemoveAll(cfg.OutputDir()))
@@ -1313,4 +1459,22 @@ func TestExportChanges_DryRunAndMissingVMCreateNoOutputDir(t *testing.T) {
 	require.NoError(t, ExportChanges("sandbox", cfg, "/some/project", ExportOptions{DryRun: true, InfoWriter: &buf}))
 	_, statErr = os.Stat(cfg.OutputDir())
 	require.True(t, os.IsNotExist(statErr), "a dry-run writes nothing, not even the output dir")
+}
+
+func TestExportChanges_RefusesAnUnfinishedCopy(t *testing.T) {
+	routeShellOutputToShellExec(t)
+	restoreExportChangesVars(t)
+	cfg := exportTestConfig(t)
+	lookupHostGit = func(string) (string, error) { return "/usr/bin/git", nil }
+	runHostGitRevParse = func(string) ([]byte, error) { return []byte("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n"), nil }
+	ensureExistingVM = func(string, config.Config) error { return nil }
+	var calls [][]string
+	stubExportRun(t, nil, nil, nil, &calls)
+	stubUnfinishedCopy(t, true)
+	runExportContainer = func(string, ...string) ([]byte, []byte, error) {
+		t.Fatal("a partial workspace would export every missing file as a deletion")
+		return nil, nil, nil
+	}
+
+	require.ErrorContains(t, ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Apply: true}), "did not finish")
 }

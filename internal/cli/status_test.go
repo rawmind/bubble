@@ -51,14 +51,39 @@ func TestPrintLogs_BuildLog(t *testing.T) {
 	})
 }
 
+func TestPrintLogs_ContainerHeaderNamesTheLiveContainerCount(t *testing.T) {
+	origLogs := sessionContainerLogs
+	t.Cleanup(func() { sessionContainerLogs = origLogs })
+
+	t.Setenv("HOME", t.TempDir())
+	cfg, err := config.New("bubble-testlog-2222222222222222")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o700))
+
+	sessionContainerLogs = func(string, string) ([]byte, error) {
+		return []byte(vm.SessionLogDelimiterPrefix + "aaaa ---\nfirst\n" +
+			vm.SessionLogDelimiterPrefix + "bbbb ---\nsecond\n"), nil
+	}
+
+	var out bytes.Buffer
+	printLogs(&out, cfg, "bubble-testlog-2222222222222222", "running")
+
+	got := out.String()
+	require.Contains(t, got, "logs from 2 live container(s)",
+		"the header must not claim to show the label's logs while showing several containers")
+	require.Contains(t, got, cfg.Name)
+	require.Contains(t, got, "first")
+	require.Contains(t, got, "second")
+}
+
 func stubStatusCompose(t *testing.T, state string, containers func(string) ([]vm.ContainerRow, error), net func(string, string) (bool, error)) {
 	t.Helper()
 
-	origPre, origNewCfg, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet, origCont, origSel :=
-		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists, listVMContainers, imageMarkerSelection
+	origPre, origNewCfg, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet, origCont, origSel, origWorkspace :=
+		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists, listVMContainers, imageMarkerSelection, workspaceStateProbe
 	t.Cleanup(func() {
-		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists, listVMContainers, imageMarkerSelection =
-			origPre, origNewCfg, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet, origCont, origSel
+		checkPreflight, newConfig, inspectVM, listLiveSessions, imageExists, isProvisioned, imageMarkerCur, perProjectVMExists, netExists, listVMContainers, imageMarkerSelection, workspaceStateProbe =
+			origPre, origNewCfg, origInspect, origLive, origImg, origProv, origMarker, origExists, origNet, origCont, origSel, origWorkspace
 	})
 
 	t.Setenv("HOME", t.TempDir())
@@ -72,8 +97,67 @@ func stubStatusCompose(t *testing.T, state string, containers func(string) ([]vm
 	isProvisioned = func(string) (bool, error) { return true, nil }
 	imageMarkerCur = func(string, config.Config) (bool, error) { return true, nil }
 	imageMarkerSelection = func(config.Config) (string, error) { return "", nil }
+	workspaceStateProbe = func(string, config.Config) (string, error) { return "populated", nil }
 	netExists = net
 	listVMContainers = containers
+}
+
+func TestStatusCmd_WorkspaceLineReportsProbeState(t *testing.T) {
+	for _, want := range []string{"populated", "empty", "absent"} {
+		t.Run(want, func(t *testing.T) {
+			stubStatusCompose(t, "running", noCompose, noNetwork)
+			workspaceStateProbe = func(string, config.Config) (string, error) { return want, nil }
+
+			lines := statusLines(t)
+			i := labelIndex(t, lines, "Workspace:")
+
+			require.Regexp(t, `^Workspace:\s+`+want+`$`, lines[i])
+			require.Greater(t, i, labelIndex(t, lines, "Own session live:"), "the readout follows Own session live:")
+			require.Less(t, i, labelIndex(t, lines, "Compose:"), "and precedes Compose:")
+			require.Equal(t, 1, countPrefixed(lines, "Workspace:"),
+				"exactly one readout line, no workspace detail block")
+		})
+	}
+}
+
+func TestStatusCmd_WorkspaceProbeErrorReportsUnknown(t *testing.T) {
+	stubStatusCompose(t, "running", noCompose, noNetwork)
+	workspaceStateProbe = func(string, config.Config) (string, error) {
+		return "", errors.New("workspace probe unreachable")
+	}
+
+	out, err := execRoot(t, []string{"status"})
+	require.NoError(t, err, "a failing workspace probe must never abort status")
+	require.Regexp(t, `Workspace:\s+unknown`, out, "a failed probe degrades the readout to unknown")
+}
+
+func TestStatusCmd_WorkspaceRowIsSanitized(t *testing.T) {
+	stubStatusCompose(t, "running", noCompose, noNetwork)
+	workspaceStateProbe = func(string, config.Config) (string, error) {
+		return "populated\x1b[2K\tcolumns", nil
+	}
+
+	out, err := execRoot(t, []string{"status"})
+	require.NoError(t, err)
+	require.NotContains(t, out, "\x1b",
+		"a control character in a VM-sourced value desyncs tabwriter column accounting for every remaining row, so the workspace value goes through the same sanitizer as its neighbours")
+	require.Equal(t, 1, countPrefixed(strings.Split(out, "\n"), "Workspace:"),
+		"exactly one readout line, no workspace detail block")
+}
+
+func TestStatusCmd_WorkspaceUnknownWhenVMNotRunning(t *testing.T) {
+	for _, state := range []string{"stopped", "nonexistent", "unexpected"} {
+		t.Run(state, func(t *testing.T) {
+			stubStatusCompose(t, state, noCompose, noNetwork)
+			workspaceStateProbe = func(string, config.Config) (string, error) {
+				t.Fatal("the workspace probe must not run against a non-running VM")
+				return "", nil
+			}
+
+			lines := statusLines(t)
+			require.Regexp(t, `^Workspace:\s+unknown$`, lines[labelIndex(t, lines, "Workspace:")])
+		})
+	}
 }
 
 func noCompose(string) ([]vm.ContainerRow, error) { return nil, nil }

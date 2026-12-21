@@ -27,7 +27,7 @@ bubble nests four layers, each one contained by the one above it:
 |   |   |   joined to a per-project CNI network           |   |   |
 |   |   |                                                 |   |   |
 |   |   |   +-----------------------------------------+   |   |   |
-|   |   |   | Your code (rsynced copy of the project) |   |   |   |
+|   |   |   | Your code (durable copy of the project) |   |   |   |
 |   |   |   +-----------------------------------------+   |   |   |
 |   |   +-------------------------------------------------+   |   |
 |   +---------------------------------------------------------+   |
@@ -70,9 +70,9 @@ fully functional for interactive AI-agent use, just slower than KVM-mode gVisor.
 also blocks a handful of syscalls (raw sockets, FUSE, `ptrace`); Claude Code's normal
 assistant mode does not exercise them.
 
-### Your code — rsync-copy, not bind mount
+### Your code — a copy, not a bind mount
 
-bubble **rsyncs** your project into the container's workspace rather than bind-mounting
+bubble **copies** your project into the container's workspace rather than bind-mounting
 your host directory into it. This is the isolation boundary that makes the whole tool
 safe: because the agent works on a *copy*, anything it does — including destructive
 edits, `rm -rf`, or a runaway refactor — stays inside the sandbox and never touches
@@ -107,6 +107,10 @@ finds one, and export refuses to write through an output directory that has been
 replaced by a symlink. Recreating the VM drops the mount; see the README's
 `bubble export` section for doing that without losing the default patch, which
 `bubble destroy` deletes.
+
+The copy is made once. After that the workspace is durable state, and re-entering resumes
+what the previous session left. See the
+[README's persistent-workspace section](../README.md#the-persistent-workspace).
 
 ## The VM-native credential model
 
@@ -241,7 +245,8 @@ in its own help text:
   non-zero exit means the inspection itself failed (for example `limactl` being
   unavailable), not that your sandbox is in a bad state.
 - **Mutating.** `bubble shell`, `bubble run` and `bubble compose up` ensure/create the VM
-  and containers, and `shell` and `run` re-sync the sandbox workspace from the host;
+  and containers. `shell`, `run` and `compose up` populate the sandbox workspace from the host
+  the first time; `run --sync` copies it in again;
   `bubble destroy` tears them down; `bubble export --apply` writes into your host working
   tree. These are the commands that change state — on the VM, or (only for
   `export --apply`) on your host.
@@ -274,10 +279,9 @@ A run's container is named, and `bubble run` removes it best-effort when it exit
 including on `SIGINT`, `SIGTERM` or `SIGHUP`. Removal can miss a container in two cases:
 a signal that arrives before the VM has created the container, and a `SIGKILL`, which
 cannot be intercepted. A container left behind keeps its session label, so
-`bubble status` reports "Own session live: yes", and the next `bubble shell` or
-`bubble run` in that directory refuses to start. Only the refusal from
-`bubble run --no-sync` prints the `nerdctl ps` command that lists the leftover container;
-the other refusals say a session is already live.
+`bubble status` reports "Own session live: yes", and the next `bubble run` in that
+directory refuses to start. The refusal prints
+the `nerdctl ps` command that lists the leftover container.
 
 ---
 

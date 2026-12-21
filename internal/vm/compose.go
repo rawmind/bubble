@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -583,15 +584,52 @@ func classifyComposeExit(context string, err error) error {
 	return subprocess.WrapExitError(context, nil, err)
 }
 
+var readWorkspaceFile = func(vmName, vmFile string, limit int) ([]byte, error) {
+	quoted := shellSingleQuote(vmFile)
+	script := "[ -f " + quoted + " ] || { echo 'not a regular file' >&2; exit 1; }; head -c " + strconv.Itoa(limit) + " " + quoted
+	out, errOut, err := runShellOutput(vmName, "sudo", "sh", "-c", script)
+	if err != nil {
+		return nil, subprocess.WrapExitError(fmt.Sprintf("Failed to read %s inside the sandbox", vmFile), errOut, err)
+	}
+	return out, nil
+}
+
+var checkComposeDrift = guardAgainstComposeDrift
+
+func guardAgainstComposeDrift(vmName string, cfg config.Config, projectDir, vmRelComposeFile string) error {
+	hostFile := filepath.Join(projectDir, vmRelComposeFile)
+	hostData, err := os.ReadFile(hostFile)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not read compose file %q: %w", hostFile, err)
+	}
+	_, _, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
+	if err != nil {
+		return err
+	}
+	vmData, err := readWorkspaceFile(vmName, vmFile, len(hostData)+1)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(hostData, vmData) {
+		return fmt.Errorf("bubble: error: %s differs between the host project and the sandbox workspace (%s) — bubble checks the host file but the stack runs the sandbox copy, so it will not start one it has not checked. Make the two files match: bring the sandbox's version out with `bubble export`, make the same edit inside `bubble shell`, or run any command with `bubble run --sync` (with your usual flags) to re-import the host project (this discards unexported sandbox changes)", vmRelComposeFile, vmFile)
+	}
+	return nil
+}
+
 func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile string, noSync bool, services []string) error {
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
 
 	if !noSync {
-		if err := SyncWorkspace(vmName, cfg, projectDir); err != nil {
+		if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
 			return err
 		}
+		if err := checkComposeDrift(vmName, cfg, projectDir, vmRelComposeFile); err != nil {
+			return err
+		}
+	} else if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
+		return err
 	}
 
 	if cfg.IsShared(vmName) {
