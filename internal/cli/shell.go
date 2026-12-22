@@ -59,11 +59,18 @@ the same sandbox.`,
 
 		warnLegacyMount(target.vmName, target.cfg)
 
-		if err := recordSharedBinding(target.cfg); err != nil {
+		early, err := bindSharedBeforeSession(target.cfg)
+		if err != nil {
 			return err
 		}
+		if early {
+			return enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag)
+		}
 
-		return enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag)
+		if err := enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag); err != nil {
+			return err
+		}
+		return recordSharedBinding(target.cfg)
 	},
 }
 
@@ -156,6 +163,17 @@ func prepareSandbox() (sandboxTarget, error) {
 	}
 
 	return sandboxTarget{vmName: vmName, cfg: cfg, cwd: cwd}, nil
+}
+
+func bindSharedBeforeSession(cfg config.Config) (bool, error) {
+	if !sharedFlag {
+		return false, nil
+	}
+	exists, err := perProjectVMExists(cfg.Name)
+	if err != nil || exists {
+		return false, nil
+	}
+	return true, recordSharedBinding(cfg)
 }
 
 func recordSharedBinding(cfg config.Config) error {

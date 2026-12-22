@@ -191,12 +191,21 @@ func TestRefreshReposKeepsWhatAnotherCommandStoredMeanwhile(t *testing.T) {
 	_, err = refreshRepos(stale)
 	require.ErrorContains(t, err, "changed while this command was starting")
 
+	stale.RepoAdds = []config.Repo{{Name: "again", Path: "/src/lib"}}
+	_, err = refreshRepos(stale)
+	require.ErrorContains(t, err, "was added as repo lib by another bubble command")
+
 	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app"}))
 	removed := cfg
 	removed.AddedRepos = []config.Repo{{Name: "lib", Path: "/src/lib"}}
 	got, err = refreshRepos(removed)
 	require.NoError(t, err)
 	require.Empty(t, got.AddedRepos, "a repo removed meanwhile must stay removed")
+
+	removed.RepoAdds = []config.Repo{{Name: "lib", Path: "/src/lib"}}
+	got, err = refreshRepos(removed)
+	require.NoError(t, err)
+	require.Equal(t, []config.Repo{{Name: "lib", Path: "/src/lib"}}, got.AddedRepos, "a repo this command asked for is added again, not dropped without a word")
 }
 
 func stubRepoProbe(t *testing.T, state func() addedRepoState) {
@@ -218,6 +227,10 @@ func TestJoiningASessionNeverCopiesARepoUnderTheSharedLock(t *testing.T) {
 	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{lib}}))
 	cfg.AddedRepos = []config.Repo{lib}
 	stubRepoProbe(t, func() addedRepoState { return addedRepoState{copying: true} })
+
+	origWindow := exclusiveRetryWindow
+	t.Cleanup(func() { exclusiveRetryWindow = origWindow })
+	exclusiveRetryWindow = 50 * time.Millisecond
 
 	other, err := openSessionLock(cfg)
 	require.NoError(t, err)
@@ -258,4 +271,27 @@ func TestJoiningASessionWaitsForACopyInProgress(t *testing.T) {
 	require.NoError(t, err, "a plain start must wait for another command's copy, not be refused")
 	defer session.release()
 	require.Equal(t, []config.Repo{lib}, got.AddedRepos)
+}
+
+func TestTwoStartsAtOnceBothGetThroughAPendingCopy(t *testing.T) {
+	origPoll, origWindow := workspaceLockPoll, exclusiveRetryWindow
+	t.Cleanup(func() { workspaceLockPoll, exclusiveRetryWindow = origPoll, origWindow })
+	workspaceLockPoll = 5 * time.Millisecond
+
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir()}
+	lib := config.Repo{Name: "lib", Path: "/src/lib"}
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{lib}}))
+	cfg.AddedRepos = []config.Repo{lib}
+	stubRepoProbe(t, func() addedRepoState { return addedRepoState{copying: true} })
+
+	other, err := openSessionLock(cfg)
+	require.NoError(t, err)
+	require.NoError(t, other.share())
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		other.release()
+	}()
+
+	_, err = acquireExclusiveWithin(cfg, time.Second)
+	require.NoError(t, err, "a start that briefly holds the shared lock to look at the VM must not make another start give up")
 }

@@ -179,3 +179,32 @@ func TestResolveReposExplainsALinkedGitFolder(t *testing.T) {
 	_, err := resolveRepos(project, home, config.Repos{}, []string{linked}, "")
 	require.ErrorContains(t, err, "link to another folder")
 }
+
+func TestSamePathFollowsTheFilesystemNotTheSpelling(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	nfc := filepath.Join(root, "caf\u00e9")
+	require.NoError(t, os.MkdirAll(filepath.Join(nfc, "inner"), 0o755))
+	nfd := filepath.Join(root, "cafe\u0301")
+	if _, err := os.Stat(nfd); err == nil {
+		require.True(t, samePath(nfc, nfd))
+		require.True(t, pathsOverlap(filepath.Join(nfd, "inner"), nfc))
+	}
+	firm := "/System/Volumes/Data" + nfc
+	if _, err := os.Stat(firm); err == nil {
+		require.True(t, samePath(nfc, firm))
+		require.True(t, pathsOverlap(firm+"/inner", nfc))
+	}
+	require.False(t, pathsOverlap(filepath.Join(root, "cafex"), nfc))
+}
+
+func TestResolveReposReportsEveryRequestedRepo(t *testing.T) {
+	_, home, project := repoFixture(t)
+	lib := makeGitRepo(t, filepath.Join(home, "lib"))
+	other := makeGitRepo(t, filepath.Join(home, "other"))
+	stored := config.Repos{Main: "app", Added: []config.Repo{{Name: "lib", Path: lib}}}
+	_, requested, err := resolveReposRequested(project, home, stored, []string{"~/lib", "~/other"}, "")
+	require.NoError(t, err)
+	require.Equal(t, []config.Repo{{Name: "lib", Path: lib}, {Name: "other", Path: other}}, requested,
+		"a repo named again with --with must be re-added if another command removed it meanwhile")
+}

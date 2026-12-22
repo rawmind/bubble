@@ -1336,3 +1336,52 @@ func TestDestroy_LeftoverVMOfASharedProjectKeepsItsFiles(t *testing.T) {
 		require.True(t, hasBinding)
 	}
 }
+
+func TestShellSharedBindingTimingDependsOnAPerProjectVM(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		perProjectVM  bool
+		wantBoundIfOk bool
+		wantBoundFail bool
+	}{
+		{"no per-project VM binds before the session", false, true, true},
+		{"a per-project VM binds only after a clean session", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, fail := range []bool{false, true} {
+				origPreflight, origNewConfig, origEnsure, origEnter, origExists := checkPreflight, newConfig, ensureVM, enterVMShell, perProjectVMExists
+				t.Setenv("HOME", t.TempDir())
+				checkPreflight = func() error { return nil }
+				newConfig = config.New
+				ensureVM = func(string, config.Config) error { return nil }
+				perProjectVMExists = func(string) (bool, error) { return tc.perProjectVM, nil }
+				var boundAtEntry bool
+				enterVMShell = func(_ string, cfg config.Config, _ string, _ string) error {
+					_, boundAtEntry, _ = config.ReadBinding(cfg)
+					if fail {
+						return errors.New("image build failed")
+					}
+					return nil
+				}
+
+				_, err := execRoot(t, []string{"shell", "--shared"})
+				cwd, _ := os.Getwd()
+				name, _ := naming.NameWithPostfix(cwd)
+				cfg, _ := config.New(name)
+				_, bound, _ := config.ReadBinding(cfg)
+
+				checkPreflight, newConfig, ensureVM, enterVMShell, perProjectVMExists = origPreflight, origNewConfig, origEnsure, origEnter, origExists
+				sharedFlag = false
+
+				if fail {
+					require.Error(t, err)
+					require.Equal(t, tc.wantBoundFail, bound, "fail=%v", fail)
+				} else {
+					require.NoError(t, err)
+					require.Equal(t, tc.wantBoundIfOk, bound)
+				}
+				require.Equal(t, !tc.perProjectVM, boundAtEntry, "the binding must exist before the session only when no per-project VM could be left behind")
+			}
+		})
+	}
+}

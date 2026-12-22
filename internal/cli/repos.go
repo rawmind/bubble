@@ -111,9 +111,6 @@ func samePath(a, b string) bool {
 	if a == b {
 		return true
 	}
-	if !strings.EqualFold(a, b) {
-		return false
-	}
 	ai, aerr := os.Stat(a)
 	bi, berr := os.Stat(b)
 	return aerr == nil && berr == nil && os.SameFile(ai, bi)
@@ -124,13 +121,14 @@ func pathsOverlap(a, b string) bool {
 }
 
 func pathWithin(inner, outer string) bool {
-	if len(inner) < len(outer) {
-		return false
+	for p := inner; ; p = filepath.Dir(p) {
+		if samePath(p, outer) {
+			return true
+		}
+		if p == filepath.Dir(p) {
+			return false
+		}
 	}
-	if len(inner) > len(outer) && inner[len(outer)] != filepath.Separator {
-		return false
-	}
-	return samePath(inner[:len(outer)], outer)
 }
 
 func defaultRepoName(path, flagHint string) (string, error) {
@@ -142,6 +140,11 @@ func defaultRepoName(path, flagHint string) (string, error) {
 }
 
 func resolveRepos(cwd, home string, stored config.Repos, withs []string, as string) (config.Repos, error) {
+	repos, _, err := resolveReposRequested(cwd, home, stored, withs, as)
+	return repos, err
+}
+
+func resolveReposRequested(cwd, home string, stored config.Repos, withs []string, as string) (config.Repos, []config.Repo, error) {
 	projectDir, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		projectDir = cwd
@@ -150,83 +153,86 @@ func resolveRepos(cwd, home string, stored config.Repos, withs []string, as stri
 	result := config.Repos{Main: stored.Main}
 	if as != "" {
 		if err := config.ValidRepoName(as); err != nil {
-			return config.Repos{}, fmt.Errorf("bubble: error: --as %s: %w", as, err)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: --as %s: %w", as, err)
 		}
 		result.Main = as
 	}
 	if result.Main == "" {
 		name, err := defaultRepoName(projectDir, "--as <name>")
 		if err != nil {
-			return config.Repos{}, fmt.Errorf("bubble: error: %w", err)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: %w", err)
 		}
 		result.Main = name
 	}
 
 	for _, repo := range stored.Added {
 		if err := checkRepoRoot(repo.Path, home); err != nil {
-			return config.Repos{}, fmt.Errorf("bubble: error: repo %s can no longer be copied in: %v. If it moved, add it again with `--with <new path>=%s` after `bubble repo rm %s`; if you no longer need it, run `bubble repo rm %s`", repo.Name, err, repo.Name, repo.Name, repo.Name)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: repo %s can no longer be copied in: %v. If it moved, add it again with `--with <new path>=%s` after `bubble repo rm %s`; if you no longer need it, run `bubble repo rm %s`", repo.Name, err, repo.Name, repo.Name, repo.Name)
 		}
 		if config.RepoNamesClash(repo.Name, result.Main) {
-			return config.Repos{}, fmt.Errorf("bubble: error: the name %q for this project clashes with the added repo %s; pick another with --as <name>", result.Main, repo.Name)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: the name %q for this project clashes with the added repo %s; pick another with --as <name>", result.Main, repo.Name)
 		}
 		result.Added = append(result.Added, repo)
 	}
 
 	var seenThisRun []string
+	var requested []config.Repo
 	for _, raw := range withs {
 		spec, err := parseWithFlag(raw)
 		if err != nil {
-			return config.Repos{}, err
+			return config.Repos{}, nil, err
 		}
 		path, err := resolveRepoPath(spec.path, cwd, home)
 		if err != nil {
-			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
 		}
 		if err := checkRepoRoot(path, home); err != nil {
-			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
 		}
 		if slices.ContainsFunc(seenThisRun, func(seen string) bool { return samePath(seen, path) }) {
-			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %s is given more than once", raw, path)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %s is given more than once", raw, path)
 		}
 		seenThisRun = append(seenThisRun, path)
 		name := spec.name
 		if name == "" {
 			if name, err = defaultRepoName(path, "--with "+spec.path+"=<name>"); err != nil {
-				return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
+				return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
 			}
 		} else if err := config.ValidRepoName(name); err != nil {
-			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
 		}
 
 		if existing, ok := findRepoByPath(result.Added, path); ok {
 			if spec.name != "" && existing.Name != name {
-				return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %s is already in this workspace as %s; to rename it, run `bubble repo rm %s` and add it again", raw, path, existing.Name, existing.Name)
+				return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %s is already in this workspace as %s; to rename it, run `bubble repo rm %s` and add it again", raw, path, existing.Name, existing.Name)
 			}
+			requested = append(requested, existing)
 			continue
 		}
 		if pathsOverlap(path, projectDir) {
-			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %s is this project, or inside or around it", raw, path)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %s is this project, or inside or around it", raw, path)
 		}
 		for _, other := range result.Added {
 			if pathsOverlap(path, other.Path) {
-				return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %s is inside or around the repo %s (%s)", raw, path, other.Name, other.Path)
+				return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %s is inside or around the repo %s (%s)", raw, path, other.Name, other.Path)
 			}
 		}
 		if config.RepoNamesClash(name, result.Main) {
-			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: the name %q clashes with this project's name %q; give another with --with %s=<name>", raw, name, result.Main, spec.path)
+			return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: the name %q clashes with this project's name %q; give another with --with %s=<name>", raw, name, result.Main, spec.path)
 		}
 		for _, other := range result.Added {
 			if config.RepoNamesClash(name, other.Name) {
-				return config.Repos{}, fmt.Errorf("bubble: error: --with %s: the name %q clashes with the repo %s; give another with --with %s=<name>", raw, name, other.Name, spec.path)
+				return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: the name %q clashes with the repo %s; give another with --with %s=<name>", raw, name, other.Name, spec.path)
 			}
 		}
 		result.Added = append(result.Added, config.Repo{Name: name, Path: path})
+		requested = append(requested, config.Repo{Name: name, Path: path})
 	}
 
 	if err := result.Validate(); err != nil {
-		return config.Repos{}, fmt.Errorf("bubble: error: %w", err)
+		return config.Repos{}, nil, fmt.Errorf("bubble: error: %w", err)
 	}
-	return result, nil
+	return result, requested, nil
 }
 
 func findRepoByPath(repos []config.Repo, path string) (config.Repo, bool) {
@@ -247,18 +253,13 @@ func loadRepos(cfg *config.Config, cwd string, withs []string, as string) error 
 	if err != nil {
 		return err
 	}
-	repos, err := resolveRepos(cwd, home, stored, withs, as)
+	repos, requested, err := resolveReposRequested(cwd, home, stored, withs, as)
 	if err != nil {
 		return err
 	}
 	cfg.MainRepo = repos.Main
 	cfg.AddedRepos = repos.Added
 	cfg.RepoAs = as
-	cfg.RepoAdds = nil
-	for _, repo := range repos.Added {
-		if _, ok := findRepoByPath(stored.Added, repo.Path); !ok {
-			cfg.RepoAdds = append(cfg.RepoAdds, repo)
-		}
-	}
+	cfg.RepoAdds = requested
 	return nil
 }

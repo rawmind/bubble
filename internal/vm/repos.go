@@ -140,9 +140,13 @@ func refreshRepos(cfg config.Config) (config.Config, error) {
 	for _, repo := range cfg.RepoAdds {
 		present := false
 		for _, have := range stored.Added {
-			if have.Name == repo.Name && have.Path == repo.Path {
-				present = true
+			if have.Path != repo.Path {
+				continue
 			}
+			if have.Name != repo.Name {
+				return cfg, fmt.Errorf("bubble: error: %s was added as repo %s by another bubble command while this one was starting — check `bubble repo ls` and re-run", repo.Path, have.Name)
+			}
+			present = true
 		}
 		if !present {
 			added = append(added, repo)
@@ -294,7 +298,7 @@ func joinSessionWithRepos(vmName string, cfg config.Config) (*sessionLock, confi
 	}
 	session.release()
 
-	session, err = acquireExclusiveSession(cfg)
+	session, err = acquireExclusiveWithin(cfg, exclusiveRetryWindow)
 	if errors.Is(err, errWorkspaceInUse) {
 		return nil, cfg, repoBusyRefusal(reason)
 	}
@@ -312,7 +316,7 @@ func joinSessionWithRepos(vmName string, cfg config.Config) (*sessionLock, confi
 	if err := session.share(); err != nil {
 		session.release()
 		if errors.Is(err, errWorkspaceInUse) {
-			return nil, cfg, repoBusyRefusal(reason)
+			return nil, cfg, errors.New("bubble: error: the repos are ready, but another bubble command took this directory's sandbox workspace before this session could start — re-run to start the session")
 		}
 		return nil, cfg, err
 	}

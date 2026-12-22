@@ -11,7 +11,7 @@ RUN useradd -m -s /bin/bash "$RUN_USER" \
   && chmod 0440 "/etc/sudoers.d/$RUN_USER" \
   && chown -R "$RUN_USER":"$RUN_USER" "$(npm config get prefix)/lib/node_modules" "$(npm config get prefix)/bin" "$(npm config get prefix)/share" 2>/dev/null
 {{.Layers}}ENV BUBBLE_DIR="/home/$RUN_USER/bubble"
-RUN git config --global --add safe.directory $BUBBLE_DIR
+RUN git config --global --add safe.directory '*'
 RUN git config --global user.email "wanderer@bubble"
 RUN git config --global user.name "Bubble Wanderer"
 WORKDIR $BUBBLE_DIR
