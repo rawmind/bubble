@@ -24,7 +24,7 @@ func init() {
 	runCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	runCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset for this sandbox (repeatable; order is install order)")
 	runCmd.Flags().BoolVar(&sharedFlag, "shared", false, "run this project inside the single global shared VM (bubble-shared) instead of a per-project VM")
-	runCmd.Flags().StringArrayVar(&withFlag, "with", nil, "add another repo to the workspace, read-only, at ~/bubble/<name>: <path>[=<name>] (repeatable; remembered for later starts). Read-only is not private: the agent can read and send out anything in it")
+	runCmd.Flags().StringArrayVar(&withFlag, "with", nil, "add another repo to the workspace at ~/bubble/<name>: <path>[=<name>][:rw|:ro] (repeatable; remembered for later starts). Read-only unless :rw is given; :rw or :ro on a repo already added changes its mode. Read-only is not private: the agent can read and send out anything in it")
 	runCmd.Flags().StringVar(&asFlag, "as", "", "name of this project's folder under ~/bubble in the sandbox (default: the host folder's name)")
 	runCmd.Flags().StringVar(&networkFlag, "network", "", "attach the sandbox container to this CNI network (created if missing); overrides the auto-joined project network")
 	runCmd.Flags().BoolVar(&noSyncFlag, "no-sync", false, "never copy the host project in, even on first use")

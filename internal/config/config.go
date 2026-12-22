@@ -23,7 +23,7 @@ type Config struct {
 	MainRepo       string
 	AddedRepos     []Repo
 	RepoAs         string
-	RepoAdds       []Repo
+	RepoAdds       []RepoAdd
 }
 
 func BaseDir() (string, error) {
@@ -90,6 +90,20 @@ func (c Config) OutputDir() string {
 
 func (c Config) PatchFilePath() string {
 	return filepath.Join(c.OutputDir(), "changes.patch")
+}
+
+func (c Config) RepoPatchFilePath(name string) string {
+	return filepath.Join(c.OutputDir(), PatchFileName(name))
+}
+
+func (c Config) WritableRepos() []string {
+	names := []string{c.MainRepo}
+	for _, repo := range c.AddedRepos {
+		if repo.Writable {
+			names = append(names, repo.Name)
+		}
+	}
+	return names
 }
 
 func (c Config) IsShared(vmName string) bool {

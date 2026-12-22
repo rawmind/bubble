@@ -180,18 +180,18 @@ func TestRefreshReposKeepsWhatAnotherCommandStoredMeanwhile(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []config.Repo{{Name: "lib", Path: "/src/lib"}}, got.AddedRepos, "a start that read the list before another command added a repo must not drop it")
 
-	stale.RepoAdds = []config.Repo{{Name: "other", Path: "/src/other"}}
+	stale.RepoAdds = []config.RepoAdd{{Repo: config.Repo{Name: "other", Path: "/src/other"}}}
 	stale.RepoAs = "main"
 	got, err = refreshRepos(stale)
 	require.NoError(t, err)
 	require.Equal(t, "main", got.MainRepo)
 	require.Equal(t, []config.Repo{{Name: "lib", Path: "/src/lib"}, {Name: "other", Path: "/src/other"}}, got.AddedRepos)
 
-	stale.RepoAdds = []config.Repo{{Name: "LIB", Path: "/src/elsewhere"}}
+	stale.RepoAdds = []config.RepoAdd{{Repo: config.Repo{Name: "LIB", Path: "/src/elsewhere"}}}
 	_, err = refreshRepos(stale)
 	require.ErrorContains(t, err, "changed while this command was starting")
 
-	stale.RepoAdds = []config.Repo{{Name: "again", Path: "/src/lib"}}
+	stale.RepoAdds = []config.RepoAdd{{Repo: config.Repo{Name: "again", Path: "/src/lib"}}}
 	_, err = refreshRepos(stale)
 	require.ErrorContains(t, err, "was added as repo lib by another bubble command")
 
@@ -202,7 +202,7 @@ func TestRefreshReposKeepsWhatAnotherCommandStoredMeanwhile(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got.AddedRepos, "a repo removed meanwhile must stay removed")
 
-	removed.RepoAdds = []config.Repo{{Name: "lib", Path: "/src/lib"}}
+	removed.RepoAdds = []config.RepoAdd{{Repo: config.Repo{Name: "lib", Path: "/src/lib"}}}
 	got, err = refreshRepos(removed)
 	require.NoError(t, err)
 	require.Equal(t, []config.Repo{{Name: "lib", Path: "/src/lib"}}, got.AddedRepos, "a repo this command asked for is added again, not dropped without a word")

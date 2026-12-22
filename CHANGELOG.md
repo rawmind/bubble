@@ -13,6 +13,13 @@ All notable changes to bubble are documented here. The format follows
   list is kept on the host and used at every start. `bubble repo ls` and `bubble repo rm`
   show and change it; `bubble reset --repo <name>` copies one repo in again. `bubble status`
   lists the repos.
+- `--with <path>:rw` adds a writable repo, and `:rw` or `:ro` on a repo already added changes
+  its mode. `bubble export` then writes `<name>.patch` per writable repo, each relative to its
+  own host commit, and writes nothing if one of them does not fit. `bubble export --repo
+  <name>` exports one repo; `--apply` checks every patch before it changes any host repo.
+  Going read-only, `bubble repo rm` and `bubble reset --repo` protect a writable repo's
+  unexported changes. The `bubble-handoff` skill refuses a workspace with a writable added
+  repo.
 - `bubble reset` clears the sandbox workspace and copies the host project in again. It asks
   for confirmation unless given `--force` (`-y`), and refuses while a session, compose stack
   or export for the project is live.

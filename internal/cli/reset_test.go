@@ -249,3 +249,32 @@ func currentProjectName(t *testing.T) (string, error) {
 	}
 	return naming.NameWithPostfix(cwd)
 }
+
+func TestResetCmd_RepoAsksBeforeDroppingAWritableRepo(t *testing.T) {
+	stubResetSeams(t)
+	t.Setenv("HOME", t.TempDir())
+	origRepo := resetRepo
+	t.Cleanup(func() { resetRepo = origRepo; resetRepoFlag = "" })
+	stdinIsTerminal = func() bool { return true }
+
+	var confirmations []bool
+	resetRepo = func(vmName string, cfg config.Config, name string, confirmed bool) error {
+		require.Equal(t, "lib", name)
+		confirmations = append(confirmations, confirmed)
+		if !confirmed {
+			return vm.ErrResetNeedsConfirmation
+		}
+		return nil
+	}
+
+	stubResetStdin(t, "n\n")
+	_, err := execRoot(t, []string{"reset", "--repo", "lib"})
+	require.NoError(t, err)
+	require.Equal(t, []bool{false}, confirmations, "answering no must leave the repo alone")
+
+	confirmations = nil
+	stubResetStdin(t, "y\n")
+	_, err = execRoot(t, []string{"reset", "--repo", "lib"})
+	require.NoError(t, err)
+	require.Equal(t, []bool{false, true}, confirmations)
+}

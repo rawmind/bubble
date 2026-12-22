@@ -139,17 +139,20 @@ func refreshRepos(cfg config.Config) (config.Config, error) {
 	added := append([]config.Repo{}, stored.Added...)
 	for _, repo := range cfg.RepoAdds {
 		present := false
-		for _, have := range stored.Added {
+		for i, have := range added {
 			if have.Path != repo.Path {
 				continue
 			}
 			if have.Name != repo.Name {
 				return cfg, fmt.Errorf("bubble: error: %s was added as repo %s by another bubble command while this one was starting — check `bubble repo ls` and re-run", repo.Path, have.Name)
 			}
+			if repo.SetMode {
+				added[i].Writable = repo.Writable
+			}
 			present = true
 		}
 		if !present {
-			added = append(added, repo)
+			added = append(added, repo.Repo)
 		}
 	}
 	merged := config.Repos{Main: main, Added: added}
@@ -161,12 +164,101 @@ func refreshRepos(cfg config.Config) (config.Config, error) {
 }
 
 func storedRepo(stored config.Repos, repo config.Repo) bool {
+	_, ok := storedEntry(stored, repo)
+	return ok
+}
+
+func storedEntry(stored config.Repos, repo config.Repo) (config.Repo, bool) {
 	for _, have := range stored.Added {
 		if have.Name == repo.Name && have.Path == repo.Path {
-			return true
+			return have, true
 		}
 	}
-	return false
+	return config.Repo{}, false
+}
+
+func repoModeChanges(stored config.Repos, cfg config.Config) []config.Repo {
+	var changes []config.Repo
+	for _, repo := range cfg.AddedRepos {
+		if have, ok := storedEntry(stored, repo); ok && have.Writable != repo.Writable {
+			changes = append(changes, repo)
+		}
+	}
+	return changes
+}
+
+func modeChangeReason(repo config.Repo) string {
+	return "make repo " + repo.Name + " " + repo.Mode()
+}
+
+func checkRepoModeChanges(vmName string, cfg config.Config) error {
+	stored, _, err := config.ReadRepos(cfg)
+	if err != nil {
+		return err
+	}
+	changes := repoModeChanges(stored, cfg)
+	if len(changes) == 0 {
+		return nil
+	}
+	if err := guardRepoChange(vmName, cfg); err != nil {
+		return err
+	}
+	for _, repo := range changes {
+		if repo.Writable {
+			continue
+		}
+		if err := refuseUnexportedRepoChanges(vmName, cfg, repo, fmt.Sprintf("bubble: error: refusing to make repo %s read-only, because its copy in the sandbox has changes that are not on the host", repo.Name), fmt.Sprintf("export them with `bubble export --repo %s` and apply them on the host, or drop them with `bubble reset --repo %s`, then re-run", repo.Name, repo.Name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo config.Repo, refusal, remedy string) error {
+	only := cfg
+	only.AddedRepos = []config.Repo{repo}
+	states, err := probeAddedRepos(vmName, only)
+	if err != nil {
+		return err
+	}
+	if addedRepoNeedsCopy(repo, states[repo.Name]) {
+		return nil
+	}
+	hostHEAD, err := hostGitHEAD(repo.Path)
+	if err != nil {
+		return fmt.Errorf("%s: could not read the host commit of %s to compare: %v", refusal, readout.Inline(repo.Path), err)
+	}
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return err
+	}
+	dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
+	var out []byte
+	err = withWorkspaceLock(cfg, func() error {
+		var runErr error
+		_, out, runErr = runExportContainer(vmName, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, true)...)
+		return runErr
+	})
+	if err != nil {
+		if strings.Contains(string(out), headMismatchMarker) {
+			return fmt.Errorf("%s: its history no longer contains the host commit %.12s — %s", refusal, hostHEAD, remedy)
+		}
+		return subprocess.WrapExitError("Failed to check repo "+repo.Name+" for changes", out, err)
+	}
+	stat, untracked := parseExportSummary(string(out))
+	if strings.TrimSpace(stat) != "" || strings.TrimSpace(untracked) != "" {
+		summary := strings.TrimSpace(stat)
+		if summary == "" {
+			summary = "untracked files"
+		}
+		return fmt.Errorf("%s (%s) — %s", refusal, readout.Inline(lastLine(summary)), remedy)
+	}
+	return nil
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 func repoWorkNeeded(vmName string, cfg config.Config) (string, map[string]addedRepoState, error) {
@@ -182,8 +274,12 @@ func repoWorkNeeded(vmName string, cfg config.Config) (string, map[string]addedR
 		return "rename this project's folder in the sandbox to " + cfg.MainRepo, states, nil
 	}
 	for _, repo := range cfg.AddedRepos {
-		if !storedRepo(stored, repo) {
+		have, ok := storedEntry(stored, repo)
+		if !ok {
 			return "add repo " + repo.Name, states, nil
+		}
+		if have.Writable != repo.Writable {
+			return modeChangeReason(repo), states, nil
 		}
 	}
 	for _, repo := range cfg.AddedRepos {
@@ -228,9 +324,9 @@ func addedReposNeedCopy(vmName string, cfg config.Config) (bool, error) {
 }
 
 var repoChangeRefusals = []string{
-	"bubble: error: refusing to copy a repo into the sandbox while a bubble session for this directory is live, because that session would not see it — exit that session first, then re-run",
-	"bubble: error: refusing to copy a repo into the sandbox while this project's compose stack is running — run `bubble compose down` first, then re-run",
-	"bubble: error: refusing to copy a repo into the sandbox while an export for this project is in flight — let the export finish, then re-run",
+	"bubble: error: refusing to add a repo to the sandbox or change its mode while a bubble session for this directory is live, because that session would not see the change — exit that session first, then re-run",
+	"bubble: error: refusing to add a repo to the sandbox or change its mode while this project's compose stack is running — run `bubble compose down` first, then re-run",
+	"bubble: error: refusing to add a repo to the sandbox or change its mode while an export for this project is in flight — let the export finish, then re-run",
 }
 
 func guardRepoChange(vmName string, cfg config.Config) error {
@@ -250,6 +346,9 @@ func guardRepoChange(vmName string, cfg config.Config) error {
 }
 
 func prepareReposExclusive(vmName string, cfg config.Config) error {
+	if err := checkRepoModeChanges(vmName, cfg); err != nil {
+		return err
+	}
 	needCopy, err := addedReposNeedCopy(vmName, cfg)
 	if err != nil {
 		return err
@@ -361,7 +460,7 @@ func announceRepos(w io.Writer, cfg config.Config) {
 	}
 	parts := []string{cfg.MainRepo + " (main, writable)"}
 	for _, repo := range cfg.AddedRepos {
-		parts = append(parts, fmt.Sprintf("%s (read-only, from %s)", repo.Name, readout.Inline(repo.Path)))
+		parts = append(parts, fmt.Sprintf("%s (%s, from %s)", repo.Name, repo.Mode(), readout.Inline(repo.Path)))
 	}
 	fmt.Fprintf(w, "bubble: repos in this workspace (under ~/bubble): %s\n", strings.Join(parts, ", "))
 }
@@ -378,6 +477,12 @@ func noteMovedRepoCommit(w io.Writer, repo config.Repo, state addedRepoState) {
 }
 
 func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
+	return withWorkspaceLock(cfg, func() error {
+		return copyAddedRepoLocked(vmName, cfg, repo)
+	})
+}
+
+func copyAddedRepoLocked(vmName string, cfg config.Config, repo config.Repo) error {
 	if _, err := readBubbleIgnore(repo.Path); err != nil {
 		return err
 	}
@@ -398,7 +503,7 @@ func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
 	if out, err := runShellExec(vmName, "sudo", "sh", "-c", start); err != nil {
 		return subprocess.WrapExitError("Failed to prepare the copy of repo "+repo.Name, out, err)
 	}
-	fmt.Fprintf(workspaceNoticeWriter, "bubble: copying repo %s into the sandbox (read-only)...\n", repo.Name)
+	fmt.Fprintf(workspaceNoticeWriter, "bubble: copying repo %s into the sandbox (%s)...\n", repo.Name, repo.Mode())
 	hostHEAD, headErr := hostGitHEAD(repo.Path)
 	if err := syncDir(vmName, cfg, repo.Path, dest); err != nil {
 		return err
@@ -421,10 +526,12 @@ func removeAddedRepoCopy(vmName string, cfg config.Config, name string) error {
 	}
 	dest, marker := addedRepoPaths(guestHome, vmName, cfg, name)
 	script := "rm -rf -- " + shellSingleQuote(dest) + " " + shellSingleQuote(marker)
-	if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
-		return subprocess.WrapExitError("Failed to remove the copy of repo "+name, out, err)
-	}
-	return nil
+	return withWorkspaceLock(cfg, func() error {
+		if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
+			return subprocess.WrapExitError("Failed to remove the copy of repo "+name, out, err)
+		}
+		return nil
+	})
 }
 
 func addedRepoMounts(vmName string, cfg config.Config) ([]string, error) {
@@ -441,12 +548,16 @@ func addedRepoMounts(vmName string, cfg config.Config) ([]string, error) {
 			return nil, fmt.Errorf("bubble: error: %w", err)
 		}
 		dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
-		args = append(args, "-v", dest+":"+workspaceMountPoint(cfg, repo.Name)+":ro")
+		mount := dest + ":" + workspaceMountPoint(cfg, repo.Name)
+		if !repo.Writable {
+			mount += ":ro"
+		}
+		args = append(args, "-v", mount)
 	}
 	return args, nil
 }
 
-func RemoveRepo(vmName string, cfg config.Config, name string, vmExists bool) error {
+func RemoveRepo(vmName string, cfg config.Config, name string, vmExists, force bool) error {
 	session, err := acquireExclusiveSession(cfg)
 	if errors.Is(err, errWorkspaceInUse) {
 		return errors.New("bubble: error: refusing to remove a repo while another bubble session, run, reset or compose start is using this directory's sandbox workspace — wait for it to finish or exit it first, then re-run")
@@ -461,10 +572,11 @@ func RemoveRepo(vmName string, cfg config.Config, name string, vmExists bool) er
 	}
 
 	var kept []config.Repo
+	var removed config.Repo
 	found := false
 	for _, repo := range cfg.AddedRepos {
 		if repo.Name == name {
-			found = true
+			found, removed = true, repo
 			continue
 		}
 		kept = append(kept, repo)
@@ -483,6 +595,14 @@ func RemoveRepo(vmName string, cfg config.Config, name string, vmExists bool) er
 		if live {
 			return errors.New("bubble: error: refusing to remove a repo while a bubble session for this directory is live, because it has the repo mounted — exit that session first, then re-run" + leftoverSessionHint(vmName, cfg))
 		}
+		if removed.Writable && !force {
+			if err := ensureShellImage(vmName, cfg); err != nil {
+				return err
+			}
+			if err := refuseUnexportedRepoChanges(vmName, cfg, removed, fmt.Sprintf("bubble: error: refusing to remove repo %s, because its copy in the sandbox has changes that are not on the host", name), fmt.Sprintf("export them with `bubble export --repo %s` and apply them on the host first, or run `bubble repo rm --force %s` to drop them", name, name)); err != nil {
+				return err
+			}
+		}
 		if err := removeAddedRepoCopy(vmName, cfg, name); err != nil {
 			return err
 		}
@@ -495,7 +615,7 @@ func RemoveRepo(vmName string, cfg config.Config, name string, vmExists bool) er
 	return nil
 }
 
-func ResetRepo(vmName string, cfg config.Config, name string) error {
+func ResetRepo(vmName string, cfg config.Config, name string, confirmed bool) error {
 	session, err := acquireExclusiveSession(cfg)
 	if errors.Is(err, errWorkspaceInUse) {
 		return errors.New(resetBusyRefusal)
@@ -511,6 +631,9 @@ func ResetRepo(vmName string, cfg config.Config, name string) error {
 	for _, repo := range cfg.AddedRepos {
 		if repo.Name != name {
 			continue
+		}
+		if repo.Writable && !confirmed {
+			return ErrResetNeedsConfirmation
 		}
 		live, err := liveSessionForProject(vmName, cfg)
 		if err != nil {

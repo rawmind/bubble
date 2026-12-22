@@ -16,8 +16,25 @@ const maxRepoNameParts = 3
 var repoNamePart = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 type Repo struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Writable bool   `json:"writable,omitempty"`
+}
+
+type RepoAdd struct {
+	Repo
+	SetMode bool
+}
+
+func (r Repo) Mode() string {
+	if r.Writable {
+		return "writable"
+	}
+	return "read-only"
+}
+
+func PatchFileName(name string) string {
+	return strings.ReplaceAll(name, "/", "+") + ".patch"
 }
 
 type Repos struct {

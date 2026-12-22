@@ -186,7 +186,7 @@ a read-only tail of the VM console and this project's container logs.`,
 		} else if has {
 			fmt.Fprintf(w, "Repos:\t~/bubble/%s (main, writable)\n", repos.Main)
 			for _, repo := range repos.Added {
-				fmt.Fprintf(w, "  ~/bubble/%s\tread-only, from %s\n", repo.Name, sanitizeInline(repo.Path))
+				fmt.Fprintf(w, "  ~/bubble/%s\t%s, from %s\n", repo.Name, repo.Mode(), sanitizeInline(repo.Path))
 			}
 		}
 		fmt.Fprintf(w, "Compose:\t%s\n", composeSummary)

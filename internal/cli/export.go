@@ -21,6 +21,7 @@ var exportMerge bool
 var exportNoUntracked bool
 var exportOutput string
 var exportStdout bool
+var exportRepo string
 
 var exportCmd = &cobra.Command{
 	Use:   "export",
@@ -50,6 +51,13 @@ Flags:
     --stdout          stream the patch to stdout (sugar for -o -); human-facing
                       output goes to stderr so stdout stays a clean patch
     --no-untracked    exclude untracked files, restoring tracked-only export
+
+When the workspace has writable added repos (--with <path>:rw), each writable
+repo, the main one included, is exported on its own, relative to its own host
+commit, and written as <name>.patch in the output folder ("/" in a name becomes
+"+"). If any repo's host commit no longer fits, nothing is written. --apply
+checks every patch before it changes any host repo. -o and --stdout then need
+--repo <name>, which exports only that repo. Read-only repos are never exported.
 
 This command requires an existing sandbox — if none exists yet, run
 "bubble shell" first. It also requires the host's "git rev-parse HEAD" to
@@ -115,6 +123,9 @@ before exporting again (reset discards unexported sandbox changes).`,
 			return err
 		} else if hasRepos {
 			cfg.MainRepo = repos.Main
+			cfg.AddedRepos = repos.Added
+		} else if exportRepo != "" {
+			return fmt.Errorf("bubble: error: --repo %s: this project has no repo list yet; run `bubble shell` first", exportRepo)
 		}
 
 		vmName := name
@@ -128,6 +139,7 @@ before exporting again (reset discards unexported sandbox changes).`,
 			Merge:       exportMerge,
 			NoUntracked: exportNoUntracked,
 			Output:      output,
+			Repo:        exportRepo,
 		})
 	},
 }
@@ -138,5 +150,6 @@ func init() {
 	exportCmd.Flags().BoolVar(&exportDryRun, "dry-run", false, "preview a diffstat plus the untracked-file list without writing or applying anything")
 	exportCmd.Flags().StringVarP(&exportOutput, "output", "o", "", "write the patch to this path instead of the default (use - to stream to stdout)")
 	exportCmd.Flags().BoolVar(&exportStdout, "stdout", false, "stream the patch to stdout (sugar for -o -); human-facing output goes to stderr")
+	exportCmd.Flags().StringVar(&exportRepo, "repo", "", "export only this writable repo of the workspace (needed with -o/--output or --stdout when there is more than one)")
 	exportCmd.Flags().BoolVar(&exportNoUntracked, "no-untracked", false, "exclude untracked files, restoring tracked-only export")
 }

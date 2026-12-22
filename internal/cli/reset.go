@@ -27,7 +27,7 @@ var resetRepo = vm.ResetRepo
 
 func init() {
 	resetCmd.Flags().BoolVarP(&resetForce, "force", "y", false, "skip the confirmation prompt and reset the workspace immediately")
-	resetCmd.Flags().StringVar(&resetRepoFlag, "repo", "", "copy only this added read-only repo in again from the host; the rest of the workspace is kept")
+	resetCmd.Flags().StringVar(&resetRepoFlag, "repo", "", "copy only this added repo in again from the host; the rest of the workspace is kept")
 }
 
 var resetCmd = &cobra.Command{
@@ -49,9 +49,10 @@ workspace is left owned by the sandbox run user.
 The VM is selected from this project's binding, so a shared-bound project resets
 its own subdirectory inside the shared VM and never touches a sibling project's.
 
-Added read-only repos are copied in again too. "bubble reset --repo <name>" copies
-only that repo again, keeps everything else, and needs no confirmation, because a
-read-only repo holds no sandbox changes.
+Added repos are copied in again too. "bubble reset --repo <name>" copies only that
+repo again and keeps everything else. For a read-only repo it needs no confirmation,
+because a read-only repo holds no sandbox changes; for a writable one it discards
+that repo's unexported changes and asks first, like a full reset.
 
 Three kinds of live work block a reset. Each names its own remedy when it refuses:
 
@@ -107,15 +108,24 @@ project's reset.`,
 			return err
 		}
 
+		reset := func(confirmed bool) error {
+			return resetWorkspace(vmName, cfg, cwd, confirmed)
+		}
+		prompt := "bubble: this discards everything in the sandbox workspace that is not in the host project, including unexported agent changes — run `bubble export` first to keep them. Continue? [y/N] "
+		aborted := "bubble: aborted; the sandbox workspace was not reset"
 		if resetRepoFlag != "" {
-			return resetRepo(vmName, cfg, resetRepoFlag)
+			reset = func(confirmed bool) error {
+				return resetRepo(vmName, cfg, resetRepoFlag, confirmed)
+			}
+			prompt = fmt.Sprintf("bubble: this discards everything in the sandbox copy of repo %s that is not in its host folder, including unexported agent changes — run `bubble export --repo %s` first to keep them. Continue? [y/N] ", resetRepoFlag, resetRepoFlag)
+			aborted = fmt.Sprintf("bubble: aborted; repo %s was not reset", resetRepoFlag)
 		}
 
 		if resetForce {
-			return resetWorkspace(vmName, cfg, cwd, true)
+			return reset(true)
 		}
 
-		err = resetWorkspace(vmName, cfg, cwd, false)
+		err = reset(false)
 		if err == nil {
 			return nil
 		}
@@ -127,14 +137,14 @@ project's reset.`,
 			return fmt.Errorf("bubble: error: refusing to reset without a terminal to confirm on — re-run with --force (-y) if you are sure")
 		}
 
-		fmt.Fprintf(cmd.ErrOrStderr(), "bubble: this discards everything in the sandbox workspace that is not in the host project, including unexported agent changes — run `bubble export` first to keep them. Continue? [y/N] ")
+		fmt.Fprint(cmd.ErrOrStderr(), prompt)
 		reader := bufio.NewReader(cmd.InOrStdin())
 		line, _ := reader.ReadString('\n')
 		if !isYes(line) {
-			fmt.Fprintln(cmd.ErrOrStderr(), "bubble: aborted; the sandbox workspace was not reset")
+			fmt.Fprintln(cmd.ErrOrStderr(), aborted)
 			return nil
 		}
 
-		return resetWorkspace(vmName, cfg, cwd, true)
+		return reset(true)
 	},
 }

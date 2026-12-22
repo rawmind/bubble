@@ -39,9 +39,15 @@ func TestParseWithFlag(t *testing.T) {
 	require.Equal(t, "~/lib", spec.path)
 	require.Empty(t, spec.name)
 
-	_, err = parseWithFlag("../lib:rw")
-	require.ErrorContains(t, err, "not supported yet")
-	for _, bad := range []string{"a:b", "a=b=c", "a=", "=name", ""} {
+	spec, err = parseWithFlag("../lib=acme-lib:rw")
+	require.NoError(t, err)
+	require.Equal(t, withSpec{raw: "../lib=acme-lib:rw", path: "../lib", name: "acme-lib", setMode: true, writable: true}, spec)
+
+	spec, err = parseWithFlag("../lib:ro")
+	require.NoError(t, err)
+	require.Equal(t, withSpec{raw: "../lib:ro", path: "../lib", setMode: true}, spec)
+
+	for _, bad := range []string{"a:b", "a=b=c", "a=", "=name", "", ":rw", "a:rw:rw", "a:RW", "a=:ro"} {
 		_, err := parseWithFlag(bad)
 		require.Error(t, err, bad)
 	}
@@ -205,6 +211,29 @@ func TestResolveReposReportsEveryRequestedRepo(t *testing.T) {
 	stored := config.Repos{Main: "app", Added: []config.Repo{{Name: "lib", Path: lib}}}
 	_, requested, err := resolveReposRequested(project, home, stored, []string{"~/lib", "~/other"}, "")
 	require.NoError(t, err)
-	require.Equal(t, []config.Repo{{Name: "lib", Path: lib}, {Name: "other", Path: other}}, requested,
+	require.Equal(t, []config.RepoAdd{{Repo: config.Repo{Name: "lib", Path: lib}}, {Repo: config.Repo{Name: "other", Path: other}, SetMode: true}}, requested,
 		"a repo named again with --with must be re-added if another command removed it meanwhile")
+}
+
+func TestResolveReposModes(t *testing.T) {
+	_, home, project := repoFixture(t)
+	lib := makeGitRepo(t, filepath.Join(home, "lib"))
+	other := makeGitRepo(t, filepath.Join(home, "other"))
+
+	repos, requested, err := resolveReposRequested(project, home, config.Repos{}, []string{"~/lib:rw", "~/other"}, "")
+	require.NoError(t, err)
+	require.Equal(t, []config.Repo{{Name: "lib", Path: lib, Writable: true}, {Name: "other", Path: other}}, repos.Added)
+	require.Equal(t, []config.RepoAdd{{Repo: config.Repo{Name: "lib", Path: lib, Writable: true}, SetMode: true}, {Repo: config.Repo{Name: "other", Path: other}, SetMode: true}}, requested)
+
+	kept, requested, err := resolveReposRequested(project, home, repos, []string{"~/lib", "~/other"}, "")
+	require.NoError(t, err)
+	require.Equal(t, repos.Added, kept.Added, "a plain --with on a repo already added must keep its mode")
+	require.False(t, requested[0].SetMode)
+
+	switched, requested, err := resolveReposRequested(project, home, repos, []string{"~/lib:ro", "~/other:rw"}, "")
+	require.NoError(t, err)
+	require.Equal(t, []config.Repo{{Name: "lib", Path: lib}, {Name: "other", Path: other, Writable: true}}, switched.Added)
+	require.True(t, requested[0].SetMode)
+	require.True(t, requested[1].SetMode)
+	require.Equal(t, repos.Added[0].Writable, true, "resolving must not change the stored list in place")
 }
