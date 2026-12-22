@@ -506,10 +506,11 @@ exported.
 - A full export removes the patches bubble wrote earlier for this workspace's repos, so
   the folder holds only this export's patches. `--repo` replaces only that repo's patch,
   and says when older patches of other repos are still there.
-- Making a writable repo read-only, or removing it, is refused while its copy differs
-  from the host commit, even after `--apply`, because the changes are not yet in that
-  commit. Once they are on the host, `bubble reset --repo <name>` copies the repo in
-  again from there, and `bubble repo rm --force <name>` removes it.
+- Making a writable repo read-only, or removing it, is refused while its copy has
+  changes that are not on the host. Changes count as on the host once its folder holds
+  them, committed or not, so `bubble export --repo <name> --apply` is enough. To drop
+  them instead, `bubble reset --repo <name>` copies the repo in again from the host, and
+  `bubble repo rm --force <name>` removes it.
 - `-o` and `--stdout` take one patch, so they need `--repo <name>` when there is more than
   one writable repo.
 - The `bubble-handoff` skill reviews one patch only, so it refuses a workspace with a
@@ -728,8 +729,9 @@ bubble reset --force    # skip the prompt (short form: -y)
 bubble reset --repo lib # copy only the added repo `lib` in again
 ```
 
-Added read-only repos are copied in again too. `--repo <name>` copies only that repo,
-keeps everything else and asks for no confirmation.
+Added repos are copied in again too. `--repo <name>` copies only that repo and keeps
+everything else. For a read-only repo it asks for no confirmation; for a writable one it
+discards that repo's unexported changes, so it asks first like a full reset.
 
 - It discards everything in the workspace that is not in the host project. Run
   `bubble export` first to keep unexported work.

@@ -162,52 +162,80 @@ func TestRemovingAWritableRepoChecksForUnexportedWork(t *testing.T) {
 	require.Empty(t, stored.Added)
 }
 
-func stubUnexportedCheckVM(t *testing.T, home string, stat string, exportErr error) *[][]string {
+type unexportedCheckStub struct {
+	calls     [][]string
+	reverse   [][]string
+	onHost    bool
+	patch     string
+	diag      string
+	exportErr error
+}
+
+func stubUnexportedCheckVM(t *testing.T, home string, s *unexportedCheckStub) {
 	t.Helper()
 	stubRepoProbe(t, func() addedRepoState { return addedRepoState{copied: true, source: "/src/lib"} })
-	origRevParse, origOutput, origContainer := runHostGitRevParse, runShellOutput, runExportContainer
+	origRevParse, origOutput, origContainer, origApply := runHostGitRevParse, runShellOutput, runExportContainer, runHostGitApply
 	t.Cleanup(func() {
-		runHostGitRevParse, runShellOutput, runExportContainer = origRevParse, origOutput, origContainer
+		runHostGitRevParse, runShellOutput, runExportContainer, runHostGitApply = origRevParse, origOutput, origContainer, origApply
 	})
 	runHostGitRevParse = func(string) ([]byte, error) { return []byte(strings.Repeat("a", 40) + "\n"), nil }
 	runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte(home + "\n"), nil, nil }
-	var calls [][]string
 	runExportContainer = func(_ string, args ...string) ([]byte, []byte, error) {
-		calls = append(calls, args)
-		return nil, []byte(stat), exportErr
+		s.calls = append(s.calls, args)
+		return []byte(s.patch), []byte(s.diag), s.exportErr
 	}
-	return &calls
+	runHostGitApply = func(dir string, patch []byte, args ...string) ([]byte, error) {
+		s.reverse = append(s.reverse, append([]string{dir, string(patch)}, args...))
+		if s.onHost {
+			return nil, nil
+		}
+		return []byte("error: patch does not apply"), errors.New("exit status 1")
+	}
 }
 
-func TestUnexportedCheckRunsADryRunExportOfThatRepoOnly(t *testing.T) {
+func TestUnexportedCheckExportsThatRepoOnlyAndComparesWithTheHostFolder(t *testing.T) {
 	home := t.TempDir()
 	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", ContainerdUser: "wanderer", SandboxDir: t.TempDir()}
 	lib := config.Repo{Name: "lib", Path: "/src/lib", Writable: true}
+	check := func(s *unexportedCheckStub) error {
+		stubUnexportedCheckVM(t, home, s)
+		return refuseUnexportedRepoChanges("bubble-app-0000000000000000", cfg, lib, "refused", "remedy")
+	}
 
-	calls := stubUnexportedCheckVM(t, home, untrackedMarker+"\n", nil)
-	require.NoError(t, refuseUnexportedRepoChanges("bubble-app-0000000000000000", cfg, lib, "refused", "remedy"))
-	require.Len(t, *calls, 1)
-	args := strings.Join((*calls)[0], " ")
+	clean := &unexportedCheckStub{diag: untrackedMarker + "\n"}
+	require.NoError(t, check(clean))
+	require.Len(t, clean.calls, 1)
+	args := strings.Join(clean.calls[0], " ")
 	require.Contains(t, args, "-v "+home+"/workspace.repos/lib:/home/wanderer/bubble/lib ")
-	require.Contains(t, args, "DRY_RUN=1")
+	require.Contains(t, args, "DRY_RUN= ")
+	require.Contains(t, args, "NO_UNTRACKED= ", "untracked files are work too")
 	require.NotContains(t, args, "/workspace:", "only the repo being checked may be mounted")
+	require.Empty(t, clean.reverse, "an empty patch needs no host check")
 
-	stubUnexportedCheckVM(t, home, " 1 file changed, 1 insertion(+)\n"+untrackedMarker+"\n", nil)
-	err := refuseUnexportedRepoChanges("bubble-app-0000000000000000", cfg, lib, "refused", "remedy")
-	require.EqualError(t, err, "refused (1 file changed, 1 insertion(+)) — remedy")
+	changed := &unexportedCheckStub{patch: "diff --git a/x b/x\n", diag: " 1 file changed, 1 insertion(+)\n" + untrackedMarker + "\n"}
+	require.EqualError(t, check(changed), "refused (1 file changed, 1 insertion(+)) — remedy")
+	require.Equal(t, [][]string{{"/src/lib", "diff --git a/x b/x\n", "--reverse", "--check"}}, changed.reverse)
 
-	stubUnexportedCheckVM(t, home, untrackedMarker+"\nnew.txt\n", nil)
-	err = refuseUnexportedRepoChanges("bubble-app-0000000000000000", cfg, lib, "refused", "remedy")
-	require.ErrorContains(t, err, "untracked files")
+	applied := &unexportedCheckStub{patch: "diff --git a/x b/x\n", diag: " 1 file changed, 1 insertion(+)\n" + untrackedMarker + "\n", onHost: true}
+	require.NoError(t, check(applied), "changes the host folder already holds, committed or not, are not lost")
 
-	stubUnexportedCheckVM(t, home, headMismatchMarker+": container=x host=y\n", errors.New("exit status 17"))
-	err = refuseUnexportedRepoChanges("bubble-app-0000000000000000", cfg, lib, "refused", "remedy")
-	require.ErrorContains(t, err, "no longer contains the host commit")
+	untracked := &unexportedCheckStub{patch: "diff --git a/new.txt b/new.txt\n", diag: untrackedMarker + "\nnew.txt\n"}
+	require.ErrorContains(t, check(untracked), "untracked files")
 
-	calls = stubUnexportedCheckVM(t, home, "", nil)
+	diverged := &unexportedCheckStub{diag: headMismatchMarker + ": container=x host=y\n", exportErr: errors.New("exit status 17")}
+	require.EqualError(t, check(diverged), "refused: its history no longer contains the host commit aaaaaaaaaaaa — remedy")
+
+	broken := &unexportedCheckStub{diag: "fatal: not a git repository\n", exportErr: fakeExitError(128)}
+	err := check(broken)
+	require.ErrorContains(t, err, "refused: could not check it for changes (")
+	require.ErrorContains(t, err, "not a git repository")
+	require.True(t, strings.HasSuffix(err.Error(), " — remedy"), "a check that cannot run must still name the way out: %v", err)
+
+	unfinished := &unexportedCheckStub{}
+	stubUnexportedCheckVM(t, home, unfinished)
 	stubRepoProbe(t, func() addedRepoState { return addedRepoState{copying: true} })
 	require.NoError(t, refuseUnexportedRepoChanges("bubble-app-0000000000000000", cfg, lib, "refused", "remedy"), "an unfinished copy holds no work to lose")
-	require.Empty(t, *calls)
+	require.Empty(t, unfinished.calls)
 }
 
 func multiExportConfig(t *testing.T) config.Config {
@@ -433,6 +461,13 @@ func TestExportApplyOfAnUnchangedRepoAppliesNothing(t *testing.T) {
 	var buf strings.Builder
 	require.NoError(t, ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Repo: "lib", Apply: true, InfoWriter: &buf}))
 	require.Contains(t, buf.String(), "nothing was applied")
+	require.Empty(t, s.checked)
+	require.Empty(t, s.applied)
+
+	buf.Reset()
+	require.NoError(t, ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Apply: true, InfoWriter: &buf}))
+	require.Contains(t, buf.String(), "no changes found to export — nothing was applied")
+	require.NotContains(t, buf.String(), "changes applied")
 	require.Empty(t, s.checked)
 	require.Empty(t, s.applied)
 }

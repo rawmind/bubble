@@ -207,7 +207,7 @@ func checkRepoModeChanges(vmName string, cfg config.Config) error {
 		if repo.Writable {
 			continue
 		}
-		if err := refuseUnexportedRepoChanges(vmName, cfg, repo, fmt.Sprintf("bubble: error: refusing to make repo %s read-only, because its copy in the sandbox has changes that are not on the host", repo.Name), fmt.Sprintf("to keep them, apply them on the host with `bubble export --repo %s --apply` (and commit them there if you like); then, or to drop them, run `bubble reset --repo %s`, which copies the repo in again from the host, and re-run", repo.Name, repo.Name)); err != nil {
+		if err := refuseUnexportedRepoChanges(vmName, cfg, repo, fmt.Sprintf("bubble: error: refusing to make repo %s read-only, because its copy in the sandbox has changes that are not on the host", repo.Name), fmt.Sprintf("to keep them, apply them on the host with `bubble export --repo %s --apply` and re-run; to drop them, run `bubble reset --repo %s`, which copies the repo in again from the host, and re-run", repo.Name, repo.Name)); err != nil {
 			return err
 		}
 	}
@@ -226,34 +226,41 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 	}
 	hostHEAD, err := hostGitHEAD(repo.Path)
 	if err != nil {
-		return fmt.Errorf("%s: could not read the host commit of %s to compare: %v", refusal, readout.Inline(repo.Path), err)
+		return fmt.Errorf("%s: could not read the host commit of %s to compare: %v — %s", refusal, readout.Inline(repo.Path), err, remedy)
 	}
 	guestHome, err := resolveGuestHome(vmName)
 	if err != nil {
 		return err
 	}
 	dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
-	var out []byte
+	var patch, out []byte
 	err = withWorkspaceLock(cfg, func() error {
 		var runErr error
-		_, out, runErr = runExportContainer(vmName, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, true)...)
+		patch, out, runErr = runExportContainer(vmName, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, false)...)
 		return runErr
 	})
 	if err != nil {
 		if strings.Contains(string(out), headMismatchMarker) {
 			return fmt.Errorf("%s: its history no longer contains the host commit %.12s — %s", refusal, hostHEAD, remedy)
 		}
-		return subprocess.WrapExitError("Failed to check repo "+repo.Name+" for changes", out, err)
-	}
-	stat, untracked := parseExportSummary(string(out))
-	if strings.TrimSpace(stat) != "" || strings.TrimSpace(untracked) != "" {
-		summary := strings.TrimSpace(stat)
-		if summary == "" {
-			summary = "untracked files"
+		detail := strings.TrimSpace(string(out))
+		if detail == "" {
+			detail = err.Error()
 		}
-		return fmt.Errorf("%s (%s) — %s", refusal, readout.Inline(lastLine(summary)), remedy)
+		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(detail)), remedy)
 	}
-	return nil
+	if len(patch) == 0 {
+		return nil
+	}
+	if _, err := runHostGitApply(repo.Path, patch, "--reverse", "--check"); err == nil {
+		return nil
+	}
+	stat, _ := parseExportSummary(string(out))
+	summary := strings.TrimSpace(stat)
+	if summary == "" {
+		summary = "untracked files"
+	}
+	return fmt.Errorf("%s (%s) — %s", refusal, readout.Inline(lastLine(summary)), remedy)
 }
 
 func lastLine(s string) string {
@@ -599,7 +606,7 @@ func RemoveRepo(vmName string, cfg config.Config, name string, vmExists, force b
 			if err := ensureShellImage(vmName, cfg); err != nil {
 				return err
 			}
-			if err := refuseUnexportedRepoChanges(vmName, cfg, removed, fmt.Sprintf("bubble: error: refusing to remove repo %s, because its copy in the sandbox has changes that are not on the host", name), fmt.Sprintf("to keep them, apply them on the host with `bubble export --repo %s --apply` first; then, or to drop them, run `bubble repo rm --force %s`", name, name)); err != nil {
+			if err := refuseUnexportedRepoChanges(vmName, cfg, removed, fmt.Sprintf("bubble: error: refusing to remove repo %s, because its copy in the sandbox has changes that are not on the host", name), fmt.Sprintf("to keep them, apply them on the host with `bubble export --repo %s --apply` and re-run; to drop them, run `bubble repo rm --force %s`", name, name)); err != nil {
 				return err
 			}
 		}

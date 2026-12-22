@@ -170,7 +170,7 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 		require.Equal(t, 0, code, "stderr: %s", stderr)
 		require.Contains(t, stdout, "ROFAIL")
 
-		script := `test -f MAINWORK && echo MAIN""KEPT; echo two >> ~/bubble/lib/lib.txt && echo new > ~/bubble/lib/libnew.txt && echo LIB""WRITE; echo m > newmain.txt`
+		script := `test -f MAINWORK && echo MAIN""KEPT; echo two >> ~/bubble/lib/lib.txt && echo new > ~/bubble/lib/libnew.txt && git -C ~/bubble/lib add lib.txt && echo LIB""WRITE; echo m > newmain.txt`
 		stdout, stderr, code = runBubbleRun(t, bin, proj, "", "--with", lib+":rw", "--", "sh", "-c", script)
 		require.Equal(t, 0, code, "stderr: %s", stderr)
 		require.Contains(t, stdout, "MAINKEPT")
@@ -217,6 +217,11 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 		out, err := runBubble(t, bin, proj, "repo", "rm", "lib")
 		require.Error(t, err)
 		require.Contains(t, out, "refusing to remove repo lib")
+
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "git -C ~/bubble/lib status --porcelain")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "M  lib.txt", "the checks must leave the agent's staged change alone")
+		require.Contains(t, stdout, "?? libnew.txt")
 	})
 
 	t.Run("apply changes no host repo if one patch does not fit", func(t *testing.T) {
@@ -242,20 +247,13 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 		require.Equal(t, "one\ntwo\n", string(data))
 	})
 
-	t.Run("after a reset of the repo it can go read-only", func(t *testing.T) {
-		out, err := hostGit(t, lib, "add", "-A")
-		require.NoError(t, err, out)
-		out, err = hostGit(t, lib, "commit", "-q", "-m", "from the sandbox")
-		require.NoError(t, err, out)
-		out, err = runBubble(t, bin, proj, "reset", "--repo", "lib", "-y")
-		require.NoError(t, err, out)
-
+	t.Run("once applied on the host it can go read-only without a commit", func(t *testing.T) {
 		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+":ro", "--", "sh", "-c", "cat ~/bubble/lib/libnew.txt; touch ~/bubble/lib/y 2>/dev/null || echo RO\"\"AGAIN")
 		require.Equal(t, 0, code, "stderr: %s", stderr)
 		require.Contains(t, stdout, "new")
 		require.Contains(t, stdout, "ROAGAIN")
 
-		out, err = runBubble(t, bin, proj, "repo", "rm", "lib")
+		out, err := runBubble(t, bin, proj, "repo", "rm", "lib")
 		require.NoError(t, err, out)
 	})
 }

@@ -96,7 +96,8 @@ in the sandbox. The host folder is never touched. Refused while a bubble session
 run for this directory is live.
 
 A writable repo whose copy has changes that are not on the host is kept, unless
---force is given: export them first with "bubble export --repo <name>".`,
+--force is given: apply them on the host first with
+"bubble export --repo <name> --apply".`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		target, err := lookupProjectSandbox()

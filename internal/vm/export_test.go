@@ -90,11 +90,11 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	assertEnvInjected("DRY_RUN")
 
 	script := args[len(args)-1]
-	const patchLine = "git diff --no-ext-diff --no-textconv --binary \"$HOST_HEAD\"\n"
-	const statLine = "git diff --no-ext-diff --no-textconv --stat \"$HOST_HEAD\" >&2\n"
+	const patchLine = "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --binary \"$HOST_HEAD\"\n"
+	const statLine = "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --stat \"$HOST_HEAD\" >&2\n"
 	require.Contains(t, script, "[ -n \"$DRY_RUN\" ]")
 	require.Contains(t, script, statLine)
-	require.Contains(t, script, "git diff --no-ext-diff --no-textconv --shortstat \"$HOST_HEAD\" >&2\n")
+	require.Contains(t, script, "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --shortstat \"$HOST_HEAD\" >&2\n")
 	require.Contains(t, script, patchLine, "the patch is the only thing written to stdout")
 
 	dryRunIdx := strings.Index(script, "[ -n \"$DRY_RUN\" ]")
@@ -107,12 +107,12 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 
 	require.Contains(t, script, "git merge-base --is-ancestor \"$HOST_HEAD\" HEAD")
 	require.Contains(t, script, headMismatchMarker)
-	require.Contains(t, script, "git reset -q >&2\n")
+	require.NotContains(t, script, "git reset", "the agent's own index must never be reset by an export")
 	require.Contains(t, script, "echo \""+untrackedMarker+"\" >&2\n")
 	require.Contains(t, script, "git ls-files --others --exclude-standard >&2\n")
 	require.NotContains(t, script, "/export")
 	require.Contains(t, script, "[ -z \"$NO_UNTRACKED\" ]")
-	require.Contains(t, script, "git ls-files -z --others --exclude-standard | xargs -0 -r git add -N")
+	require.Contains(t, script, "git ls-files -z --others --exclude-standard | GIT_INDEX_FILE=\"$EXPORT_INDEX\" xargs -0 -r git add -N")
 
 	guardEndIdx := strings.Index(script, "fi\n")
 	addNIdx := strings.Index(script, "git add -N")
@@ -1062,6 +1062,48 @@ func TestApplyAtomicRefuse_NothingPartialLands(t *testing.T) {
 	require.Equal(t, beforeA, afterA, "the cleanly-applicable file must NOT partially land when the patch is refused")
 	require.Equal(t, beforeB, afterB, "the conflicting file must be left untouched")
 	require.Empty(t, runGit(t, host, "status", "--porcelain"), "the host tree must be byte-for-byte clean after a refused apply")
+}
+
+func runExportScript(t *testing.T, dir, hostHEAD string) (string, string) {
+	t.Helper()
+	args := buildExportContainerArgs("/guest/workspace", "/work", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	cmd := exec.Command("sh", "-c", args[len(args)-1])
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "HOST_HEAD="+hostHEAD, "NO_UNTRACKED=", "DRY_RUN=")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	require.NoError(t, cmd.Run(), stderr.String())
+	return stdout.String(), stderr.String()
+}
+
+func TestExportScriptLeavesTheAgentsIndexAlone(t *testing.T) {
+	skipIfNoGit(t)
+
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("base\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	hostHEAD := runGit(t, dir, "rev-parse", "HEAD")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("staged\n"), 0o644))
+	runGit(t, dir, "add", "a.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "new.txt"), []byte("untracked\n"), 0o644))
+	before := runGit(t, dir, "status", "--porcelain")
+
+	patch, diag := runExportScript(t, dir, hostHEAD)
+	require.Contains(t, patch, "+staged")
+	require.Contains(t, patch, "new.txt", "untracked files still ride the patch")
+	_, untracked := parseExportSummary(diag)
+	require.Contains(t, untracked, "new.txt")
+
+	require.Equal(t, before, runGit(t, dir, "status", "--porcelain"), "the staged change and the untracked file must stay as the agent left them")
+	leftovers, err := filepath.Glob(filepath.Join(dir, ".git", "bubble-export-index.*"))
+	require.NoError(t, err)
+	require.Empty(t, leftovers)
+
+	_, _ = runExportScript(t, dir, hostHEAD)
+	require.Equal(t, before, runGit(t, dir, "status", "--porcelain"), "a second export must find the same state")
 }
 
 func TestGuardWithIntentToAdd_AncestryUnaffected(t *testing.T) {

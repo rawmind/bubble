@@ -91,16 +91,19 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"  echo \"" + headMismatchMarker + ": container=$CONTAINER_HEAD host=$HOST_HEAD\" >&2\n" +
 		"  exit 17\n" +
 		"fi\n" +
+		"EXPORT_INDEX=$(mktemp \"$(git rev-parse --absolute-git-dir)/bubble-export-index.XXXXXX\")\n" +
+		"trap 'rm -f \"$EXPORT_INDEX\"' EXIT\n" +
+		"REAL_INDEX=$(git rev-parse --git-path index)\n" +
+		"if [ -f \"$REAL_INDEX\" ]; then cp \"$REAL_INDEX\" \"$EXPORT_INDEX\"; else rm -f \"$EXPORT_INDEX\"; fi\n" +
 		"if [ -z \"$NO_UNTRACKED\" ]; then\n" +
-		"  git ls-files -z --others --exclude-standard | xargs -0 -r git add -N\n" +
+		"  git ls-files -z --others --exclude-standard | GIT_INDEX_FILE=\"$EXPORT_INDEX\" xargs -0 -r git add -N\n" +
 		"fi\n" +
 		"if [ -n \"$DRY_RUN\" ]; then\n" +
-		"  git diff --no-ext-diff --no-textconv --stat \"$HOST_HEAD\" >&2\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --stat \"$HOST_HEAD\" >&2\n" +
 		"else\n" +
-		"  git diff --no-ext-diff --no-textconv --binary \"$HOST_HEAD\"\n" +
-		"  git diff --no-ext-diff --no-textconv --shortstat \"$HOST_HEAD\" >&2\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --binary \"$HOST_HEAD\"\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --shortstat \"$HOST_HEAD\" >&2\n" +
 		"fi\n" +
-		"git reset -q >&2\n" +
 		"echo \"" + untrackedMarker + "\" >&2\n" +
 		"git ls-files --others --exclude-standard >&2\n"
 
@@ -557,12 +560,26 @@ func writeMultiExport(cfg config.Config, results []exportResult, opts ExportOpti
 		if err := applyPatchesToHost(results, opts.Merge); err != nil {
 			return err
 		}
+		if !anyPatch(results) {
+			fmt.Fprintf(infoW, "bubble: info: no changes found to export — nothing was applied; the empty patches are in %s\n", cfg.OutputDir())
+			printMultiSummary(infoW, cfg, results)
+			return nil
+		}
 		fmt.Fprintf(infoW, "bubble: info: changes applied to the host working trees (unstaged, not committed); the patches are also in %s\n", cfg.OutputDir())
 	} else {
 		fmt.Fprintf(infoW, "bubble: info: one patch per writable repo exported to %s\n", cfg.OutputDir())
 	}
 	printMultiSummary(infoW, cfg, results)
 	return nil
+}
+
+func anyPatch(results []exportResult) bool {
+	for _, r := range results {
+		if len(r.patch) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func printMultiSummary(w io.Writer, cfg config.Config, results []exportResult) {
