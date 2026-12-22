@@ -208,6 +208,9 @@ host's `HEAD`. By default the patch is written to:
 ~/.config/bubble/output/<slug>/changes.patch
 ```
 
+With writable added repos there is one `<name>.patch` per repo instead; see
+[Exporting several repos](#exporting-several-repos).
+
 The patch file is written by bubble on the host with mode `0600` (the output directory
 is `0700`), and `--apply` applies exactly the bytes that were exported. VMs created by
 this version mount no bubble output directory, so the sandbox cannot write there.
@@ -444,18 +447,19 @@ variables elsewhere, such as in `image:` or `environment:`.
 ## Other repos in the workspace
 
 An agent working on one repo often needs to read another: a library it calls, or the
-service whose API it uses. Add such repos with `--with`; each is copied in read-only next
-to the main one.
+service whose API it uses. Add such repos with `--with`; each is copied in next to the
+main one, read-only unless you add `:rw`. A writable repo is for a task that changes
+several repos, such as an API and its client.
 
 ```
 cd ~/work/app
-bubble shell --with ~/work/acme/lib=acme-lib --with ../../shared/c=libs/c
+bubble shell --with ~/work/acme/lib=acme-lib:rw --with ../../shared/c=libs/c
 ```
 
 In the sandbox this gives `~/bubble/app` (writable, where the shell starts),
-`~/bubble/acme-lib` and `~/bubble/libs/c`.
+`~/bubble/acme-lib` (writable) and `~/bubble/libs/c` (read-only).
 
-- `--with <path>[=<name>]` adds a repo. The name defaults to the host folder's name; give
+- `--with <path>[=<name>][:rw|:ro]` adds a repo. The name defaults to the host folder's name; give
   one after `=` when that name is taken or has characters other than letters, digits, `.`,
   `_` and `-`. A name has at most 3 parts separated by `/`. `--as <name>` names the main
   repo. Names are compared without regard to case, and `libs` cannot be used together
@@ -475,9 +479,42 @@ In the sandbox this gives `~/bubble/app` (writable, where the shell starts),
 - When an added repo's host commit has moved, the next start prints a note. `bubble reset
   --repo <name>` copies that repo in again and keeps the rest of the workspace. A plain
   `bubble reset` and `bubble run --sync` copy every repo again.
-- Added repos cannot be written to, so tools that write into a repo, such as `npm install`
-  or a build, fail there. `bubble export` covers only the main repo; compose uses only the
-  main repo's compose file, and its bind mounts must stay inside the main repo.
+- A read-only repo cannot be written to, so tools that write into a repo, such as
+  `npm install` or a build, fail there; add it with `:rw` if it must be built. Compose uses
+  only the main repo's compose file, and its bind mounts must stay inside the main repo.
+- `:rw` or `:ro` on a repo that is already added changes its mode at the next start, and
+  keeps the work in every repo. A plain `--with` keeps the mode it has. Going back to
+  read-only, and `bubble repo rm` of a writable repo, are refused while its copy has
+  changes that are not on the host; `bubble repo rm --force` drops them. `bubble reset
+  --repo <name>` of a writable repo asks first, as `bubble reset` does.
+
+### Exporting several repos
+
+With writable added repos, `bubble export` exports each writable repo, the main one
+included, on its own: in a separate container that mounts only that repo, relative to that
+repo's own host commit. It writes `<name>.patch` per repo to the output folder, with `/` in
+a name written as `+`, and lists every repo with what changed. Read-only repos are never
+exported.
+
+- If any repo's host commit no longer fits, export names that repo and writes nothing.
+  `bubble export --repo <name>` exports one repo only.
+- `bubble export --apply` applies each patch to its repo's host folder, as stored in the
+  repo list. It checks every patch first, and changes no host repo if any of them does
+  not apply. If a later step still fails, it says which repos were changed. With `--merge`
+  there is no check first, and each patch is applied in turn; the repo where it stops may
+  hold conflict markers.
+- A full export removes the patches bubble wrote earlier for this workspace's repos, so
+  the folder holds only this export's patches. `--repo` replaces only that repo's patch,
+  and says when older patches of other repos are still there.
+- Making a writable repo read-only, or removing it, is refused while its copy has
+  changes that are not on the host. Changes count as on the host once its folder holds
+  them, committed or not, so `bubble export --repo <name> --apply` is enough. To drop
+  them instead, `bubble reset --repo <name>` copies the repo in again from the host, and
+  `bubble repo rm --force <name>` removes it.
+- `-o` and `--stdout` take one patch, so they need `--repo <name>` when there is more than
+  one writable repo.
+- The `bubble-handoff` skill reviews one patch only, so it refuses a workspace with a
+  writable added repo.
 
 > **Read-only is not private.** The agent can read everything in an added repo, including
 > its git history, and can send it out. Do not add repos that hold secrets or code you may
@@ -692,8 +729,9 @@ bubble reset --force    # skip the prompt (short form: -y)
 bubble reset --repo lib # copy only the added repo `lib` in again
 ```
 
-Added read-only repos are copied in again too. `--repo <name>` copies only that repo,
-keeps everything else and asks for no confirmation.
+Added repos are copied in again too. `--repo <name>` copies only that repo and keeps
+everything else. For a read-only repo it asks for no confirmation; for a writable one it
+discards that repo's unexported changes, so it asks first like a full reset.
 
 - It discards everything in the workspace that is not in the host project. Run
   `bubble export` first to keep unexported work.

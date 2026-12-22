@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -169,19 +170,35 @@ func interruptedRun(t *testing.T, stderr io.Writer, script string, cleanup func(
 	stubRunContainerCommandDeps(t, &removed)
 	registered := make(chan chan<- os.Signal, 1)
 	notifyRunSignals = func(c chan<- os.Signal) { registered <- c }
-	execCommand = func(string, ...string) *exec.Cmd { return exec.Command("sh", "-c", script) }
+	started := filepath.Join(t.TempDir(), "started")
+	execCommand = func(string, ...string) *exec.Cmd {
+		return exec.Command("sh", "-c", "touch \"$0\"; "+script, started)
+	}
 	runCleanupExec = func(ctx context.Context, _ string, _ ...string) ([]byte, error) { return cleanup(ctx) }
 	cfg := bareRunArgsTestConfig(t, "bubble-testshell-0000000000000000", "wanderer")
 	result := make(chan error, 1)
 	go func() {
 		result <- runContainerCommand("bubble-testshell-0000000000000000", cfg, "", []string{"claude"}, strings.NewReader(""), io.Discard, stderr)
 	}()
+	var sigs chan<- os.Signal
 	select {
-	case sigs := <-registered:
-		return sigs, result
+	case sigs = <-registered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("run never registered for signals")
-		return nil, nil
+	}
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	}, 5*time.Second, 5*time.Millisecond, "the command never started")
+	return sigs, result
+}
+
+func awaitCleanup(t *testing.T, cleaning <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-cleaning:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cleanup never started")
 	}
 }
 
@@ -237,7 +254,7 @@ func TestRunContainerCommand_ClosingTheTerminalDoesNotStopCleanup(t *testing.T) 
 				}
 			})
 			sigs <- syscall.SIGHUP
-			<-cleaning
+			awaitCleanup(t, cleaning)
 			sigs <- tc.repeat
 			require.ErrorContains(t, awaitRun(t, result), "was removed")
 		})
@@ -251,7 +268,7 @@ func TestRunContainerCommand_SuccessIsKeptWhenASignalArrivesDuringCleanup(t *tes
 		time.Sleep(200 * time.Millisecond)
 		return nil, nil
 	})
-	<-cleaning
+	awaitCleanup(t, cleaning)
 	sigs <- syscall.SIGTERM
 	require.NoError(t, awaitRun(t, result))
 }
@@ -265,7 +282,7 @@ func TestRunContainerCommand_FinishedCleanupIsNotReportedAsStopped(t *testing.T)
 		return nil, nil
 	})
 	sigs <- os.Interrupt
-	<-cleaning
+	awaitCleanup(t, cleaning)
 	sigs <- os.Interrupt
 	require.ErrorContains(t, awaitRun(t, result), "was removed")
 }
@@ -279,7 +296,7 @@ func TestRunContainerCommand_SecondSignalStopsCleanup(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	sigs <- os.Interrupt
-	<-cleaning
+	awaitCleanup(t, cleaning)
 	sigs <- os.Interrupt
 	err := awaitRun(t, result)
 	require.ErrorContains(t, err, "stopped by a second signal")
@@ -309,7 +326,7 @@ func TestRunContainerCommand_SignalAfterExitDoesNotStopCleanup(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	})
-	<-cleaning
+	awaitCleanup(t, cleaning)
 	sigs <- os.Interrupt
 	time.Sleep(50 * time.Millisecond)
 	close(finish)

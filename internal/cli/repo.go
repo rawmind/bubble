@@ -16,6 +16,8 @@ import (
 var removeRepo = vm.RemoveRepo
 var sandboxVMExists = vm.InstanceExists
 
+var repoRmForce bool
+
 type projectSandbox struct {
 	vmName string
 	cfg    config.Config
@@ -52,8 +54,9 @@ var repoCmd = &cobra.Command{
 	Long: `List or remove the repos added to this project's sandbox workspace with
 "bubble shell --with <path>" or "bubble run --with <path>".
 
-Each repo is copied into the sandbox at ~/bubble/<name>, read-only. The list is kept
-on the host, so nothing in the sandbox can change which repos are copied in.`,
+Each repo is copied into the sandbox at ~/bubble/<name>, read-only unless it was
+added with --with <path>:rw. The list is kept on the host, so nothing in the
+sandbox can change which repos are copied in or how they are mounted.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return cmd.Help()
 	},
@@ -79,7 +82,7 @@ var repoLsCmd = &cobra.Command{
 		}
 		fmt.Fprintf(out, "~/bubble/%s\tmain, writable\t%s\n", repos.Main, sanitizeInline(target.cwd))
 		for _, repo := range repos.Added {
-			fmt.Fprintf(out, "~/bubble/%s\tread-only\t%s\n", repo.Name, sanitizeInline(repo.Path))
+			fmt.Fprintf(out, "~/bubble/%s\t%s\t%s\n", repo.Name, repo.Mode(), sanitizeInline(repo.Path))
 		}
 		return nil
 	},
@@ -90,7 +93,11 @@ var repoRmCmd = &cobra.Command{
 	Short: "Remove a repo from this project's sandbox workspace",
 	Long: `Remove an added repo from this project's sandbox workspace and delete its copy
 in the sandbox. The host folder is never touched. Refused while a bubble session or
-run for this directory is live.`,
+run for this directory is live.
+
+A writable repo whose copy has changes that are not on the host is kept, unless
+--force is given: apply them on the host first with
+"bubble export --repo <name> --apply".`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		target, err := lookupProjectSandbox()
@@ -119,7 +126,7 @@ run for this directory is live.`,
 				return err
 			}
 		}
-		if err := removeRepo(target.vmName, target.cfg, args[0], exists); err != nil {
+		if err := removeRepo(target.vmName, target.cfg, args[0], exists, repoRmForce); err != nil {
 			return err
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "bubble: removed repo %s from this workspace\n", args[0])
@@ -128,6 +135,7 @@ run for this directory is live.`,
 }
 
 func init() {
+	repoRmCmd.Flags().BoolVarP(&repoRmForce, "force", "f", false, "remove a writable repo even if its copy has changes that are not on the host")
 	repoCmd.AddCommand(repoLsCmd)
 	repoCmd.AddCommand(repoRmCmd)
 }

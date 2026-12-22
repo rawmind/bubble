@@ -18,6 +18,7 @@ cat >"$T/bubble" <<'FAKE'
 case "$1" in
   status) printf 'State: running\nImage built: yes\nMarker current: yes\n' ;;
   export) cp "$FAKE_PATCH" "$3" ;;
+  repo) [ "$2" = ls ] && printf '%b' "${FAKE_REPOS:-}" ;;
 esac
 FAKE
 chmod +x "$T/bubble"
@@ -211,6 +212,14 @@ report "prompting apply accepts TypeScript" "$([ "$rc" -eq 0 ] && [ "$(git statu
 reset; edit node_modules/p/i.md; "$H" export "$S" >/dev/null 2>&1
 rc=0; "$H" apply "$S" 1 "$(sha "$T/in.patch")" >"$T/out" 2>&1 || rc=$?
 report "prompting apply rejects git-ignored edits" "$([ "$rc" -eq 2 ] && [ "$(cat node_modules/p/i.md)" = a ] && echo ok || echo "exit $rc")"
+
+reset; edit src/a.go
+rc=0; FAKE_REPOS='~/bubble/repo\tmain, writable\t/x/repo\n~/bubble/lib\twritable\t/x/lib\n' "$H" export "$S" >"$T/out" 2>&1 || rc=$?
+report "export refuses a writable added repo" "$([ "$rc" -eq 2 ] && grep -q 'writable added repos (~/bubble/lib)' "$T/out" && [ ! -e "$S/handoff-1.patch" ] && echo ok || echo "exit $rc")"
+
+reset; edit src/a.go
+rc=0; FAKE_REPOS='~/bubble/repo\tmain, writable\t/x/repo\n~/bubble/lib\tread-only\t/x/lib\n' "$H" export "$S" >"$T/out" 2>&1 || rc=$?
+report "export allows read-only added repos" "$([ "$rc" -eq 0 ] && [ -e "$S/handoff-1.patch" ] && echo ok || echo "exit $rc")"
 
 report "no leftover work folders" "$([ -z "$(find "$HOME/.local/state/bubble-handoff" -name 'work.*')" ] && echo ok || echo leftovers)"
 

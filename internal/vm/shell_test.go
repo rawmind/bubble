@@ -1995,8 +1995,10 @@ func TestWorkspaceCopyAlwaysMarks_SourceInvariant(t *testing.T) {
 	require.Equal(t, []string{"populateWorkspace"}, graph["syncWorkspace"],
 		"a copy that is not followed by the completion marker leaves the workspace in the pair the next entry reads as needing population, and that population is an unconfirmed rsync --delete over whatever the previous session produced. Route the copy through populateWorkspace so the marker cannot be skipped, or add a second named primitive with its own marker policy and extend this test's allowed set in the same commit. The set covers every mention of the identifier and not merely direct calls, so assigning syncWorkspace to a variable trips this too.")
 
-	require.Equal(t, []string{"copyAddedRepo", "syncWorkspace"}, graph["syncDir"],
-		"every copy into the sandbox must go through a primitive that records its own completion marker: syncWorkspace for the main repo, copyAddedRepo for each added repo. Extend this test's allowed set in the same commit if a third is genuinely needed.")
+	require.Equal(t, []string{"copyAddedRepoLocked", "syncWorkspace"}, graph["syncDir"],
+		"every copy into the sandbox must go through a primitive that records its own completion marker: syncWorkspace for the main repo, copyAddedRepoLocked for each added repo. Extend this test's allowed set in the same commit if a third is genuinely needed.")
+	require.Equal(t, []string{"copyAddedRepo"}, graph["copyAddedRepoLocked"],
+		"an added repo may be writable and exported, so its copy must hold the workspace lock that export takes; only copyAddedRepo takes it")
 
 	require.Equal(t, []string{"syncDir"}, graph["runRsyncPush"],
 		"the host-to-workspace push must stay inside syncDir so there is exactly one argv builder and one ignore filter. A second push site can copy without marking and without the ignore rules. Extend this test's allowed set in the same commit if a second primitive is genuinely needed. The set covers every mention of the identifier and not merely direct calls, so assigning runRsyncPush to a variable trips this too.")

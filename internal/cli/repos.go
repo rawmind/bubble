@@ -16,19 +16,24 @@ var withFlag []string
 var asFlag string
 
 type withSpec struct {
-	raw  string
-	path string
-	name string
+	raw      string
+	path     string
+	name     string
+	setMode  bool
+	writable bool
 }
 
 func parseWithFlag(raw string) (withSpec, error) {
 	spec := withSpec{raw: raw}
 	value := raw
-	if strings.HasSuffix(value, ":rw") {
-		return spec, fmt.Errorf("bubble: error: --with %s: writable repos (:rw) are not supported yet; leave out :rw to add the repo read-only", raw)
+	switch {
+	case strings.HasSuffix(value, ":rw"):
+		value, spec.setMode, spec.writable = strings.TrimSuffix(value, ":rw"), true, true
+	case strings.HasSuffix(value, ":ro"):
+		value, spec.setMode = strings.TrimSuffix(value, ":ro"), true
 	}
 	if strings.Contains(value, ":") {
-		return spec, fmt.Errorf("bubble: error: --with %s: a repo path cannot contain ':'", raw)
+		return spec, fmt.Errorf("bubble: error: --with %s: a repo path cannot contain ':'; the only suffixes are :rw (writable) and :ro (read-only)", raw)
 	}
 	if strings.Count(value, "=") > 1 {
 		return spec, fmt.Errorf("bubble: error: --with %s: a repo path cannot contain '='; use --with <path>=<name>", raw)
@@ -144,7 +149,7 @@ func resolveRepos(cwd, home string, stored config.Repos, withs []string, as stri
 	return repos, err
 }
 
-func resolveReposRequested(cwd, home string, stored config.Repos, withs []string, as string) (config.Repos, []config.Repo, error) {
+func resolveReposRequested(cwd, home string, stored config.Repos, withs []string, as string) (config.Repos, []config.RepoAdd, error) {
 	projectDir, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		projectDir = cwd
@@ -176,7 +181,7 @@ func resolveReposRequested(cwd, home string, stored config.Repos, withs []string
 	}
 
 	var seenThisRun []string
-	var requested []config.Repo
+	var requested []config.RepoAdd
 	for _, raw := range withs {
 		spec, err := parseWithFlag(raw)
 		if err != nil {
@@ -202,11 +207,16 @@ func resolveReposRequested(cwd, home string, stored config.Repos, withs []string
 			return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
 		}
 
-		if existing, ok := findRepoByPath(result.Added, path); ok {
+		if i, ok := findRepoIndexByPath(result.Added, path); ok {
+			existing := result.Added[i]
 			if spec.name != "" && existing.Name != name {
 				return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %s is already in this workspace as %s; to rename it, run `bubble repo rm %s` and add it again", raw, path, existing.Name, existing.Name)
 			}
-			requested = append(requested, existing)
+			if spec.setMode {
+				existing.Writable = spec.writable
+				result.Added[i] = existing
+			}
+			requested = append(requested, config.RepoAdd{Repo: existing, SetMode: spec.setMode})
 			continue
 		}
 		if pathsOverlap(path, projectDir) {
@@ -225,8 +235,9 @@ func resolveReposRequested(cwd, home string, stored config.Repos, withs []string
 				return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: the name %q clashes with the repo %s; give another with --with %s=<name>", raw, name, other.Name, spec.path)
 			}
 		}
-		result.Added = append(result.Added, config.Repo{Name: name, Path: path})
-		requested = append(requested, config.Repo{Name: name, Path: path})
+		repo := config.Repo{Name: name, Path: path, Writable: spec.writable}
+		result.Added = append(result.Added, repo)
+		requested = append(requested, config.RepoAdd{Repo: repo, SetMode: true})
 	}
 
 	if err := result.Validate(); err != nil {
@@ -235,13 +246,13 @@ func resolveReposRequested(cwd, home string, stored config.Repos, withs []string
 	return result, requested, nil
 }
 
-func findRepoByPath(repos []config.Repo, path string) (config.Repo, bool) {
-	for _, repo := range repos {
+func findRepoIndexByPath(repos []config.Repo, path string) (int, bool) {
+	for i, repo := range repos {
 		if samePath(repo.Path, path) {
-			return repo, true
+			return i, true
 		}
 	}
-	return config.Repo{}, false
+	return -1, false
 }
 
 func loadRepos(cfg *config.Config, cwd string, withs []string, as string) error {

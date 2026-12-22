@@ -139,3 +139,121 @@ func TestIntegration_SharedMultiRepoFirstShell(t *testing.T) {
 	got = enterShellWithArgs(t, bin, other, `test -f README-scratch.txt && `+okCmd, "--shared")
 	require.Contains(t, got, okWant, "another project in the same shared VM must still start: %s", got)
 }
+
+func TestIntegration_MultiRepoWritable(t *testing.T) {
+	requireRealVM(t)
+
+	bin := buildBinary(t)
+	proj := scratchProject(t)
+	lib := scratchProject(t)
+
+	require.NoError(t, os.WriteFile(filepath.Join(lib, "lib.txt"), []byte("one\n"), 0o644))
+	out, err := hostGit(t, lib, "add", "lib.txt")
+	require.NoError(t, err, out)
+	out, err = hostGit(t, lib, "commit", "-q", "-m", "lib base")
+	require.NoError(t, err, out)
+
+	name, err := naming.NameWithPostfix(proj)
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		out, derr := runBubble(t, bin, proj, "destroy")
+		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
+		_ = os.RemoveAll(cfg.OutputDir())
+		_ = os.RemoveAll(cfg.SandboxDir)
+	})
+	mainName := filepath.Base(proj)
+
+	t.Run("making a read-only repo writable keeps the main repo's work", func(t *testing.T) {
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+"=lib", "--", "sh", "-c", "echo work > MAINWORK && touch ~/bubble/lib/x 2>/dev/null || echo RO\"\"FAIL")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "ROFAIL")
+
+		script := `test -f MAINWORK && echo MAIN""KEPT; echo two >> ~/bubble/lib/lib.txt && echo new > ~/bubble/lib/libnew.txt && git -C ~/bubble/lib add lib.txt && echo LIB""WRITE; echo m > newmain.txt`
+		stdout, stderr, code = runBubbleRun(t, bin, proj, "", "--with", lib+":rw", "--", "sh", "-c", script)
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "MAINKEPT")
+		require.Contains(t, stdout, "LIBWRITE")
+		require.Contains(t, stderr, "lib (writable")
+
+		lsOut, err := runBubble(t, bin, proj, "repo", "ls")
+		require.NoError(t, err, lsOut)
+		require.Contains(t, lsOut, "~/bubble/lib\twritable\t"+lib)
+	})
+
+	t.Run("export writes one patch per writable repo", func(t *testing.T) {
+		out, err := runBubble(t, bin, proj, "export")
+		require.NoError(t, err, out)
+		mainPatch, err := os.ReadFile(filepath.Join(cfg.OutputDir(), mainName+".patch"))
+		require.NoError(t, err, out)
+		libPatch, err := os.ReadFile(filepath.Join(cfg.OutputDir(), "lib.patch"))
+		require.NoError(t, err, out)
+		require.Contains(t, string(mainPatch), "newmain.txt")
+		require.NotContains(t, string(mainPatch), "libnew.txt")
+		require.Contains(t, string(libPatch), "libnew.txt")
+		require.Contains(t, string(libPatch), "+two")
+		require.NotContains(t, string(libPatch), "newmain.txt")
+		_, err = os.Stat(cfg.PatchFilePath())
+		require.True(t, os.IsNotExist(err))
+
+		out, err = runBubble(t, bin, proj, "export", "--stdout")
+		require.Error(t, err)
+		require.Contains(t, out, "need --repo <name>")
+
+		only := filepath.Join(t.TempDir(), "only.patch")
+		out, err = runBubble(t, bin, proj, "export", "--repo", "lib", "-o", only)
+		require.NoError(t, err, out)
+		got, err := os.ReadFile(only)
+		require.NoError(t, err)
+		require.Equal(t, string(libPatch), string(got))
+	})
+
+	t.Run("unexported changes block going read-only and removal", func(t *testing.T) {
+		_, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+":ro", "--", "true")
+		require.Equal(t, 125, code)
+		require.Contains(t, stderr, "refusing to make repo lib read-only")
+
+		out, err := runBubble(t, bin, proj, "repo", "rm", "lib")
+		require.Error(t, err)
+		require.Contains(t, out, "refusing to remove repo lib")
+
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "git -C ~/bubble/lib status --porcelain")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "M  lib.txt", "the checks must leave the agent's staged change alone")
+		require.Contains(t, stdout, "?? libnew.txt")
+	})
+
+	t.Run("apply changes no host repo if one patch does not fit", func(t *testing.T) {
+		require.NoError(t, os.WriteFile(filepath.Join(lib, "lib.txt"), []byte("host edit\n"), 0o644))
+		out, err := runBubble(t, bin, proj, "export", "--apply")
+		require.Error(t, err)
+		require.Contains(t, out, "no host repo was changed")
+		_, err = os.Stat(filepath.Join(proj, "newmain.txt"))
+		require.True(t, os.IsNotExist(err), "the main repo must stay untouched when another repo's patch does not fit")
+		out, err = hostGit(t, lib, "checkout", "--", "lib.txt")
+		require.NoError(t, err, out)
+	})
+
+	t.Run("apply lands every repo's patch", func(t *testing.T) {
+		out, err := runBubble(t, bin, proj, "export", "--apply")
+		require.NoError(t, err, out)
+		for _, f := range []string{filepath.Join(proj, "newmain.txt"), filepath.Join(proj, "MAINWORK"), filepath.Join(lib, "libnew.txt")} {
+			_, err := os.Stat(f)
+			require.NoError(t, err, f)
+		}
+		data, err := os.ReadFile(filepath.Join(lib, "lib.txt"))
+		require.NoError(t, err)
+		require.Equal(t, "one\ntwo\n", string(data))
+	})
+
+	t.Run("once applied on the host it can go read-only without a commit", func(t *testing.T) {
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+":ro", "--", "sh", "-c", "cat ~/bubble/lib/libnew.txt; touch ~/bubble/lib/y 2>/dev/null || echo RO\"\"AGAIN")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "new")
+		require.Contains(t, stdout, "ROAGAIN")
+
+		out, err := runBubble(t, bin, proj, "repo", "rm", "lib")
+		require.NoError(t, err, out)
+	})
+}

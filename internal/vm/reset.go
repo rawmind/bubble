@@ -74,16 +74,14 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 		return ErrResetNeedsConfirmation
 	}
 
-	return withWorkspaceLock(cfg, func() error {
+	err = withWorkspaceLock(cfg, func() error {
 		if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 			return err
 		}
-		if err := populateWorkspace(vmName, cfg, projectDir); err != nil {
-			return err
-		}
-		if cfg.MainRepo == "" {
-			return nil
-		}
-		return ensureAddedRepos(vmName, cfg, true)
+		return populateWorkspace(vmName, cfg, projectDir)
 	})
+	if err != nil || cfg.MainRepo == "" {
+		return err
+	}
+	return ensureAddedRepos(vmName, cfg, true)
 }
