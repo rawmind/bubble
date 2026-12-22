@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,4 +97,24 @@ func TestContainerArgsMountTheMainRepoAtItsName(t *testing.T) {
 	cfg.MainRepo = ""
 	_, err := buildContainerRunArgs("bubble-x", "/home/vmuser/workspace", cfg, nil, "", "c")
 	require.Error(t, err, "a container must never start without a main repo name, or the workspace would land on ~/bubble itself")
+}
+
+func TestCopyAddedRepoCreatesItsFoldersAsTheVMUserFirst(t *testing.T) {
+	home := t.TempDir()
+	runLocallyInsteadOfVM(t, home)
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", ContainerdUser: "wanderer", SandboxDir: t.TempDir()}
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+	repo := config.Repo{Name: "lib", Path: t.TempDir()}
+
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+	var calls [][]string
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		return nil, errors.New("stop")
+	}
+
+	require.Error(t, copyAddedRepo(SharedVMName, cfg, repo))
+	require.Equal(t, [][]string{{"mkdir", "-p", home + "/workspace/" + cfg.Name + ".repos"}}, calls,
+		"in the shared VM, ~/workspace is created by the first copy; a sudo mkdir there would leave it owned by root and every project's own copy would fail")
 }

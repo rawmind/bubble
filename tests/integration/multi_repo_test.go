@@ -117,3 +117,23 @@ func TestIntegration_MultiRepoReadOnly(t *testing.T) {
 		require.Contains(t, stderr, "repo lib2 can no longer be copied in")
 	})
 }
+
+func TestIntegration_SharedMultiRepoFirstShell(t *testing.T) {
+	requireRealVM(t)
+
+	bin := buildBinary(t)
+	proj := scratchProject(t)
+	lib := scratchProject(t)
+	t.Cleanup(func() { destroySharedBestEffort(t, bin, proj) })
+
+	okCmd, okWant := okSignal("SHAREDFIRST")
+	got := enterShellWithArgs(t, bin, proj,
+		`test -f README-scratch.txt && test -f ~/bubble/lib/README-scratch.txt && touch MAINWRITE && `+okCmd,
+		"--shared", "--with", lib+"=lib")
+	require.Contains(t, got, okWant, "the first shell in a new shared VM with an added repo must start: %s", got)
+
+	other := scratchProject(t)
+	okCmd, okWant = okSignal("SECONDPROJECT")
+	got = enterShellWithArgs(t, bin, other, `test -f README-scratch.txt && `+okCmd, "--shared")
+	require.Contains(t, got, okWant, "another project in the same shared VM must still start: %s", got)
+}

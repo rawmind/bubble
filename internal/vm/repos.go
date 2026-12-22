@@ -252,6 +252,9 @@ func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
 		return err
 	}
 	dest, marker := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
+	if out, err := runShellExec(vmName, "mkdir", "-p", addedReposRootFor(guestHome, vmName, cfg)); err != nil {
+		return subprocess.WrapExitError("Failed to prepare the copy of repo "+repo.Name, out, err)
+	}
 	start := "mkdir -p " + shellSingleQuote(path.Dir(marker)) + " " + shellSingleQuote(dest) +
 		" && touch " + shellSingleQuote(marker+workspaceCopyingSuffix) +
 		" && rm -f " + shellSingleQuote(marker) + " " + shellSingleQuote(marker+workspaceCommitSuffix)
