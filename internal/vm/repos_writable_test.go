@@ -307,6 +307,17 @@ func stubMultiExport(t *testing.T, s *multiExportStub) {
 		return states, nil
 	}
 	lookupHostGit = func(string) (string, error) { return "/usr/bin/git", nil }
+	origSummary := runHostGitApplySummary
+	t.Cleanup(func() { runHostGitApplySummary = origSummary })
+	runHostGitApplySummary = func(patch []byte) ([]byte, error) {
+		var out strings.Builder
+		for _, line := range strings.Split(string(patch), "\n") {
+			if name, ok := strings.CutPrefix(line, "delete "); ok {
+				out.WriteString(" delete mode 100644 " + name + "\n")
+			}
+		}
+		return []byte(out.String()), nil
+	}
 	runHostGitRevParse = func(string) ([]byte, error) { return []byte(strings.Repeat("d", 40) + "\n"), nil }
 	ensureExistingVM = func(string, config.Config) error { return nil }
 	runShellExec = func(name string, args ...string) ([]byte, error) {

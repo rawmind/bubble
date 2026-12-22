@@ -122,8 +122,31 @@ func hiddenTrackedPaths(dir string, matcher IgnoreMatcher) ([]byte, error) {
 		return nil, fmt.Errorf("bubble: error: could not work out which files .bubbleignore keeps out of %s: %s", readout.Inline(dir), readout.Inline(detail))
 	}
 	copied := map[string]bool{}
+	var nonASCII []string
 	for _, line := range strings.Split(string(listed), "\n") {
-		copied[strings.TrimSuffix(unescapeRsyncName(line), "/")] = true
+		name := strings.TrimSuffix(unescapeRsyncName(line), "/")
+		copied[name] = true
+		if !isASCII(name) {
+			nonASCII = append(nonASCII, name)
+		}
+	}
+	var copiedFiles []os.FileInfo
+	copiedFilesRead := false
+	sameAsCopied := func(info os.FileInfo) bool {
+		if !copiedFilesRead {
+			copiedFilesRead = true
+			for _, name := range nonASCII {
+				if fi, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+					copiedFiles = append(copiedFiles, fi)
+				}
+			}
+		}
+		for _, fi := range copiedFiles {
+			if os.SameFile(fi, info) {
+				return true
+			}
+		}
+		return false
 	}
 	seen := map[string]bool{}
 	var hidden []byte
@@ -132,9 +155,25 @@ func hiddenTrackedPaths(dir string, matcher IgnoreMatcher) ([]byte, error) {
 			continue
 		}
 		seen[name] = true
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		if !isASCII(name) && sameAsCopied(info) {
+			continue
+		}
 		hidden = append(append(hidden, name...), 0)
 	}
 	return hidden, nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 func hiddenListPath(cfg config.Config, addedName string) string {

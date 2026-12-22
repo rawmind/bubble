@@ -64,7 +64,7 @@ func TestExportScriptNeverDetectsCopiesOrRenames(t *testing.T) {
 	args := buildExportContainerArgs("/guest/workspace", "/work", strings.Repeat("d", 40), "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 	script := args[len(args)-1]
 	require.Equal(t, 3, strings.Count(script, "git diff "))
-	require.Equal(t, 3, strings.Count(script, "git diff --no-ext-diff --no-textconv --no-renames "), "the sandbox's diff.renames setting must not turn a change into a copy")
+	require.Equal(t, 3, strings.Count(script, "git diff --no-ext-diff --no-textconv --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ "), "the sandbox's diff.renames setting must not turn a change into a copy")
 }
 
 func TestExportScriptWritesNoCopyForACopiedFile(t *testing.T) {

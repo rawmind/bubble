@@ -544,14 +544,14 @@ func removeAddedRepoCopy(vmName string, cfg config.Config, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(hiddenListPath(cfg, name)); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("bubble: error: could not remove the list of files .bubbleignore kept out of repo %s: %w", name, err)
-	}
 	dest, marker := addedRepoPaths(guestHome, vmName, cfg, name)
 	script := "rm -rf -- " + shellSingleQuote(dest) + " " + shellSingleQuote(marker)
 	return withWorkspaceLock(cfg, func() error {
 		if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
 			return subprocess.WrapExitError("Failed to remove the copy of repo "+name, out, err)
+		}
+		if err := os.Remove(hiddenListPath(cfg, name)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("bubble: error: could not remove the list of files .bubbleignore kept out of repo %s: %w", name, err)
 		}
 		return nil
 	})

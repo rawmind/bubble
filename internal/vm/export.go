@@ -25,6 +25,8 @@ const headMismatchMarker = "bubble-export: HOST_HEAD_MISMATCH"
 const untrackedMarker = "bubble-export: UNTRACKED"
 
 const hiddenMarker = "bubble-export: HIDDEN"
+
+const hiddenConflictMarker = "bubble-export: HIDDEN_CONFLICT"
 const exportLabelKey = "bubble.export"
 const defaultOutputDirPerm = 0o700
 const patchFilePerm = 0o600
@@ -49,6 +51,13 @@ func validateHostHEAD(head string) error {
 
 var runHostGitRevParse = func(projectDir string) ([]byte, error) {
 	return exec.Command("git", "-C", projectDir, "rev-parse", "HEAD").CombinedOutput()
+}
+
+var runHostGitApplySummary = func(patch []byte) ([]byte, error) {
+	cmd := exec.Command("git", "-c", "core.quotePath=false", "apply", "--summary", "-")
+	cmd.Dir = os.TempDir()
+	cmd.Stdin = bytes.NewReader(patch)
+	return cmd.Output()
 }
 
 var runHostGitApply = func(projectDir string, patch []byte, args ...string) ([]byte, error) {
@@ -103,10 +112,15 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"HIDDEN_MISSING=$(mktemp \"$GITDIR/bubble-export-missing.XXXXXX\")\n" +
 		"HIDDEN_ENTRIES=$(mktemp \"$GITDIR/bubble-export-entries.XXXXXX\")\n" +
 		"HIDDEN_KEPT=$(mktemp \"$GITDIR/bubble-export-kept.XXXXXX\")\n" +
-		"trap 'rm -f \"$EXPORT_INDEX\" \"$HIDDEN_LIST\" \"$HIDDEN_MISSING\" \"$HIDDEN_ENTRIES\" \"$HIDDEN_KEPT\"' EXIT\n" +
+		"HIDDEN_CONFLICTS=$(mktemp \"$GITDIR/bubble-export-conflicts.XXXXXX\")\n" +
+		"trap 'rm -f \"$EXPORT_INDEX\" \"$HIDDEN_LIST\" \"$HIDDEN_MISSING\" \"$HIDDEN_ENTRIES\" \"$HIDDEN_KEPT\" \"$HIDDEN_CONFLICTS\"' EXIT\n" +
 		"cat >\"$HIDDEN_LIST\"\n" +
-		"if [ -s \"$HIDDEN_LIST\" ] && [ -f \"$EXPORT_INDEX\" ]; then\n" +
-		"  xargs -0 -r sh -c 'for p; do [ -e \"$p\" ] || [ -L \"$p\" ] || printf \"%s\\0\" \"$p\"; done' sh <\"$HIDDEN_LIST\" >\"$HIDDEN_MISSING\"\n" +
+		"if [ -s \"$HIDDEN_LIST\" ]; then\n" +
+		"  xargs -0 -r env CONFLICTS=\"$HIDDEN_CONFLICTS\" sh -c 'for p; do q=$p; while case $q in */*) true;; *) false;; esac; do q=${q%/*}; if [ -L \"$q\" ] || { [ -e \"$q\" ] && [ ! -d \"$q\" ]; }; then printf \"%s\\n\" \"$q\" >>\"$CONFLICTS\"; fi; done; [ -e \"$p\" ] || [ -L \"$p\" ] || printf \"%s\\0\" \"$p\"; done' sh <\"$HIDDEN_LIST\" >\"$HIDDEN_MISSING\"\n" +
+		"  if [ -s \"$HIDDEN_CONFLICTS\" ]; then\n" +
+		"    echo \"" + hiddenConflictMarker + " $(head -n 1 \"$HIDDEN_CONFLICTS\")\" >&2\n" +
+		"    exit 18\n" +
+		"  fi\n" +
 		"  if [ -s \"$HIDDEN_MISSING\" ]; then\n" +
 		"    GIT_INDEX_FILE=\"$EXPORT_INDEX\" git update-index -z --force-remove --stdin <\"$HIDDEN_MISSING\"\n" +
 		"    xargs -0 -r env GIT_LITERAL_PATHSPECS=1 git ls-tree -z \"$HOST_HEAD\" -- <\"$HIDDEN_MISSING\" >\"$HIDDEN_ENTRIES\"\n" +
@@ -119,10 +133,10 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"  git ls-files -z --others --exclude-standard | GIT_INDEX_FILE=\"$EXPORT_INDEX\" xargs -0 -r git add -N\n" +
 		"fi\n" +
 		"if [ -n \"$DRY_RUN\" ]; then\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --stat \"$HOST_HEAD\" >&2\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ --stat \"$HOST_HEAD\" >&2\n" +
 		"else\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --binary \"$HOST_HEAD\"\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --shortstat \"$HOST_HEAD\" >&2\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ --binary \"$HOST_HEAD\"\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ --shortstat \"$HOST_HEAD\" >&2\n" +
 		"fi\n" +
 		"echo \"" + untrackedMarker + "\" >&2\n" +
 		"git ls-files --others --exclude-standard >&2\n" +
@@ -476,6 +490,13 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 		if strings.HasPrefix(err.Error(), "bubble: error:") {
 			return exportResult{}, err
 		}
+		if conflict := hiddenConflict(string(out)); conflict != "" {
+			where := ""
+			if multi {
+				where = " of repo " + t.name
+			}
+			return exportResult{}, fmt.Errorf("bubble: error: the sandbox copy%s has a file or symlink at %s, where .bubbleignore kept a folder out of the sandbox, so bubble cannot tell its files apart from the agent's work — nothing was written. Move or remove %s in the sandbox, then export again", where, readout.Inline(conflict), readout.Inline(conflict))
+		}
 		if strings.Contains(string(out), headMismatchMarker) {
 			if !multi {
 				return exportResult{}, fmt.Errorf(
@@ -506,12 +527,15 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 			untracked = append(untracked, line)
 		}
 	}
+	of := ""
+	if multi {
+		of = " of repo " + t.name
+	}
 	if err := refuseCopiesAndRenames(patch); err != nil {
-		of := ""
-		if multi {
-			of = " of repo " + t.name
-		}
 		return exportResult{}, fmt.Errorf("bubble: error: the patch%s from the sandbox %v, which an export never does — git apply would read that file from the host, so nothing was written", of, err)
+	}
+	if err := refuseHiddenDeletions(patch, hidden, of); err != nil {
+		return exportResult{}, err
 	}
 	if kept := parseHiddenKept(string(out)); kept > 0 {
 		of := ""
@@ -533,6 +557,54 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 		summary = readout.Inline(lastLine(summary))
 	}
 	return exportResult{target: t, patch: patch, summary: summary}, nil
+}
+
+func patchDeletions(summary []byte) []string {
+	var names []string
+	for _, line := range strings.Split(string(summary), "\n") {
+		rest, ok := strings.CutPrefix(line, " delete ")
+		if !ok {
+			continue
+		}
+		names = append(names, unquoteGitPath(rest))
+		if afterMode, ok := strings.CutPrefix(rest, "mode "); ok {
+			if _, name, ok := strings.Cut(afterMode, " "); ok {
+				names = append(names, unquoteGitPath(name))
+			}
+		}
+	}
+	return names
+}
+
+func unquoteGitPath(name string) string {
+	if len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"' {
+		if unquoted, err := strconv.Unquote(name); err == nil {
+			return unquoted
+		}
+	}
+	return name
+}
+
+func refuseHiddenDeletions(patch, hidden []byte, of string) error {
+	if len(patch) == 0 || len(hidden) == 0 {
+		return nil
+	}
+	summary, err := runHostGitApplySummary(patch)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not read the patch%s to check it for files .bubbleignore kept out of the sandbox, so nothing was written: %v", of, err)
+	}
+	kept := map[string]bool{}
+	for _, name := range strings.Split(string(hidden), "\x00") {
+		if name != "" {
+			kept[name] = true
+		}
+	}
+	for _, name := range patchDeletions(summary) {
+		if kept[name] {
+			return fmt.Errorf("bubble: error: the patch%s from the sandbox deletes %s, which .bubbleignore kept out of the sandbox, so the agent never had it — nothing was written. If the agent put something else at that path, move it in the sandbox and export again", of, readout.Inline(name))
+		}
+	}
+	return nil
 }
 
 var patchCopySources = [][]byte{[]byte("copy from "), []byte("rename from ")}
@@ -799,6 +871,15 @@ func writePatchToOutput(defaultPath, destPath string, data []byte) error {
 		return fmt.Errorf("bubble: error: failed to remove the stale default patch file: %w", err)
 	}
 	return nil
+}
+
+func hiddenConflict(raw string) string {
+	idx := strings.LastIndex(raw, hiddenConflictMarker+" ")
+	if idx < 0 {
+		return ""
+	}
+	line, _, _ := strings.Cut(raw[idx+len(hiddenConflictMarker)+1:], "\n")
+	return line
 }
 
 func parseHiddenKept(raw string) int {

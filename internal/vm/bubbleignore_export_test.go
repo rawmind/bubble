@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -275,4 +277,160 @@ func TestExportSendsTheRecordedListToTheContainer(t *testing.T) {
 	var buf strings.Builder
 	require.NoError(t, ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{InfoWriter: &buf}))
 	require.ElementsMatch(t, []string{nulList("main-secret"), "", nulList("b-secret")}, stdins)
+}
+
+func (r sandboxRepo) exportFails(hidden ...string) string {
+	r.t.Helper()
+	args := buildExportContainerArgs("/guest/workspace", "/work", r.hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	cmd := exec.Command("sh", "-c", args[len(args)-1])
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "HOST_HEAD="+r.hostHEAD, "NO_UNTRACKED=", "DRY_RUN=")
+	cmd.Stdin = strings.NewReader(nulList(hidden...))
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	require.Error(r.t, err)
+	leftovers, globErr := filepath.Glob(filepath.Join(r.dir, ".git", "bubble-export-*"))
+	require.NoError(r.t, globErr)
+	require.Empty(r.t, leftovers)
+	return stderr.String()
+}
+
+func TestExportKeepsLeftOutFilesWithoutAnIndex(t *testing.T) {
+	r := newSandboxRepo(t, map[string]string{"hidden.json": "h\n", "gone.txt": "g\n", "keep.txt": "k\n"})
+	r.remove("hidden.json", "gone.txt")
+	writeRepoFiles(t, r.dir, map[string]string{"keep.txt": "edited\n"})
+	require.NoError(t, os.Remove(filepath.Join(r.dir, ".git", "index")))
+
+	patch, diag := runExportScriptWithHidden(t, r.dir, r.hostHEAD, nulList("hidden.json"))
+	require.NotContains(t, patch, "hidden.json", "removing the index must not turn the protection off")
+	require.Contains(t, patch, "gone.txt")
+	require.Contains(t, patch, "+edited")
+	require.Equal(t, 1, parseHiddenKept(diag))
+}
+
+func TestExportStopsWhenSomethingSitsWhereALeftOutFolderWas(t *testing.T) {
+	for name, setup := range map[string]func(dir string){
+		"untracked file": func(dir string) {
+			writeRepoFiles(t, dir, map[string]string{"secrets": "agent file\n"})
+		},
+		"staged file": func(dir string) {
+			writeRepoFiles(t, dir, map[string]string{"secrets": "agent file\n"})
+			runGit(t, dir, "add", "secrets")
+		},
+		"symlink to another folder": func(dir string) {
+			writeRepoFiles(t, dir, map[string]string{"other/a": "x\n"})
+			require.NoError(t, os.Symlink("other", filepath.Join(dir, "secrets")))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newSandboxRepo(t, map[string]string{"secrets/a": "a\n", "secrets/b": "b\n", "keep.txt": "k\n"})
+			require.NoError(t, os.RemoveAll(filepath.Join(r.dir, "secrets")))
+			setup(r.dir)
+			diag := r.exportFails("secrets/a", "secrets/b")
+			require.Equal(t, "secrets", hiddenConflict(diag), diag)
+		})
+	}
+}
+
+func TestExportRefusesAPatchThatDeletesALeftOutFile(t *testing.T) {
+	skipIfNoGit(t)
+	r := newSandboxRepo(t, map[string]string{"local.json": "s\n", "q\"uote.txt": "q\n", "keep.txt": "k\n"})
+	r.remove("local.json", "q\"uote.txt")
+	writeRepoFiles(t, r.dir, map[string]string{"local.json/x": "agent dir\n"})
+	patch, _ := runExportScriptWithHidden(t, r.dir, r.hostHEAD, nulList("local.json"))
+	require.Contains(t, patch, "deleted file mode", "a folder at a left-out file's path makes git delete it")
+
+	err := refuseHiddenDeletions([]byte(patch), []byte(nulList("local.json")), " of repo lib")
+	require.ErrorContains(t, err, "the patch of repo lib from the sandbox deletes local.json, which .bubbleignore kept out")
+	require.NoError(t, refuseHiddenDeletions([]byte(patch), []byte(nulList("other.json")), ""), "deleting a file the agent could see is its own work")
+
+	require.ErrorContains(t, refuseHiddenDeletions([]byte(patch), []byte(nulList("q\"uote.txt")), ""), "deletes q\"uote.txt")
+	traditional := "--- a/local.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-s\n"
+	require.ErrorContains(t, refuseHiddenDeletions([]byte(traditional), []byte(nulList("local.json")), ""), "deletes local.json")
+	prefixed := "diff --git x/local.json y/local.json\ndeleted file mode 100644\n--- x/local.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-s\n"
+	require.ErrorContains(t, refuseHiddenDeletions([]byte(prefixed), []byte(nulList("local.json")), ""), "deletes local.json")
+}
+
+func TestExportOfSeveralReposRefusesADeletedLeftOutFile(t *testing.T) {
+	cfg := multiExportConfig(t)
+	s := &multiExportStub{
+		patches: map[string]string{"app": "diff app\n", "lib": "delete config/local.json\n"},
+		stats:   map[string]string{"app": " 1 file changed", "lib": " 1 file changed"},
+	}
+	stubMultiExport(t, s)
+	require.NoError(t, writeHiddenList(hiddenListPath(cfg, "lib"), []byte(nulList("config/local.json"))))
+	var buf strings.Builder
+	err := ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Apply: true, InfoWriter: &buf})
+	require.ErrorContains(t, err, "the patch of repo lib from the sandbox deletes config/local.json")
+	_, statErr := os.Stat(filepath.Join(cfg.OutputDir(), "lib.patch"))
+	require.True(t, os.IsNotExist(statErr))
+	require.Empty(t, s.applied)
+}
+
+func TestHiddenTrackedPathsSkipsFilesGoneFromTheHost(t *testing.T) {
+	skipIfNoGit(t)
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	writeRepoFiles(t, dir, map[string]string{"a.json": "a\n", "b.json": "b\n", ".bubbleignore": "*.json\n"})
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	require.NoError(t, os.Remove(filepath.Join(dir, "b.json")))
+	require.Equal(t, []string{"a.json"}, splitNul(hiddenFor(t, dir)), "a file already gone from the host has nothing to protect")
+}
+
+func TestHiddenTrackedPathsMatchesDecomposedNames(t *testing.T) {
+	skipIfNoGit(t)
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS stores names in either Unicode form and git reports them composed")
+	}
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	writeRepoFiles(t, dir, map[string]string{"cafe\u0301.txt": "c\n", "x.json": "x\n", ".bubbleignore": "*.json\n"})
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	require.Equal(t, []string{"x.json"}, splitNul(hiddenFor(t, dir)), "a copied file is not hidden whatever form its name takes")
+}
+
+func TestAFailedProbeKeepsTheOldRecord(t *testing.T) {
+	routeShellOutputToShellExec(t)
+	origExec, origPush, origTracked := runShellExec, runRsyncPush, runHostGitTracked
+	t.Cleanup(func() { runShellExec, runRsyncPush, runHostGitTracked = origExec, origPush, origTracked })
+	stageFakeLimaSSHConfig(t, SharedVMName)
+	cfg := sharedSyncTestConfig(t, "bubble-alpha-1111111111111111")
+	runShellExec = func(_ string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[2] == "echo $HOME" {
+			return []byte("/home/lima\n"), nil
+		}
+		return nil, nil
+	}
+	runRsyncPush = func(...string) ([]byte, error) { return nil, nil }
+	runHostGitTracked = func(string) ([]byte, error) { return nil, errors.New("git broke") }
+	dir := t.TempDir()
+	writeRepoFiles(t, dir, map[string]string{".bubbleignore": "x\n"})
+	require.NoError(t, writeHiddenList(hiddenListPath(cfg, ""), []byte(nulList("old"))))
+
+	require.ErrorContains(t, syncWorkspace(SharedVMName, cfg, dir), "git broke")
+	recorded, err := os.ReadFile(hiddenListPath(cfg, ""))
+	require.NoError(t, err)
+	require.Equal(t, nulList("old"), string(recorded), "the copy did not start, so the old copy and its record stay")
+}
+
+func TestExportHandlesAListTooLongForOneCommand(t *testing.T) {
+	r := newSandboxRepo(t, map[string]string{"hidden.json": "h\n", "keep.txt": "k\n"})
+	r.remove("hidden.json")
+	names := []string{"hidden.json"}
+	for i := 0; i < 20000; i++ {
+		names = append(names, "not/in/the/host/commit/but/listed/anyway/with/a/long/name-"+strings.Repeat("x", 20)+"-"+strconv.Itoa(i))
+	}
+	patch, diag := r.export(names...)
+	require.Empty(t, strings.TrimSpace(patch))
+	require.Equal(t, 1, parseHiddenKept(diag))
+}
+
+func TestTheHiddenCountCannotBeForgedByAFileName(t *testing.T) {
+	raw := " 1 file changed\n" + untrackedMarker + "\n" + hiddenMarker + " 99\n" + hiddenMarker + "        2\n"
+	require.Equal(t, 2, parseHiddenKept(raw))
+	_, untracked := parseExportSummary(raw)
+	require.Contains(t, untracked, hiddenMarker+" 99", "a file named like the marker is listed as a file")
 }
