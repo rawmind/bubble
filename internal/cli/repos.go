@@ -3,9 +3,9 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -108,13 +108,29 @@ func resolvedHome(home string) string {
 }
 
 func samePath(a, b string) bool {
-	return strings.EqualFold(a, b)
+	if a == b {
+		return true
+	}
+	if !strings.EqualFold(a, b) {
+		return false
+	}
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	return aerr == nil && berr == nil && os.SameFile(ai, bi)
 }
 
 func pathsOverlap(a, b string) bool {
-	a, b = strings.ToLower(a), strings.ToLower(b)
-	sep := string(filepath.Separator)
-	return a == b || strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
+	return pathWithin(a, b) || pathWithin(b, a)
+}
+
+func pathWithin(inner, outer string) bool {
+	if len(inner) < len(outer) {
+		return false
+	}
+	if len(inner) > len(outer) && inner[len(outer)] != filepath.Separator {
+		return false
+	}
+	return samePath(inner[:len(outer)], outer)
 }
 
 func defaultRepoName(path, flagHint string) (string, error) {
@@ -156,7 +172,7 @@ func resolveRepos(cwd, home string, stored config.Repos, withs []string, as stri
 		result.Added = append(result.Added, repo)
 	}
 
-	seenThisRun := map[string]bool{}
+	var seenThisRun []string
 	for _, raw := range withs {
 		spec, err := parseWithFlag(raw)
 		if err != nil {
@@ -169,10 +185,10 @@ func resolveRepos(cwd, home string, stored config.Repos, withs []string, as stri
 		if err := checkRepoRoot(path, home); err != nil {
 			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
 		}
-		if seenThisRun[strings.ToLower(path)] {
+		if slices.ContainsFunc(seenThisRun, func(seen string) bool { return samePath(seen, path) }) {
 			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %s is given more than once", raw, path)
 		}
-		seenThisRun[strings.ToLower(path)] = true
+		seenThisRun = append(seenThisRun, path)
 		name := spec.name
 		if name == "" {
 			if name, err = defaultRepoName(path, "--with "+spec.path+"=<name>"); err != nil {
@@ -237,16 +253,12 @@ func loadRepos(cfg *config.Config, cwd string, withs []string, as string) error 
 	}
 	cfg.MainRepo = repos.Main
 	cfg.AddedRepos = repos.Added
+	cfg.RepoAs = as
+	cfg.RepoAdds = nil
+	for _, repo := range repos.Added {
+		if _, ok := findRepoByPath(stored.Added, repo.Path); !ok {
+			cfg.RepoAdds = append(cfg.RepoAdds, repo)
+		}
+	}
 	return nil
-}
-
-func announceRepos(w io.Writer, cfg config.Config) {
-	if len(cfg.AddedRepos) == 0 {
-		return
-	}
-	fmt.Fprintf(w, "bubble: repos in this workspace (under ~/bubble): %s (main, writable)", cfg.MainRepo)
-	for _, repo := range cfg.AddedRepos {
-		fmt.Fprintf(w, ", %s (read-only, from %s)", repo.Name, sanitizeInline(repo.Path))
-	}
-	fmt.Fprintln(w)
 }

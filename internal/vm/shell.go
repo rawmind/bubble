@@ -141,6 +141,7 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	if err != nil {
 		return nil, err
 	}
+	args = append(args, "-e", "BUBBLE_DIR="+workspaceMountPoint(cfg, mainName))
 	args = append(args, "-v", vmWorkspacePath+":"+workspaceMountPoint(cfg, mainName))
 	args = append(args, repoMounts...)
 	args = append(args,
@@ -833,7 +834,7 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
-	session, err := joinSessionWithRepos(vmName, cfg)
+	session, cfg, err := joinSessionWithRepos(vmName, cfg)
 	if err != nil {
 		return err
 	}
@@ -882,30 +883,38 @@ const (
 	WorkspaceNoSync
 )
 
-func prepareRunWorkspace(vmName string, cfg config.Config, projectDir string, mode WorkspaceMode) error {
+func prepareRunWorkspace(vmName string, cfg config.Config, projectDir string, mode WorkspaceMode) (config.Config, error) {
 	if err := guardAgainstConcurrentRun(vmName, cfg); err != nil {
-		return err
+		return cfg, err
+	}
+	cfg, err := refreshRepos(cfg)
+	if err != nil {
+		return cfg, err
 	}
 	switch mode {
 	case WorkspaceSync:
 		if err := reimportWorkspace(vmName, cfg, projectDir); err != nil {
-			return err
+			return cfg, err
 		}
-		return ensureAddedRepos(vmName, cfg, true)
+		err = ensureAddedRepos(vmName, cfg, true)
 	case WorkspaceNoSync:
 		if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
-			return err
+			return cfg, err
 		}
 		if err := refuseMissingAddedRepos(vmName, cfg); err != nil {
-			return err
+			return cfg, err
 		}
-		return storeRepoList(cfg)
+		err = storeRepoList(cfg)
 	default:
 		if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
-			return err
+			return cfg, err
 		}
-		return prepareReposExclusive(vmName, cfg)
+		err = prepareReposExclusive(vmName, cfg)
 	}
+	if err == nil {
+		announceRepos(workspaceNoticeWriter, cfg)
+	}
+	return cfg, err
 }
 
 func RunCommand(vmName string, cfg config.Config, projectDir string, networkName string, command []string, mode WorkspaceMode) error {
@@ -926,7 +935,8 @@ func RunCommand(vmName string, cfg config.Config, projectDir string, networkName
 	}
 	defer session.release()
 
-	if err := prepareRunWorkspace(vmName, cfg, projectDir, mode); err != nil {
+	cfg, err = prepareRunWorkspace(vmName, cfg, projectDir, mode)
+	if err != nil {
 		return err
 	}
 

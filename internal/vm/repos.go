@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bubble/internal/config"
+	"bubble/internal/readout"
 	"bubble/internal/subprocess"
 )
 
@@ -123,6 +124,72 @@ func storeRepoList(cfg config.Config) error {
 	return config.WriteRepos(cfg, config.Repos{Main: cfg.MainRepo, Added: cfg.AddedRepos})
 }
 
+func refreshRepos(cfg config.Config) (config.Config, error) {
+	if cfg.MainRepo == "" {
+		return cfg, nil
+	}
+	stored, has, err := config.ReadRepos(cfg)
+	if err != nil || !has {
+		return cfg, err
+	}
+	main := stored.Main
+	if cfg.RepoAs != "" {
+		main = cfg.RepoAs
+	}
+	added := append([]config.Repo{}, stored.Added...)
+	for _, repo := range cfg.RepoAdds {
+		present := false
+		for _, have := range stored.Added {
+			if have.Name == repo.Name && have.Path == repo.Path {
+				present = true
+			}
+		}
+		if !present {
+			added = append(added, repo)
+		}
+	}
+	merged := config.Repos{Main: main, Added: added}
+	if err := merged.Validate(); err != nil {
+		return cfg, fmt.Errorf("bubble: error: the repo list of this workspace changed while this command was starting, and the repos it adds no longer fit: %v — check `bubble repo ls` and re-run", err)
+	}
+	cfg.MainRepo, cfg.AddedRepos = main, added
+	return cfg, nil
+}
+
+func storedRepo(stored config.Repos, repo config.Repo) bool {
+	for _, have := range stored.Added {
+		if have.Name == repo.Name && have.Path == repo.Path {
+			return true
+		}
+	}
+	return false
+}
+
+func repoWorkNeeded(vmName string, cfg config.Config) (string, map[string]addedRepoState, error) {
+	stored, has, err := config.ReadRepos(cfg)
+	if err != nil {
+		return "", nil, err
+	}
+	states, err := probeAddedRepos(vmName, cfg)
+	if err != nil {
+		return "", nil, err
+	}
+	if has && stored.Main != cfg.MainRepo {
+		return "rename this project's folder in the sandbox to " + cfg.MainRepo, states, nil
+	}
+	for _, repo := range cfg.AddedRepos {
+		if !storedRepo(stored, repo) {
+			return "add repo " + repo.Name, states, nil
+		}
+	}
+	for _, repo := range cfg.AddedRepos {
+		if addedRepoNeedsCopy(repo, states[repo.Name]) {
+			return "finish copying repo " + repo.Name, states, nil
+		}
+	}
+	return "", states, nil
+}
+
 func ensureAddedRepos(vmName string, cfg config.Config, recopyAll bool) error {
 	states, err := probeAddedRepos(vmName, cfg)
 	if err != nil {
@@ -134,29 +201,13 @@ func ensureAddedRepos(vmName string, cfg config.Config, recopyAll bool) error {
 	for _, repo := range cfg.AddedRepos {
 		if recopyAll || addedRepoNeedsCopy(repo, states[repo.Name]) {
 			if err := copyAddedRepo(vmName, cfg, repo); err != nil {
-				return err
+				return fmt.Errorf("%w\nbubble: repo %s was not copied in; it is tried again at the next start. To stop adding it, run `bubble repo rm %s`", err, repo.Name, repo.Name)
 			}
 			continue
 		}
 		noteMovedRepoCommit(workspaceNoticeWriter, repo, states[repo.Name])
 	}
 	return nil
-}
-
-func mainRepoRenamed(cfg config.Config) (bool, error) {
-	stored, has, err := config.ReadRepos(cfg)
-	if err != nil {
-		return false, err
-	}
-	return has && stored.Main != cfg.MainRepo, nil
-}
-
-func reposNeedWorkspaceAlone(vmName string, cfg config.Config) (bool, error) {
-	renamed, err := mainRepoRenamed(cfg)
-	if err != nil || renamed {
-		return renamed, err
-	}
-	return addedReposNeedCopy(vmName, cfg)
 }
 
 func addedReposNeedCopy(vmName string, cfg config.Config) (bool, error) {
@@ -207,62 +258,108 @@ func prepareReposExclusive(vmName string, cfg config.Config) error {
 	return ensureAddedRepos(vmName, cfg, false)
 }
 
-func joinSessionWithRepos(vmName string, cfg config.Config) (*sessionLock, error) {
-	alone, err := reposNeedWorkspaceAlone(vmName, cfg)
-	if err != nil {
-		return nil, err
+func repoBusyRefusal(reason string) error {
+	return fmt.Errorf("bubble: error: bubble needs this directory's sandbox workspace to itself to %s, but another bubble session, run, reset or compose start is using it — wait for it to finish or exit it first, then re-run", reason)
+}
+
+func noteMovedRepoCommits(cfg config.Config, states map[string]addedRepoState) {
+	for _, repo := range cfg.AddedRepos {
+		noteMovedRepoCommit(workspaceNoticeWriter, repo, states[repo.Name])
 	}
-	if !alone {
-		session, err := joinSession(cfg, workspaceNoticeWriter)
-		if err != nil {
-			return nil, err
-		}
-		alone, err = reposNeedWorkspaceAlone(vmName, cfg)
-		if err != nil {
+}
+
+func joinSessionWithRepos(vmName string, cfg config.Config) (*sessionLock, config.Config, error) {
+	session, err := joinSession(cfg, workspaceNoticeWriter)
+	if err != nil {
+		return nil, cfg, err
+	}
+	cfg, err = refreshRepos(cfg)
+	if err != nil {
+		session.release()
+		return nil, cfg, err
+	}
+	reason, states, err := repoWorkNeeded(vmName, cfg)
+	if err != nil {
+		session.release()
+		return nil, cfg, err
+	}
+	if reason == "" {
+		if err := storeFirstRepoList(cfg); err != nil {
 			session.release()
-			return nil, err
+			return nil, cfg, err
 		}
-		if !alone {
-			if err := ensureAddedRepos(vmName, cfg, false); err != nil {
-				session.release()
-				return nil, err
-			}
-			return session, nil
-		}
-		session.release()
+		noteMovedRepoCommits(cfg, states)
+		announceRepos(workspaceNoticeWriter, cfg)
+		return session, cfg, nil
 	}
-	session, err := acquireExclusiveSession(cfg)
+	session.release()
+
+	session, err = acquireExclusiveSession(cfg)
 	if errors.Is(err, errWorkspaceInUse) {
-		return nil, errors.New(repoBusyRefusal)
+		return nil, cfg, repoBusyRefusal(reason)
 	}
 	if err != nil {
-		return nil, err
+		return nil, cfg, err
 	}
-	if err := prepareReposExclusive(vmName, cfg); err != nil {
+	cfg, err = refreshRepos(cfg)
+	if err == nil {
+		err = prepareReposExclusive(vmName, cfg)
+	}
+	if err != nil {
 		session.release()
-		return nil, err
+		return nil, cfg, err
 	}
 	if err := session.share(); err != nil {
 		session.release()
 		if errors.Is(err, errWorkspaceInUse) {
-			return nil, errors.New(repoBusyRefusal)
+			return nil, cfg, repoBusyRefusal(reason)
 		}
-		return nil, err
+		return nil, cfg, err
 	}
-	return session, nil
+	announceRepos(workspaceNoticeWriter, cfg)
+	return session, cfg, nil
+}
+
+func storeFirstRepoList(cfg config.Config) error {
+	if cfg.MainRepo == "" || len(cfg.AddedRepos) > 0 {
+		return nil
+	}
+	_, has, err := config.ReadRepos(cfg)
+	if err != nil || has {
+		return err
+	}
+	return config.WriteRepos(cfg, config.Repos{Main: cfg.MainRepo})
 }
 
 func refuseMissingAddedRepos(vmName string, cfg config.Config) error {
+	stored, _, err := config.ReadRepos(cfg)
+	if err != nil {
+		return err
+	}
 	states, err := probeAddedRepos(vmName, cfg)
 	if err != nil {
 		return err
 	}
 	for _, repo := range cfg.AddedRepos {
+		if !storedRepo(stored, repo) {
+			return fmt.Errorf("bubble: error: repo %s is not in this workspace yet, and --no-sync never copies anything in — run the same command without --no-sync to add it", repo.Name)
+		}
 		if addedRepoNeedsCopy(repo, states[repo.Name]) {
 			return fmt.Errorf("bubble: error: repo %s is not fully copied into the sandbox yet — run `bubble shell`, or `bubble run` without --no-sync, to copy it in, then re-run", repo.Name)
 		}
 	}
 	return nil
+}
+
+func announceRepos(w io.Writer, cfg config.Config) {
+	if len(cfg.AddedRepos) == 0 {
+		return
+	}
+	parts := []string{cfg.MainRepo + " (main, writable)"}
+	for _, repo := range cfg.AddedRepos {
+		parts = append(parts, fmt.Sprintf("%s (read-only, from %s)", repo.Name, readout.Inline(repo.Path)))
+	}
+	fmt.Fprintf(w, "bubble: repos in this workspace (under ~/bubble): %s\n", strings.Join(parts, ", "))
 }
 
 func noteMovedRepoCommit(w io.Writer, repo config.Repo, state addedRepoState) {
@@ -345,8 +442,6 @@ func addedRepoMounts(vmName string, cfg config.Config) ([]string, error) {
 	return args, nil
 }
 
-const repoBusyRefusal = "bubble: error: a repo has to be copied into this directory's sandbox workspace, or the project's name in it changed (--as), which needs the workspace to itself, but another bubble session, run, reset or compose start is using it — wait for it to finish or exit it first, then re-run"
-
 func RemoveRepo(vmName string, cfg config.Config, name string, vmExists bool) error {
 	session, err := acquireExclusiveSession(cfg)
 	if errors.Is(err, errWorkspaceInUse) {
@@ -356,6 +451,10 @@ func RemoveRepo(vmName string, cfg config.Config, name string, vmExists bool) er
 		return err
 	}
 	defer session.release()
+	cfg, err = refreshRepos(cfg)
+	if err != nil {
+		return err
+	}
 
 	var kept []config.Repo
 	found := false
@@ -401,6 +500,10 @@ func ResetRepo(vmName string, cfg config.Config, name string) error {
 		return err
 	}
 	defer session.release()
+	cfg, err = refreshRepos(cfg)
+	if err != nil {
+		return err
+	}
 	for _, repo := range cfg.AddedRepos {
 		if repo.Name != name {
 			continue

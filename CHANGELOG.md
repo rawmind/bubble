@@ -20,8 +20,10 @@ All notable changes to bubble are documented here. The format follows
 ### Changed
 
 - **The project is at `~/bubble/<name>` in the sandbox, not at `~/bubble`.** `<name>` is the
-  host folder's name; `--as <name>` sets another. Shells and commands start there. Scripts or
-  agent instructions that use `~/bubble` as the project folder must change. The workspace's
+  host folder's name; `--as <name>` sets another. Shells and commands start there, and
+  `$BUBBLE_DIR` points there. Scripts or agent instructions that use `~/bubble` as the project
+  folder must change. A project whose folder name has characters other than letters, digits,
+  `.`, `_` and `-`, or starts with `.`, `_` or `-`, needs `--as <name>` once. The workspace's
   files stay where they are in the VM, so nothing is copied again.
 - bubble's exit codes now tell its own failures apart from the command it runs. `bubble run` and
   `bubble shell` still exit with the command's code. A failure or refusal of bubble itself exits with

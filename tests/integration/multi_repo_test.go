@@ -49,7 +49,8 @@ func TestIntegration_MultiRepoReadOnly(t *testing.T) {
 			`touch ~/bubble/lib/new 2>/dev/null || echo RO""FAIL; ` +
 			`rm ~/bubble/lib/lib.txt 2>/dev/null || echo RM""FAIL; ` +
 			`git -C ~/bubble/lib log --format=%s -1; ` +
-			`touch MAINWRITE && echo MAIN""OK`
+			`touch MAINWRITE && echo MAIN""OK; ` +
+			`[ "$BUBBLE_DIR" = "$PWD" ] && echo BUBBLE""DIROK`
 		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+"=lib", "--", "sh", "-c", script)
 		require.Equal(t, 0, code, "stdout: %s\nstderr: %s", stdout, stderr)
 		require.Contains(t, stdout, "/bubble/"+mainName+"\n", "the command must start in the main repo's folder")
@@ -59,6 +60,7 @@ func TestIntegration_MultiRepoReadOnly(t *testing.T) {
 		require.Contains(t, stdout, "RMFAIL", "the added repo must not be writable")
 		require.Contains(t, stdout, "lib base", "git must work in a read-only repo")
 		require.Contains(t, stdout, "MAINOK")
+		require.Contains(t, stdout, "BUBBLEDIROK", "BUBBLE_DIR must point at the main repo's folder")
 		require.Contains(t, stderr, "repos in this workspace")
 		require.Contains(t, stderr, "lib (read-only")
 	})

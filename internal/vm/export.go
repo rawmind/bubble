@@ -81,7 +81,7 @@ func envFlag(enabled bool) string {
 	return ""
 }
 
-func buildExportContainerArgs(vmWorkspacePath, hostHEAD, runUser, projectName, imageTag string, noUntracked, dryRun bool) []string {
+func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, projectName, imageTag string, noUntracked, dryRun bool) []string {
 	script := "set -e\n" +
 		"if ! git merge-base --is-ancestor \"$HOST_HEAD\" HEAD; then\n" +
 		"  CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
@@ -116,8 +116,8 @@ func buildExportContainerArgs(vmWorkspacePath, hostHEAD, runUser, projectName, i
 		"-e", "GIT_CONFIG_KEY_1=core.hooksPath",
 		"-e", "GIT_CONFIG_VALUE_1=/dev/null",
 		"-e", "GIT_PAGER=cat",
-		"-v", vmWorkspacePath + ":/home/" + runUser + "/bubble",
-		"-w", "/home/" + runUser + "/bubble",
+		"-v", vmWorkspacePath + ":" + mountPoint,
+		"-w", mountPoint,
 		imageTag,
 		"sh", "-c", script,
 	}
@@ -280,7 +280,7 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 			return err
 		}
 		var runErr error
-		patch, out, runErr = runExportContainer(vmName, buildExportContainerArgs(vmWorkspacePath, hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
+		patch, out, runErr = runExportContainer(vmName, buildExportContainerArgs(vmWorkspacePath, exportMountPoint(cfg), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
 		return runErr
 	})
 	if err != nil {
@@ -421,4 +421,11 @@ func printExportSummary(w io.Writer, shortstat string) {
 		return
 	}
 	fmt.Fprintf(w, "bubble: info: %s\n", shortstat)
+}
+
+func exportMountPoint(cfg config.Config) string {
+	if config.ValidRepoName(cfg.MainRepo) == nil {
+		return workspaceMountPoint(cfg, cfg.MainRepo)
+	}
+	return "/home/" + cfg.ContainerdUser + "/bubble"
 }

@@ -87,6 +87,7 @@ func TestBuildContainerRunArgs_BareDefault(t *testing.T) {
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
+		"-e", "BUBBLE_DIR=/home/wanderer/bubble/proj",
 		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
 		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",
@@ -217,6 +218,7 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
 		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
+		"-e", "BUBBLE_DIR=/home/wanderer/bubble/proj",
 		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
 		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",
@@ -253,6 +255,7 @@ func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
 		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
 		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
+		"-e", "BUBBLE_DIR=/home/wanderer/bubble/proj",
 		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
 		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",
@@ -598,7 +601,11 @@ func TestBuildContainerRunArgs_NoTerminalEnv_OmitsEFlags(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
 	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
-	require.NotContains(t, args, "-e")
+	for i, a := range args {
+		if a == "-e" {
+			require.Equal(t, "BUBBLE_DIR=/home/wanderer/bubble/proj", args[i+1], "without terminal env, BUBBLE_DIR is the only variable passed")
+		}
+	}
 }
 
 func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
@@ -618,6 +625,7 @@ func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
 		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
 		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
+		"-e", "BUBBLE_DIR=/home/wanderer/bubble/proj",
 		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
 		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",

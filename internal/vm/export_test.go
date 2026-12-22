@@ -17,7 +17,7 @@ import (
 )
 
 func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/bubble", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 
 	for _, a := range args {
 		require.NotEqual(t, "-it", a)
@@ -25,7 +25,7 @@ func TestBuildExportContainerArgs_NeverIncludesInteractiveTTYFlag(t *testing.T) 
 }
 
 func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
-	args := buildExportContainerArgs("/home/wanderer/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	args := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/bubble", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 
 	forbidden := []string{
 		"/root/.claude:/root/.claude",
@@ -41,7 +41,7 @@ func TestBuildExportContainerArgs_NeverIncludesCredentialMounts(t *testing.T) {
 
 func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	args := buildExportContainerArgs("/guest/workspace", "/home/wanderer/bubble", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 
 	require.Contains(t, args, "bubble-agent")
 
@@ -121,7 +121,7 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 }
 
 func TestBuildExportContainerArgs_DisablesGitCodeExecutionHooks(t *testing.T) {
-	args := buildExportContainerArgs("/guest/workspace", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	args := buildExportContainerArgs("/guest/workspace", "/home/wanderer/bubble", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 	env := map[string]bool{}
 	for i := 0; i < len(args)-1; i++ {
 		if args[i] == "-e" {
@@ -140,7 +140,7 @@ func TestBuildExportContainerArgs_DisablesGitCodeExecutionHooks(t *testing.T) {
 
 func TestBuildExportContainerArgs_ScriptNeverContainsLiteralInjectedValues(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", true, true)
+	args := buildExportContainerArgs("/guest/workspace", "/home/wanderer/bubble", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", true, true)
 
 	script := args[len(args)-1]
 	require.NotContains(t, script, hostHEAD)
@@ -152,8 +152,8 @@ func TestBuildExportContainerArgs_ScriptNeverContainsLiteralInjectedValues(t *te
 func TestBuildExportContainerArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
-	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
-	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", hostHEAD, "otheruser", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	wandererArgs := buildExportContainerArgs("/home/wanderer/workspace", "/home/wanderer/bubble", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
+	otherArgs := buildExportContainerArgs("/home/otheruser/workspace", "/home/otheruser/bubble", hostHEAD, "otheruser", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 
 	for _, args := range []struct {
 		name string
@@ -195,7 +195,7 @@ func TestBuildExportContainerArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 func TestBuildExportContainerArgs_CarriesProjectLabel(t *testing.T) {
 	const project = "bubble-testproj-0000000000000000"
 	hostHEAD := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-	args := buildExportContainerArgs("/guest/workspace", hostHEAD, "wanderer", project, "bubble-agent", false, false)
+	args := buildExportContainerArgs("/guest/workspace", "/home/wanderer/bubble", hostHEAD, "wanderer", project, "bubble-agent", false, false)
 
 	indexOf := func(want string) int {
 		for i, a := range args {
@@ -1477,4 +1477,11 @@ func TestExportChanges_RefusesAnUnfinishedCopy(t *testing.T) {
 	}
 
 	require.ErrorContains(t, ExportChanges("sandbox", cfg, "/some/project", ExportOptions{Apply: true}), "did not finish")
+}
+
+func TestExportMountsTheWorkspaceWhereSessionsSeeIt(t *testing.T) {
+	cfg := config.Config{ContainerdUser: "wanderer", MainRepo: "app"}
+	require.Equal(t, "/home/wanderer/bubble/app", exportMountPoint(cfg))
+	cfg.MainRepo = ""
+	require.Equal(t, "/home/wanderer/bubble", exportMountPoint(cfg))
 }

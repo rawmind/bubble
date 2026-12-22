@@ -22,6 +22,8 @@ type Config struct {
 	Presets        []preset.Preset
 	MainRepo       string
 	AddedRepos     []Repo
+	RepoAs         string
+	RepoAdds       []Repo
 }
 
 func BaseDir() (string, error) {

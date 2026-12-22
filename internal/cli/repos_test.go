@@ -151,8 +151,14 @@ func TestResolveReposIgnoresCaseLikeMacOS(t *testing.T) {
 		require.ErrorContains(t, err, "root or home")
 	}
 
-	require.True(t, pathsOverlap("/Users/x/App", "/users/x/app/inner"))
-	require.True(t, samePath("/Users/x/Lib", "/users/X/lib"))
+	if _, statErr := os.Stat(strings.ToLower(lib)); statErr == nil {
+		require.True(t, pathsOverlap(filepath.Join(strings.ToLower(lib), "inner"), lib))
+		require.True(t, samePath(lib, strings.ToLower(lib)))
+	}
+	require.False(t, samePath("/no/such/Lib", "/no/such/lib"), "paths that differ in case are the same folder only when the filesystem says so")
+	require.False(t, pathsOverlap("/no/such/Lib/x", "/no/such/lib"))
+	require.True(t, pathsOverlap("/no/such/lib/x", "/no/such/lib"))
+	require.False(t, pathsOverlap("/no/such/libx", "/no/such/lib"))
 }
 
 func TestResolveReposRefusesPathsItCannotRecordExactly(t *testing.T) {

@@ -38,7 +38,9 @@ Every layer nests inside the previous one:
 - **Your code here** — your project is copied into the sandbox workspace on first entry so
   the agent can read and edit it in place, isolated from the real working tree on your
   host. Inside the sandbox it is at `~/bubble/<name>`, where `<name>` is the host folder's
-  name. The workspace persists across sessions.
+  name, and `$BUBBLE_DIR` points to it. A folder name that is not letters, digits, `.`, `_`
+  and `-`, or starts with `.`, `_` or `-`, is refused: give the project a name once with
+  `--as <name>`, and it is remembered. The workspace persists across sessions.
 
 ### Credentials are VM-native
 

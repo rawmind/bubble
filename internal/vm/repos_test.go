@@ -6,7 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -156,41 +158,104 @@ func TestCopyAddedRepoStartsOverALeftoverMarkerFolder(t *testing.T) {
 
 func TestRenamingTheMainRepoNeedsTheWorkspaceAlone(t *testing.T) {
 	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir()}
-	alone, err := reposNeedWorkspaceAlone("bubble-x", cfg)
-	require.NoError(t, err)
-	require.False(t, alone)
-
 	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app"}))
-	alone, err = reposNeedWorkspaceAlone("bubble-x", cfg)
+	reason, _, err := repoWorkNeeded("bubble-x", cfg)
 	require.NoError(t, err)
-	require.False(t, alone)
+	require.Empty(t, reason)
 
 	cfg.MainRepo = "renamed"
-	alone, err = reposNeedWorkspaceAlone("bubble-x", cfg)
+	reason, _, err = repoWorkNeeded("bubble-x", cfg)
 	require.NoError(t, err)
-	require.True(t, alone)
+	require.Contains(t, reason, "rename")
+}
+
+func TestRefreshReposKeepsWhatAnotherCommandStoredMeanwhile(t *testing.T) {
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir()}
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app"}))
+	stale := cfg
+
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{{Name: "lib", Path: "/src/lib"}}}))
+
+	got, err := refreshRepos(stale)
+	require.NoError(t, err)
+	require.Equal(t, []config.Repo{{Name: "lib", Path: "/src/lib"}}, got.AddedRepos, "a start that read the list before another command added a repo must not drop it")
+
+	stale.RepoAdds = []config.Repo{{Name: "other", Path: "/src/other"}}
+	stale.RepoAs = "main"
+	got, err = refreshRepos(stale)
+	require.NoError(t, err)
+	require.Equal(t, "main", got.MainRepo)
+	require.Equal(t, []config.Repo{{Name: "lib", Path: "/src/lib"}, {Name: "other", Path: "/src/other"}}, got.AddedRepos)
+
+	stale.RepoAdds = []config.Repo{{Name: "LIB", Path: "/src/elsewhere"}}
+	_, err = refreshRepos(stale)
+	require.ErrorContains(t, err, "changed while this command was starting")
+
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app"}))
+	removed := cfg
+	removed.AddedRepos = []config.Repo{{Name: "lib", Path: "/src/lib"}}
+	got, err = refreshRepos(removed)
+	require.NoError(t, err)
+	require.Empty(t, got.AddedRepos, "a repo removed meanwhile must stay removed")
+}
+
+func stubRepoProbe(t *testing.T, state func() addedRepoState) {
+	t.Helper()
+	origProbe := probeAddedRepos
+	t.Cleanup(func() { probeAddedRepos = origProbe })
+	probeAddedRepos = func(_ string, cfg config.Config) (map[string]addedRepoState, error) {
+		states := map[string]addedRepoState{}
+		for _, repo := range cfg.AddedRepos {
+			states[repo.Name] = state()
+		}
+		return states, nil
+	}
 }
 
 func TestJoiningASessionNeverCopiesARepoUnderTheSharedLock(t *testing.T) {
-	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir(),
-		AddedRepos: []config.Repo{{Name: "lib", Path: "/src/lib"}}}
-	origProbe := probeAddedRepos
-	t.Cleanup(func() { probeAddedRepos = origProbe })
-	probes := 0
-	probeAddedRepos = func(string, config.Config) (map[string]addedRepoState, error) {
-		probes++
-		if probes == 1 {
-			return map[string]addedRepoState{"lib": {copied: true, source: "/src/lib"}}, nil
-		}
-		return map[string]addedRepoState{"lib": {copying: true}}, nil
-	}
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir()}
+	lib := config.Repo{Name: "lib", Path: "/src/lib"}
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{lib}}))
+	cfg.AddedRepos = []config.Repo{lib}
+	stubRepoProbe(t, func() addedRepoState { return addedRepoState{copying: true} })
 
 	other, err := openSessionLock(cfg)
 	require.NoError(t, err)
 	defer other.release()
 	require.NoError(t, other.share())
 
-	session, err := joinSessionWithRepos("bubble-x", cfg)
+	session, _, err := joinSessionWithRepos("bubble-x", cfg)
 	require.Nil(t, session)
-	require.EqualError(t, err, repoBusyRefusal, "a copy found only after joining must wait for the workspace to be free, not run next to a live session")
+	require.ErrorContains(t, err, "to itself to finish copying repo lib", "an unfinished copy must wait for the workspace to be free, not run next to a live session")
+}
+
+func TestJoiningASessionWaitsForACopyInProgress(t *testing.T) {
+	origPoll := workspaceLockPoll
+	t.Cleanup(func() { workspaceLockPoll = origPoll })
+	workspaceLockPoll = 10 * time.Millisecond
+
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir()}
+	lib := config.Repo{Name: "lib", Path: "/src/lib"}
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{lib}}))
+	cfg.AddedRepos = []config.Repo{lib}
+	var copied atomic.Bool
+	stubRepoProbe(t, func() addedRepoState {
+		if copied.Load() {
+			return addedRepoState{copied: true, source: "/src/lib"}
+		}
+		return addedRepoState{copying: true}
+	})
+
+	copier, err := acquireExclusiveSession(cfg)
+	require.NoError(t, err)
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		copied.Store(true)
+		copier.release()
+	}()
+
+	session, got, err := joinSessionWithRepos("bubble-x", cfg)
+	require.NoError(t, err, "a plain start must wait for another command's copy, not be refused")
+	defer session.release()
+	require.Equal(t, []config.Repo{lib}, got.AddedRepos)
 }

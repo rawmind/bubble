@@ -61,6 +61,11 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 	}
 	defer session.release()
 
+	cfg, err = refreshRepos(cfg)
+	if err != nil {
+		return err
+	}
+
 	if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 		return err
 	}

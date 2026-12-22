@@ -111,6 +111,12 @@ before exporting again (reset discards unexported sandbox changes).`,
 			return err
 		}
 
+		if repos, hasRepos, err := config.ReadRepos(cfg); err != nil {
+			return err
+		} else if hasRepos {
+			cfg.MainRepo = repos.Main
+		}
+
 		vmName := name
 		if hasBinding && binding.Mode == config.BindingModeShared {
 			vmName = vm.SharedVMName

@@ -59,11 +59,11 @@ the same sandbox.`,
 
 		warnLegacyMount(target.vmName, target.cfg)
 
-		if err := enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag); err != nil {
+		if err := recordSharedBinding(target.cfg); err != nil {
 			return err
 		}
 
-		return recordSharedBinding(target.cfg)
+		return enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag)
 	},
 }
 
@@ -146,7 +146,6 @@ func prepareSandbox() (sandboxTarget, error) {
 	if err := loadRepos(&cfg, cwd, withFlag, asFlag); err != nil {
 		return sandboxTarget{}, err
 	}
-	announceRepos(os.Stderr, cfg)
 
 	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
