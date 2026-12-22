@@ -378,7 +378,7 @@ func stubExportRun(t *testing.T, patch, diag []byte, exportErr error, calls *[][
 			return nil, fmt.Errorf("unexpected runShellExec call: %v", args)
 		}
 	}
-	runExportContainer = func(name string, args ...string) ([]byte, []byte, error) {
+	runExportContainer = func(name string, _ []byte, args ...string) ([]byte, []byte, error) {
 		*calls = append(*calls, append([]string{}, args...))
 		return patch, diag, exportErr
 	}
@@ -1066,10 +1066,16 @@ func TestApplyAtomicRefuse_NothingPartialLands(t *testing.T) {
 
 func runExportScript(t *testing.T, dir, hostHEAD string) (string, string) {
 	t.Helper()
+	return runExportScriptWithHidden(t, dir, hostHEAD, "")
+}
+
+func runExportScriptWithHidden(t *testing.T, dir, hostHEAD, hidden string) (string, string) {
+	t.Helper()
 	args := buildExportContainerArgs("/guest/workspace", "/work", hostHEAD, "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false)
 	cmd := exec.Command("sh", "-c", args[len(args)-1])
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "HOST_HEAD="+hostHEAD, "NO_UNTRACKED=", "DRY_RUN=")
+	cmd.Stdin = strings.NewReader(hidden)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	require.NoError(t, cmd.Run(), stderr.String())
@@ -1513,7 +1519,7 @@ func TestExportChanges_RefusesAnUnfinishedCopy(t *testing.T) {
 	var calls [][]string
 	stubExportRun(t, nil, nil, nil, &calls)
 	stubUnfinishedCopy(t, true)
-	runExportContainer = func(string, ...string) ([]byte, []byte, error) {
+	runExportContainer = func(string, []byte, ...string) ([]byte, []byte, error) {
 		t.Fatal("a partial workspace would export every missing file as a deletion")
 		return nil, nil, nil
 	}

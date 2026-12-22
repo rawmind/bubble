@@ -95,6 +95,15 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"trap 'rm -f \"$EXPORT_INDEX\"' EXIT\n" +
 		"REAL_INDEX=$(git rev-parse --git-path index)\n" +
 		"if [ -f \"$REAL_INDEX\" ]; then cp \"$REAL_INDEX\" \"$EXPORT_INDEX\"; else rm -f \"$EXPORT_INDEX\"; fi\n" +
+		"HIDDEN_LIST=$(mktemp \"$(git rev-parse --absolute-git-dir)/bubble-export-hidden.XXXXXX\")\n" +
+		"trap 'rm -f \"$EXPORT_INDEX\" \"$HIDDEN_LIST\"' EXIT\n" +
+		"cat >\"$HIDDEN_LIST\"\n" +
+		"if [ -s \"$HIDDEN_LIST\" ] && [ -f \"$EXPORT_INDEX\" ]; then\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git -c core.quotePath=false ls-files |\n" +
+		"    awk 'NR==FNR{h[$0]=1;next} ($0 in h)' \"$HIDDEN_LIST\" - |\n" +
+		"    while IFS= read -r p; do [ -e \"$p\" ] || [ -L \"$p\" ] || printf '%s\\n' \"$p\"; done |\n" +
+		"    GIT_INDEX_FILE=\"$EXPORT_INDEX\" git update-index --skip-worktree --stdin\n" +
+		"fi\n" +
 		"if [ -z \"$NO_UNTRACKED\" ]; then\n" +
 		"  git ls-files -z --others --exclude-standard | GIT_INDEX_FILE=\"$EXPORT_INDEX\" xargs -0 -r git add -N\n" +
 		"fi\n" +
@@ -108,7 +117,7 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"git ls-files --others --exclude-standard >&2\n"
 
 	return []string{
-		"sudo", "nerdctl", "run", "--rm",
+		"sudo", "nerdctl", "run", "--rm", "-i",
 		"--runtime", sandboxRuntime,
 		"--security-opt=" + sandboxSecurityOpt,
 		"--user", runUser,
@@ -143,10 +152,11 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
-var runExportContainer = func(name string, args ...string) ([]byte, []byte, error) {
+var runExportContainer = func(name string, stdin []byte, args ...string) ([]byte, []byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
 	cmd := boundedCommand(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
+	cmd.Stdin = bytes.NewReader(stdin)
 	patch := &cappedBuffer{limit: maxPatchBytes}
 	var diag bytes.Buffer
 	cmd.Stdout = patch
@@ -440,7 +450,11 @@ func refuseUnfinishedExportTargets(vmName string, cfg config.Config, targets []e
 }
 
 func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOptions, multi bool) (exportResult, error) {
-	patch, out, err := runExportContainer(vmName, buildExportContainerArgs(t.vmPath, t.mountPoint, t.hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
+	hidden, err := hiddenTrackedPaths(t.hostDir)
+	if err != nil {
+		return exportResult{}, err
+	}
+	patch, out, err := runExportContainer(vmName, hidden, buildExportContainerArgs(t.vmPath, t.mountPoint, t.hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
 	out = readout.Console(out)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "bubble: error:") {

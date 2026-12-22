@@ -211,7 +211,7 @@ func stubUnexportedCheckVM(t *testing.T, home string, s *unexportedCheckStub) {
 	})
 	runHostGitRevParse = func(string) ([]byte, error) { return []byte(strings.Repeat("a", 40) + "\n"), nil }
 	runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte(home + "\n"), nil, nil }
-	runExportContainer = func(_ string, args ...string) ([]byte, []byte, error) {
+	runExportContainer = func(_ string, _ []byte, args ...string) ([]byte, []byte, error) {
 		s.calls = append(s.calls, args)
 		return []byte(s.patch), []byte(s.diag), s.exportErr
 	}
@@ -318,7 +318,7 @@ func stubMultiExport(t *testing.T, s *multiExportStub) {
 		}
 		return nil, fmt.Errorf("unexpected VM command %q", args)
 	}
-	runExportContainer = func(_ string, args ...string) ([]byte, []byte, error) {
+	runExportContainer = func(_ string, _ []byte, args ...string) ([]byte, []byte, error) {
 		mount := ""
 		for i, a := range args {
 			if a == "-v" {

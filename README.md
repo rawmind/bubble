@@ -215,7 +215,9 @@ The patch file is written by bubble on the host with mode `0600` (the output dir
 is `0700`), and `--apply` applies exactly the bytes that were exported. A renamed or
 copied file appears as a deletion and a new file. bubble refuses a patch that still
 holds a copy or rename, because `git apply` would read the source of such a copy from
-the host, even from outside the repo; nothing is written then. The export also leaves
+the host, even from outside the repo; nothing is written then. A tracked file that `.bubbleignore`
+keeps out of the sandbox is not in the patch either, so `--apply` never deletes it on
+the host; a file the agent writes at such a path is exported as usual. The export also leaves
 the sandbox repo's staged changes as they were. VMs created by
 this version mount no bubble output directory, so the sandbox cannot write there.
 

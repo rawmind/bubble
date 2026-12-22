@@ -239,10 +239,14 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 		return err
 	}
 	dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
+	hidden, err := hiddenTrackedPaths(repo.Path)
+	if err != nil {
+		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(err.Error())), remedy)
+	}
 	var patch, out []byte
 	err = withWorkspaceLock(cfg, func() error {
 		var runErr error
-		patch, out, runErr = runExportContainer(vmName, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, false)...)
+		patch, out, runErr = runExportContainer(vmName, hidden, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, false)...)
 		return runErr
 	})
 	if err != nil {

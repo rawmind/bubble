@@ -96,6 +96,12 @@ All notable changes to bubble are documented here. The format follows
   `bubble export -o <file>` (outside bubble's output directory). Export leaves out files git
   ignores and volume data; back up any you need.
 
+### Fixed
+
+- `bubble export` no longer treats a tracked file that `.bubbleignore` keeps out of the
+  sandbox as deleted. Before, the patch deleted it, and `bubble export --apply` removed it
+  from the host working tree.
+
 ### Security
 
 - `bubble export` refuses a patch that copies or renames a file, and diffs with
