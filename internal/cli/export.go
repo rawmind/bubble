@@ -56,8 +56,11 @@ When the workspace has writable added repos (--with <path>:rw), each writable
 repo, the main one included, is exported on its own, relative to its own host
 commit, and written as <name>.patch in the output folder ("/" in a name becomes
 "+"). If any repo's host commit no longer fits, nothing is written. --apply
-checks every patch before it changes any host repo. -o and --stdout then need
---repo <name>, which exports only that repo. Read-only repos are never exported.
+checks every patch before it changes any host repo; with --merge it does not,
+and applies each patch in turn. -o and --stdout then need --repo <name>, which
+exports only that repo and leaves the other repos' patches as they were.
+Read-only repos are never exported. A full export removes the patches bubble
+wrote earlier for these repos, so the folder only holds this export's patches.
 
 This command requires an existing sandbox — if none exists yet, run
 "bubble shell" first. It also requires the host's "git rev-parse HEAD" to

@@ -501,7 +501,15 @@ exported.
 - `bubble export --apply` applies each patch to its repo's host folder, as stored in the
   repo list. It checks every patch first, and changes no host repo if any of them does
   not apply. If a later step still fails, it says which repos were changed. With `--merge`
-  there is no check first, and each patch is applied in turn.
+  there is no check first, and each patch is applied in turn; the repo where it stops may
+  hold conflict markers.
+- A full export removes the patches bubble wrote earlier for this workspace's repos, so
+  the folder holds only this export's patches. `--repo` replaces only that repo's patch,
+  and says when older patches of other repos are still there.
+- Making a writable repo read-only, or removing it, is refused while its copy differs
+  from the host commit, even after `--apply`, because the changes are not yet in that
+  commit. Once they are on the host, `bubble reset --repo <name>` copies the repo in
+  again from there, and `bubble repo rm --force <name>` removes it.
 - `-o` and `--stdout` take one patch, so they need `--repo <name>` when there is more than
   one writable repo.
 - The `bubble-handoff` skill reviews one patch only, so it refuses a workspace with a

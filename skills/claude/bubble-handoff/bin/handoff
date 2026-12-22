@@ -414,7 +414,7 @@ single_writable_check() {
   local list writable
   list=$("$B" repo ls 2>/dev/null) || die "could not list the repos of this workspace with \`bubble repo ls\`"
   writable=$(printf '%s\n' "$list" | awk -F'\t' '$2 == "writable" { print $1 }' | LC_ALL=C tr -c 'A-Za-z0-9._/~+\n-' '?' | paste -sd, - | sed 's/,/, /g')
-  [ -z "$writable" ] || die "this workspace has writable added repos ($writable), and handoff reviews and applies one patch only; ask the user to make them read-only with \`bubble shell --with <path>:ro\` or to export them first, then retry"
+  [ -z "$writable" ] || die "this workspace has writable added repos ($writable), and handoff reviews and applies one patch only; ask the user to make them read-only with \`bubble shell --with <path>:ro\` (bubble says how to keep their changes first), then retry"
 }
 
 cmd_preflight() {

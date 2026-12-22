@@ -317,10 +317,9 @@ func TestExportWritesOnePatchPerWritableRepo(t *testing.T) {
 	require.Equal(t, "diff lib\n", read("lib.patch"))
 	require.Equal(t, "", read("libs+b.patch"))
 	require.Equal(t, "keep", read("notes.txt"))
-	for _, stale := range []string{"changes.patch", "gone.patch"} {
-		_, err := os.Stat(filepath.Join(cfg.OutputDir(), stale))
-		require.True(t, os.IsNotExist(err), "a patch from an earlier export must not be mistaken for this one: %s", stale)
-	}
+	_, err := os.Stat(cfg.PatchFilePath())
+	require.True(t, os.IsNotExist(err), "a patch from an earlier export must not be mistaken for this one")
+	require.Equal(t, "old", read("gone.patch"), "a patch file bubble did not name must be left alone")
 	out := buf.String()
 	require.Contains(t, out, "app: 1 file changed (app.patch)")
 	require.Contains(t, out, "lib: 2 files changed (lib.patch)")
@@ -371,6 +370,11 @@ func TestExportOfOneRepo(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "app from before", string(data), "exporting one repo must leave the other repos' patches alone")
 
+	require.NoError(t, os.WriteFile(cfg.RepoPatchFilePath("lib"), []byte("old lib"), 0o600))
+	var buf strings.Builder
+	require.NoError(t, ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Repo: "libs/b", InfoWriter: &buf}))
+	require.Contains(t, buf.String(), "still holds patches from an earlier export: app.patch, lib.patch")
+
 	err = ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Repo: "c"})
 	require.ErrorContains(t, err, "repo c is read-only, so it is never exported")
 	err = ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Repo: "nope"})
@@ -417,6 +421,27 @@ func TestExportApplyNamesWhatChangedWhenALaterStepFails(t *testing.T) {
 		{target: exportTarget{name: "c", hostDir: "/src/c"}, patch: []byte("c")},
 	}, false)
 	require.ErrorContains(t, err, "applying the patch of repo lib")
-	require.ErrorContains(t, err, "changed on the host so far: app; not applied: c")
+	require.ErrorContains(t, err, "failed, and it was not changed")
+	require.ErrorContains(t, err, "changed on the host before it: app; not applied: c")
 	require.Equal(t, 2, calls)
+}
+
+func TestExportApplyOfAnUnchangedRepoAppliesNothing(t *testing.T) {
+	cfg := multiExportConfig(t)
+	s := &multiExportStub{}
+	stubMultiExport(t, s)
+	var buf strings.Builder
+	require.NoError(t, ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Repo: "lib", Apply: true, InfoWriter: &buf}))
+	require.Contains(t, buf.String(), "nothing was applied")
+	require.Empty(t, s.checked)
+	require.Empty(t, s.applied)
+}
+
+func TestExportApplyWithMergeSaysTheFailedRepoMayBeChanged(t *testing.T) {
+	restoreExportChangesVars(t)
+	runHostGitApply = func(dir string, patch []byte, args ...string) ([]byte, error) {
+		return []byte("error: conflict"), errors.New("exit status 1")
+	}
+	err := applyPatchesToHost([]exportResult{{target: exportTarget{name: "app", hostDir: "/src/app"}, patch: []byte("a")}}, true)
+	require.ErrorContains(t, err, "may now hold conflict markers")
 }

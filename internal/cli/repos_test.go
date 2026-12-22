@@ -237,3 +237,16 @@ func TestResolveReposModes(t *testing.T) {
 	require.True(t, requested[1].SetMode)
 	require.Equal(t, repos.Added[0].Writable, true, "resolving must not change the stored list in place")
 }
+
+func TestStatusNamesOnePatchPerWritableRepo(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfg, err := config.New("bubble-app-0000000000000000")
+	require.NoError(t, err)
+	require.Nil(t, statusPatchFiles(cfg))
+
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{{Name: "c", Path: "/src/c"}}}))
+	require.Nil(t, statusPatchFiles(cfg), "with only the main repo writable, export still writes changes.patch")
+
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{{Name: "libs/b", Path: "/src/b", Writable: true}, {Name: "c", Path: "/src/c"}}}))
+	require.Equal(t, []string{cfg.RepoPatchFilePath("app"), filepath.Join(cfg.OutputDir(), "libs+b.patch")}, statusPatchFiles(cfg))
+}

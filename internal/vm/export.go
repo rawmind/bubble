@@ -393,6 +393,8 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 				written = append(written, opts.Output)
 			}
 			removeStalePatches(cfg, written)
+		} else {
+			noteOtherPatches(cfg, results[0].target.defaultPath, infoW)
 		}
 		return nil
 	}
@@ -444,12 +446,12 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 					t.hostHEAD, strings.TrimSpace(string(out)),
 				)
 			}
-			reset := "bubble reset"
-			if t.added {
-				reset = "bubble reset --repo " + t.name
+			reset := "run `bubble reset --repo " + t.name + "` to copy it in again (WARNING: that discards its changes made only inside the sandbox)"
+			if !t.added {
+				reset = "run `bubble reset` to copy it in again (WARNING: that copies every repo in again and discards the unexported changes in all of them, so export the other repos first)"
 			}
 			return exportResult{}, fmt.Errorf(
-				"bubble: error: repo %s: its sandbox HEAD has diverged from its host HEAD (%s) in %s — either that host repo has moved on since it was copied in, or the sandbox's own history was rewritten by a rebase or an amend. Nothing was written. Check out the matching commit in that host repo and retry, export the other repos with `bubble export --repo <name>`, or run `%s` to copy it in again (WARNING: that discards its changes made only inside the sandbox): %s",
+				"bubble: error: repo %s: its sandbox HEAD has diverged from its host HEAD (%s) in %s — either that host repo has moved on since it was copied in, or the sandbox's own history was rewritten by a rebase or an amend. Nothing was written. Check out the matching commit in that host repo and retry, export the other repos with `bubble export --repo <name>`, or %s: %s",
 				t.name, t.hostHEAD, readout.Inline(t.hostDir), reset, strings.TrimSpace(string(out)),
 			)
 		}
@@ -496,6 +498,10 @@ func writeSingleExport(cfg config.Config, r exportResult, opts ExportOptions, in
 	}
 
 	if opts.Apply {
+		if empty {
+			fmt.Fprintf(infoW, "bubble: info: no changes%s found to export — nothing was applied\n", of)
+			return nil
+		}
 		if err := applyPatchToHost(r.target.hostDir, patch, opts.Merge); err != nil {
 			return err
 		}
@@ -603,8 +609,12 @@ func applyPatchesToHost(results []exportResult, merge bool) error {
 			for _, left := range pending[i+1:] {
 				rest = append(rest, left.target.name)
 			}
-			return fmt.Errorf("bubble: error: applying the patch of repo %s to %s failed: %s\nbubble: changed on the host so far: %s; not applied: %s. Each patch is also in the export folder, to apply by hand",
-				r.target.name, readout.Inline(r.target.hostDir), strings.TrimSpace(string(out)), listOrNone(applied), listOrNone(rest))
+			failed := "it was not changed"
+			if merge {
+				failed = "it may now hold conflict markers or partly applied changes"
+			}
+			return fmt.Errorf("bubble: error: applying the patch of repo %s to %s failed, and %s: %s\nbubble: changed on the host before it: %s; not applied: %s. Each patch is also in the export folder, to apply by hand",
+				r.target.name, readout.Inline(r.target.hostDir), failed, strings.TrimSpace(string(out)), listOrNone(applied), listOrNone(rest))
 		}
 		applied = append(applied, r.target.name)
 	}
@@ -618,16 +628,38 @@ func listOrNone(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-func removeStalePatches(cfg config.Config, keep []string) {
-	entries, err := os.ReadDir(cfg.OutputDir())
-	if err != nil {
-		return
+func bubblePatchPaths(cfg config.Config) []string {
+	paths := []string{cfg.PatchFilePath()}
+	if cfg.MainRepo != "" {
+		paths = append(paths, cfg.RepoPatchFilePath(cfg.MainRepo))
 	}
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".patch") || strings.HasPrefix(entry.Name(), ".") {
+	for _, repo := range cfg.AddedRepos {
+		paths = append(paths, cfg.RepoPatchFilePath(repo.Name))
+	}
+	return paths
+}
+
+func noteOtherPatches(cfg config.Config, written string, w io.Writer) {
+	var others []string
+	for _, path := range bubblePatchPaths(cfg) {
+		if path == written {
 			continue
 		}
-		path := filepath.Join(cfg.OutputDir(), entry.Name())
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			others = append(others, filepath.Base(path))
+		}
+	}
+	if len(others) > 0 {
+		fmt.Fprintf(w, "bubble: note: the export folder still holds patches from an earlier export: %s\n", strings.Join(others, ", "))
+	}
+}
+
+func removeStalePatches(cfg config.Config, keep []string) {
+	for _, path := range bubblePatchPaths(cfg) {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
 		kept := false
 		for _, k := range keep {
 			if path == filepath.Clean(k) || sameFile(k, path) {

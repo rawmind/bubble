@@ -202,7 +202,11 @@ a read-only tail of the VM console and this project's container logs.`,
 		fmt.Fprintf(w, "Disk:\t%s\n", orUnknown(inst.Disk))
 		fmt.Fprintf(w, "Sandbox dir:\t%s\n", cfg.SandboxDir)
 		fmt.Fprintf(w, "Output/export dir:\t%s\n", cfg.OutputDir())
-		fmt.Fprintf(w, "Patch file:\t%s\n", cfg.PatchFilePath())
+		if patches := statusPatchFiles(cfg); len(patches) > 0 {
+			fmt.Fprintf(w, "Patch files:\t%s\n", strings.Join(patches, ", "))
+		} else {
+			fmt.Fprintf(w, "Patch file:\t%s\n", cfg.PatchFilePath())
+		}
 		fmt.Fprintf(w, "Log file:\t%s\n", cfg.LogFilePath())
 		fmt.Fprintf(w, "Image marker:\t%s\n", cfg.ImageBuiltMarkerPath())
 		w.Flush()
@@ -286,4 +290,22 @@ func orUnknown(s string) string {
 		return statusUnknown
 	}
 	return s
+}
+
+func statusPatchFiles(cfg config.Config) []string {
+	repos, has, err := config.ReadRepos(cfg)
+	if err != nil || !has {
+		return nil
+	}
+	withRepos := cfg
+	withRepos.MainRepo, withRepos.AddedRepos = repos.Main, repos.Added
+	names := withRepos.WritableRepos()
+	if len(names) < 2 {
+		return nil
+	}
+	var paths []string
+	for _, name := range names {
+		paths = append(paths, withRepos.RepoPatchFilePath(name))
+	}
+	return paths
 }

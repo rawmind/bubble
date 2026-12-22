@@ -207,7 +207,7 @@ func checkRepoModeChanges(vmName string, cfg config.Config) error {
 		if repo.Writable {
 			continue
 		}
-		if err := refuseUnexportedRepoChanges(vmName, cfg, repo, fmt.Sprintf("bubble: error: refusing to make repo %s read-only, because its copy in the sandbox has changes that are not on the host", repo.Name), fmt.Sprintf("export them with `bubble export --repo %s` and apply them on the host, or drop them with `bubble reset --repo %s`, then re-run", repo.Name, repo.Name)); err != nil {
+		if err := refuseUnexportedRepoChanges(vmName, cfg, repo, fmt.Sprintf("bubble: error: refusing to make repo %s read-only, because its copy in the sandbox has changes that are not on the host", repo.Name), fmt.Sprintf("to keep them, apply them on the host with `bubble export --repo %s --apply` (and commit them there if you like); then, or to drop them, run `bubble reset --repo %s`, which copies the repo in again from the host, and re-run", repo.Name, repo.Name)); err != nil {
 			return err
 		}
 	}
@@ -599,7 +599,7 @@ func RemoveRepo(vmName string, cfg config.Config, name string, vmExists, force b
 			if err := ensureShellImage(vmName, cfg); err != nil {
 				return err
 			}
-			if err := refuseUnexportedRepoChanges(vmName, cfg, removed, fmt.Sprintf("bubble: error: refusing to remove repo %s, because its copy in the sandbox has changes that are not on the host", name), fmt.Sprintf("export them with `bubble export --repo %s` and apply them on the host first, or run `bubble repo rm --force %s` to drop them", name, name)); err != nil {
+			if err := refuseUnexportedRepoChanges(vmName, cfg, removed, fmt.Sprintf("bubble: error: refusing to remove repo %s, because its copy in the sandbox has changes that are not on the host", name), fmt.Sprintf("to keep them, apply them on the host with `bubble export --repo %s --apply` first; then, or to drop them, run `bubble repo rm --force %s`", name, name)); err != nil {
 				return err
 			}
 		}
