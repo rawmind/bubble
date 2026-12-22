@@ -98,9 +98,11 @@ All notable changes to bubble are documented here. The format follows
 
 ### Fixed
 
-- `bubble export` no longer treats a tracked file that `.bubbleignore` keeps out of the
-  sandbox as deleted. Before, the patch deleted it, and `bubble export --apply` removed it
-  from the host working tree.
+- `bubble export` no longer treats a tracked file that `.bubbleignore` kept out of the
+  sandbox as deleted, even when the agent commits its deletion. Before, the patch deleted
+  it, and `bubble export --apply` removed it from the host working tree. The copy records
+  which files it left out, so a later change to `.bubbleignore` does not change what an
+  export leaves out.
 
 ### Security
 

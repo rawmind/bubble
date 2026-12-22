@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"bubble/internal/config"
@@ -22,6 +23,8 @@ var hostHEADPattern = regexp.MustCompile("^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 const headMismatchMarker = "bubble-export: HOST_HEAD_MISMATCH"
 
 const untrackedMarker = "bubble-export: UNTRACKED"
+
+const hiddenMarker = "bubble-export: HIDDEN"
 const exportLabelKey = "bubble.export"
 const defaultOutputDirPerm = 0o700
 const patchFilePerm = 0o600
@@ -95,14 +98,22 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"trap 'rm -f \"$EXPORT_INDEX\"' EXIT\n" +
 		"REAL_INDEX=$(git rev-parse --git-path index)\n" +
 		"if [ -f \"$REAL_INDEX\" ]; then cp \"$REAL_INDEX\" \"$EXPORT_INDEX\"; else rm -f \"$EXPORT_INDEX\"; fi\n" +
-		"HIDDEN_LIST=$(mktemp \"$(git rev-parse --absolute-git-dir)/bubble-export-hidden.XXXXXX\")\n" +
-		"trap 'rm -f \"$EXPORT_INDEX\" \"$HIDDEN_LIST\"' EXIT\n" +
+		"GITDIR=$(git rev-parse --absolute-git-dir)\n" +
+		"HIDDEN_LIST=$(mktemp \"$GITDIR/bubble-export-hidden.XXXXXX\")\n" +
+		"HIDDEN_MISSING=$(mktemp \"$GITDIR/bubble-export-missing.XXXXXX\")\n" +
+		"HIDDEN_ENTRIES=$(mktemp \"$GITDIR/bubble-export-entries.XXXXXX\")\n" +
+		"HIDDEN_KEPT=$(mktemp \"$GITDIR/bubble-export-kept.XXXXXX\")\n" +
+		"trap 'rm -f \"$EXPORT_INDEX\" \"$HIDDEN_LIST\" \"$HIDDEN_MISSING\" \"$HIDDEN_ENTRIES\" \"$HIDDEN_KEPT\"' EXIT\n" +
 		"cat >\"$HIDDEN_LIST\"\n" +
 		"if [ -s \"$HIDDEN_LIST\" ] && [ -f \"$EXPORT_INDEX\" ]; then\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git -c core.quotePath=false ls-files |\n" +
-		"    awk 'NR==FNR{h[$0]=1;next} ($0 in h)' \"$HIDDEN_LIST\" - |\n" +
-		"    while IFS= read -r p; do [ -e \"$p\" ] || [ -L \"$p\" ] || printf '%s\\n' \"$p\"; done |\n" +
-		"    GIT_INDEX_FILE=\"$EXPORT_INDEX\" git update-index --skip-worktree --stdin\n" +
+		"  xargs -0 -r sh -c 'for p; do [ -e \"$p\" ] || [ -L \"$p\" ] || printf \"%s\\0\" \"$p\"; done' sh <\"$HIDDEN_LIST\" >\"$HIDDEN_MISSING\"\n" +
+		"  if [ -s \"$HIDDEN_MISSING\" ]; then\n" +
+		"    GIT_INDEX_FILE=\"$EXPORT_INDEX\" git update-index -z --force-remove --stdin <\"$HIDDEN_MISSING\"\n" +
+		"    xargs -0 -r env GIT_LITERAL_PATHSPECS=1 git ls-tree -z \"$HOST_HEAD\" -- <\"$HIDDEN_MISSING\" >\"$HIDDEN_ENTRIES\"\n" +
+		"    GIT_INDEX_FILE=\"$EXPORT_INDEX\" git update-index -z --index-info <\"$HIDDEN_ENTRIES\"\n" +
+		"    xargs -0 -r env GIT_LITERAL_PATHSPECS=1 git ls-tree -z --name-only \"$HOST_HEAD\" -- <\"$HIDDEN_MISSING\" >\"$HIDDEN_KEPT\"\n" +
+		"    GIT_INDEX_FILE=\"$EXPORT_INDEX\" git update-index -z --skip-worktree --stdin <\"$HIDDEN_KEPT\"\n" +
+		"  fi\n" +
 		"fi\n" +
 		"if [ -z \"$NO_UNTRACKED\" ]; then\n" +
 		"  git ls-files -z --others --exclude-standard | GIT_INDEX_FILE=\"$EXPORT_INDEX\" xargs -0 -r git add -N\n" +
@@ -114,7 +125,8 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --shortstat \"$HOST_HEAD\" >&2\n" +
 		"fi\n" +
 		"echo \"" + untrackedMarker + "\" >&2\n" +
-		"git ls-files --others --exclude-standard >&2\n"
+		"git ls-files --others --exclude-standard >&2\n" +
+		"echo \"" + hiddenMarker + " $(tr -cd '\\000' <\"$HIDDEN_KEPT\" | wc -c)\" >&2\n"
 
 	return []string{
 		"sudo", "nerdctl", "run", "--rm", "-i",
@@ -450,7 +462,11 @@ func refuseUnfinishedExportTargets(vmName string, cfg config.Config, targets []e
 }
 
 func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOptions, multi bool) (exportResult, error) {
-	hidden, err := hiddenTrackedPaths(t.hostDir)
+	addedName := ""
+	if t.added {
+		addedName = t.name
+	}
+	hidden, err := recordedHiddenPaths(cfg, addedName, t.hostDir)
 	if err != nil {
 		return exportResult{}, err
 	}
@@ -496,6 +512,13 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 			of = " of repo " + t.name
 		}
 		return exportResult{}, fmt.Errorf("bubble: error: the patch%s from the sandbox %v, which an export never does — git apply would read that file from the host, so nothing was written", of, err)
+	}
+	if kept := parseHiddenKept(string(out)); kept > 0 {
+		of := ""
+		if multi {
+			of = " of repo " + t.name
+		}
+		fmt.Fprintf(os.Stderr, "bubble: info: %d tracked file(s)%s that .bubbleignore keeps out of the sandbox are not in the patch, so they stay as they are on the host\n", kept, of)
 	}
 	if opts.NoUntracked && len(untracked) > 0 {
 		where := ""
@@ -778,7 +801,22 @@ func writePatchToOutput(defaultPath, destPath string, data []byte) error {
 	return nil
 }
 
+func parseHiddenKept(raw string) int {
+	idx := strings.LastIndex(raw, "\n"+hiddenMarker+" ")
+	if idx < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(raw[idx+len(hiddenMarker)+2:]))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
 func parseExportSummary(raw string) (statSegment, untrackedSegment string) {
+	if idx := strings.LastIndex(raw, "\n"+hiddenMarker+" "); idx >= 0 {
+		raw = raw[:idx+1]
+	}
 	if idx := strings.Index(raw, untrackedMarker); idx >= 0 {
 		return raw[:idx], raw[idx+len(untrackedMarker):]
 	}

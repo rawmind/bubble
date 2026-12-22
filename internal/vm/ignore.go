@@ -2,12 +2,14 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"bubble/internal/config"
 	"bubble/internal/readout"
 )
 
@@ -53,27 +55,55 @@ func readBubbleIgnore(projectDir string) (IgnoreMatcher, error) {
 	return ignores, nil
 }
 
-var runHostGitLsFiles = func(dir string) ([]byte, error) {
-	return exec.Command("git", "-C", dir, "ls-files", "-z").Output()
+var runHostGitTracked = func(dir string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
+	defer cancel()
+	if err := boundedCommand(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree").Run(); err != nil {
+		return nil, nil
+	}
+	index, err := boundedCommand(ctx, "git", "-C", dir, "ls-files", "-z").Output()
+	if err != nil {
+		return nil, explainTimeout(ctx, defaultSubprocessTimeout, err)
+	}
+	head, err := boundedCommand(ctx, "git", "-C", dir, "ls-tree", "-r", "-z", "--name-only", "HEAD").Output()
+	if err != nil {
+		head = nil
+	}
+	return append(index, head...), nil
 }
 
 var runRsyncList = func(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
-	cmd := boundedCommand(ctx, "rsync", args...)
-	out, err := cmd.Output()
+	out, err := boundedCommand(ctx, "rsync", args...).Output()
 	return out, explainTimeout(ctx, defaultSubprocessTimeout, err)
 }
 
-func hiddenTrackedPaths(dir string) ([]byte, error) {
-	matcher, err := readBubbleIgnore(dir)
-	if err != nil {
-		return nil, err
+func unescapeRsyncName(name string) string {
+	if !strings.Contains(name, "\\#") {
+		return name
 	}
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		if name[i] == '\\' && i+4 < len(name) && name[i+1] == '#' && isOctal(name[i+2]) && isOctal(name[i+3]) && isOctal(name[i+4]) {
+			b.WriteByte((name[i+2]-'0')<<6 | (name[i+3]-'0')<<3 | (name[i+4] - '0'))
+			i += 4
+			continue
+		}
+		b.WriteByte(name[i])
+	}
+	return b.String()
+}
+
+func isOctal(c byte) bool {
+	return c >= '0' && c <= '7'
+}
+
+func hiddenTrackedPaths(dir string, matcher IgnoreMatcher) ([]byte, error) {
 	if len(matcher.excludes) == 0 {
 		return nil, nil
 	}
-	tracked, err := runHostGitLsFiles(dir)
+	tracked, err := runHostGitTracked(dir)
 	if err != nil {
 		return nil, fmt.Errorf("bubble: error: could not list the tracked files of %s: %v", readout.Inline(dir), err)
 	}
@@ -85,21 +115,57 @@ func hiddenTrackedPaths(dir string) ([]byte, error) {
 	args := append([]string{"-a", "-n", "--out-format=%n"}, matcher.toRsyncArgs()...)
 	listed, err := runRsyncList(append(args, dir+"/", empty+"/")...)
 	if err != nil {
-		return nil, fmt.Errorf("bubble: error: could not work out which files .bubbleignore keeps out of %s: %v", readout.Inline(dir), err)
+		detail := err.Error()
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
+			detail = lastLine(string(exitErr.Stderr))
+		}
+		return nil, fmt.Errorf("bubble: error: could not work out which files .bubbleignore keeps out of %s: %s", readout.Inline(dir), readout.Inline(detail))
 	}
 	copied := map[string]bool{}
 	for _, line := range strings.Split(string(listed), "\n") {
-		copied[strings.TrimSuffix(line, "/")] = true
+		copied[strings.TrimSuffix(unescapeRsyncName(line), "/")] = true
 	}
-	var hidden []string
+	seen := map[string]bool{}
+	var hidden []byte
 	for _, name := range strings.Split(string(tracked), "\x00") {
-		if name == "" || strings.Contains(name, "\n") || copied[name] {
+		if name == "" || seen[name] || strings.Contains(name, "\n") || copied[name] {
 			continue
 		}
-		hidden = append(hidden, name)
+		seen[name] = true
+		hidden = append(append(hidden, name...), 0)
 	}
-	if len(hidden) == 0 {
-		return nil, nil
+	return hidden, nil
+}
+
+func hiddenListPath(cfg config.Config, addedName string) string {
+	name := "main"
+	if addedName != "" {
+		name = "repo-" + strings.TrimSuffix(config.PatchFileName(addedName), ".patch")
 	}
-	return []byte(strings.Join(hidden, "\n") + "\n"), nil
+	return filepath.Join(cfg.SandboxDir, "hidden", name+".list")
+}
+
+func recordedHiddenPaths(cfg config.Config, addedName, dir string) ([]byte, error) {
+	data, err := os.ReadFile(hiddenListPath(cfg, addedName))
+	if err == nil {
+		return data, nil
+	}
+	if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("bubble: error: could not read the list of files .bubbleignore kept out of the sandbox: %w", err)
+	}
+	matcher, err := readBubbleIgnore(dir)
+	if err != nil {
+		return nil, err
+	}
+	return hiddenTrackedPaths(dir, matcher)
+}
+
+func writeHiddenList(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("bubble: error: could not record the files .bubbleignore keeps out of the sandbox: %w", err)
+	}
+	if err := writePatchFile(path, data); err != nil {
+		return fmt.Errorf("bubble: error: could not record the files .bubbleignore keeps out of the sandbox: %w", err)
+	}
+	return nil
 }

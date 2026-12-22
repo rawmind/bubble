@@ -38,17 +38,24 @@ func TestIntegration_ExportKeepsTrackedFilesHiddenByBubbleignore(t *testing.T) {
 		_ = os.RemoveAll(cfg.SandboxDir)
 	})
 
-	stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "test -e config/local.json && echo VISIBLE; echo work > agent.txt")
+	stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c",
+		"test -e config/local.json && echo VISIBLE; echo work > agent.txt && git add -A && git -c user.email=agent@example.com -c user.name=agent commit -q -m agent && echo COMMITTED")
 	require.Equal(t, 0, code, "stderr: %s", stderr)
 	require.NotContains(t, stdout, "VISIBLE", ".bubbleignore must keep the file out of the sandbox")
+	require.Contains(t, stdout, "COMMITTED", "the agent commits the missing file as deleted")
+
+	require.NoError(t, os.WriteFile(filepath.Join(proj, ".bubbleignore"), []byte("README-scratch.txt\n"), 0o644))
 
 	out, err = runBubble(t, bin, proj, "export")
 	require.NoError(t, err, out)
+	require.Contains(t, out, "1 tracked file(s) that .bubbleignore keeps out of the sandbox are not in the patch")
 	patch, err := os.ReadFile(cfg.PatchFilePath())
 	require.NoError(t, err, out)
 	t.Logf("patch:\n%s", patch)
 	require.Contains(t, string(patch), "agent.txt")
 	require.NotContains(t, string(patch), "config/local.json", "a file the sandbox never had must not be exported as deleted")
+
+	require.NotContains(t, string(patch), "README-scratch.txt", "the export follows what the copy left out, not the changed .bubbleignore")
 
 	out, err = runBubble(t, bin, proj, "export", "--apply")
 	require.NoError(t, err, out)

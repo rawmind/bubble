@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"reflect"
 	"strings"
 
@@ -239,7 +240,7 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 		return err
 	}
 	dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
-	hidden, err := hiddenTrackedPaths(repo.Path)
+	hidden, err := recordedHiddenPaths(cfg, repo.Name, repo.Path)
 	if err != nil {
 		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(err.Error())), remedy)
 	}
@@ -524,7 +525,7 @@ func copyAddedRepoLocked(vmName string, cfg config.Config, repo config.Repo) err
 	}
 	fmt.Fprintf(workspaceNoticeWriter, "bubble: copying repo %s into the sandbox (%s)...\n", repo.Name, repo.Mode())
 	hostHEAD, headErr := hostGitHEAD(repo.Path)
-	if err := syncDir(vmName, cfg, repo.Path, dest); err != nil {
+	if err := syncDir(vmName, cfg, repo.Path, dest, repo.Name); err != nil {
 		return err
 	}
 	finish := "printf '%s\\n' " + shellSingleQuote(repo.Path) + " > " + shellSingleQuote(marker+repoMarkerSource) +
@@ -542,6 +543,9 @@ func removeAddedRepoCopy(vmName string, cfg config.Config, name string) error {
 	guestHome, err := resolveGuestHome(vmName)
 	if err != nil {
 		return err
+	}
+	if err := os.Remove(hiddenListPath(cfg, name)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("bubble: error: could not remove the list of files .bubbleignore kept out of repo %s: %w", name, err)
 	}
 	dest, marker := addedRepoPaths(guestHome, vmName, cfg, name)
 	script := "rm -rf -- " + shellSingleQuote(dest) + " " + shellSingleQuote(marker)

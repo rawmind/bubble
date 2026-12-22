@@ -326,11 +326,19 @@ func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	if err != nil {
 		return err
 	}
-	return syncDir(vmName, cfg, projectDir, workspaceDest)
+	return syncDir(vmName, cfg, projectDir, workspaceDest, "")
 }
 
-func syncDir(vmName string, cfg config.Config, source, dest string) error {
+func syncDir(vmName string, cfg config.Config, source, dest, addedName string) error {
 	ignoreMatcher, err := readBubbleIgnore(source)
+	if err != nil {
+		return err
+	}
+	listPath := hiddenListPath(cfg, addedName)
+	if err := os.Remove(listPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("bubble: error: could not clear the list of files .bubbleignore kept out of the sandbox: %w", err)
+	}
+	hidden, err := hiddenTrackedPaths(source, ignoreMatcher)
 	if err != nil {
 		return err
 	}
@@ -353,6 +361,9 @@ func syncDir(vmName string, cfg config.Config, source, dest string) error {
 	rsyncArgs = append(rsyncArgs, built[split:]...)
 	if out, err := runRsyncPush(rsyncArgs...); err != nil {
 		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
+	}
+	if err := writeHiddenList(listPath, hidden); err != nil {
+		return err
 	}
 
 	return chownWorkspaceToRunUser(vmName, cfg, dest)
