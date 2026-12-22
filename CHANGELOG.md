@@ -102,7 +102,8 @@ All notable changes to bubble are documented here. The format follows
   sandbox as deleted, even when the agent commits its deletion. Before, the patch deleted
   it, and `bubble export --apply` removed it from the host working tree. The copy records
   which files it left out, so a later change to `.bubbleignore` does not change what an
-  export leaves out.
+  export leaves out, and export refuses any patch that would change one of those files,
+  including a file the agent wrote at that path.
 
 ### Security
 

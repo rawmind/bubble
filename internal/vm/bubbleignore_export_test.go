@@ -333,39 +333,125 @@ func TestExportStopsWhenSomethingSitsWhereALeftOutFolderWas(t *testing.T) {
 	}
 }
 
-func TestExportRefusesAPatchThatDeletesALeftOutFile(t *testing.T) {
-	skipIfNoGit(t)
-	r := newSandboxRepo(t, map[string]string{"local.json": "s\n", "q\"uote.txt": "q\n", "keep.txt": "k\n"})
-	r.remove("local.json", "q\"uote.txt")
-	writeRepoFiles(t, r.dir, map[string]string{"local.json/x": "agent dir\n"})
-	patch, _ := runExportScriptWithHidden(t, r.dir, r.hostHEAD, nulList("local.json"))
-	require.Contains(t, patch, "deleted file mode", "a folder at a left-out file's path makes git delete it")
-
-	err := refuseHiddenDeletions([]byte(patch), []byte(nulList("local.json")), " of repo lib")
-	require.ErrorContains(t, err, "the patch of repo lib from the sandbox deletes local.json, which .bubbleignore kept out")
-	require.NoError(t, refuseHiddenDeletions([]byte(patch), []byte(nulList("other.json")), ""), "deleting a file the agent could see is its own work")
-
-	require.ErrorContains(t, refuseHiddenDeletions([]byte(patch), []byte(nulList("q\"uote.txt")), ""), "deletes q\"uote.txt")
-	traditional := "--- a/local.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-s\n"
-	require.ErrorContains(t, refuseHiddenDeletions([]byte(traditional), []byte(nulList("local.json")), ""), "deletes local.json")
-	prefixed := "diff --git x/local.json y/local.json\ndeleted file mode 100644\n--- x/local.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-s\n"
-	require.ErrorContains(t, refuseHiddenDeletions([]byte(prefixed), []byte(nulList("local.json")), ""), "deletes local.json")
+func caseInsensitiveFS(t *testing.T, dir string) bool {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "CaseProbe"), nil, 0o644))
+	defer os.Remove(filepath.Join(dir, "CaseProbe"))
+	_, err := os.Lstat(filepath.Join(dir, "caseprobe"))
+	return err == nil
 }
 
-func TestExportOfSeveralReposRefusesADeletedLeftOutFile(t *testing.T) {
+func realPatch(t *testing.T, files map[string]string, change func(dir string)) string {
+	t.Helper()
+	r := newSandboxRepo(t, files)
+	change(r.dir)
+	runGit(t, r.dir, "add", "-A")
+	return runGit(t, r.dir, "diff", "--cached", "--binary", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", r.hostHEAD) + "\n\n"
+}
+
+func TestNoPatchMayChangeAFileTheSandboxNeverHad(t *testing.T) {
+	skipIfNoGit(t)
+	host := t.TempDir()
+	writeRepoFiles(t, host, map[string]string{
+		"Secret.txt": "a\nb\n", "Keys/id": "k\n", "caf\u00e9.txt": "c\n", "\"q\"": "q\n",
+		"m.sh": "x\n", "bin.dat": "\x00\x01", "other.txt": "o\n", "gone.txt": "g\n",
+	})
+	hidden := []byte(nulList("Secret.txt", "Keys/id", "caf\u00e9.txt", "\"q\"", "m.sh", "bin.dat", "gone.txt"))
+	require.NoError(t, os.Remove(filepath.Join(host, "gone.txt")))
+
+	del := func(p string) string {
+		return "diff --git a/" + p + " b/" + p + "\ndeleted file mode 100644\n--- a/" + p + "\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
+	}
+	refused := map[string]string{
+		"exact name":         del("Secret.txt"),
+		"emptying hunk":      "diff --git a/Secret.txt b/Secret.txt\n--- a/Secret.txt\n+++ b/Secret.txt\n@@ -1,2 +0,0 @@\n-a\n-b\n",
+		"headerless delete":  "--- a/Secret.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n",
+		"other prefixes":     "diff --git x/Secret.txt y/Secret.txt\ndeleted file mode 100644\n--- x/Secret.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n",
+		"name with quotes":   del("\"q\""),
+		"mode change":        realPatch(t, map[string]string{"m.sh": "x\n"}, func(d string) { require.NoError(t, os.Chmod(filepath.Join(d, "m.sh"), 0o755)) }),
+		"binary change":      realPatch(t, map[string]string{"bin.dat": "\x00\x01"}, func(d string) { writeRepoFiles(t, d, map[string]string{"bin.dat": "\x00\x02"}) }),
+		"agent wrote a stub": realPatch(t, map[string]string{"Keys/id": "k\n"}, func(d string) { writeRepoFiles(t, d, map[string]string{"Keys/id": "stub\n"}) }),
+		"one of several":     del("other.txt") + del("Keys/id"),
+	}
+	if caseInsensitiveFS(t, host) {
+		refused["case variant"] = del("secret.txt")
+		refused["folder case variant"] = del("keys/id")
+		refused["decomposed name"] = del("cafe\u0301.txt")
+	}
+	for name, patch := range refused {
+		t.Run(name, func(t *testing.T) {
+			err := refuseHiddenChanges([]byte(patch), hidden, host, " of repo lib")
+			require.ErrorContains(t, err, "the patch of repo lib from the sandbox changes")
+			require.ErrorContains(t, err, "nothing was written")
+		})
+	}
+
+	for name, patch := range map[string]string{
+		"a file the agent could see":       del("other.txt"),
+		"a hidden file gone from the host": del("gone.txt"),
+		"a new file":                       "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+n\n",
+	} {
+		t.Run("allowed: "+name, func(t *testing.T) {
+			require.NoError(t, refuseHiddenChanges([]byte(patch), hidden, host, ""))
+		})
+	}
+
+	require.ErrorContains(t, refuseHiddenChanges([]byte("not a patch\n"), hidden, host, ""), "could not read the patch")
+}
+
+func TestExportIgnoresReplaceRefs(t *testing.T) {
+	args := strings.Join(buildExportContainerArgs("/guest/workspace", "/work", strings.Repeat("d", 40), "wanderer", "bubble-testproj-0000000000000000", "bubble-agent", false, false), " ")
+	require.Contains(t, args, "-e GIT_NO_REPLACE_OBJECTS=1 ", "a replace ref in the sandbox must not change what the host commit looks like")
+
+	r := newSandboxRepo(t, map[string]string{"Secret.txt": "s\n", "Keys/id": "k\n", "keep.txt": "k\n"})
+	tree := exec.Command("sh", "-c", "git mktree </dev/null")
+	tree.Dir = r.dir
+	empty, err := tree.Output()
+	require.NoError(t, err)
+	fake := strings.TrimSpace(runGit(t, r.dir, "commit-tree", strings.TrimSpace(string(empty)), "-m", "fake"))
+	runGit(t, r.dir, "replace", r.hostHEAD, fake)
+	r.remove("Secret.txt", "Keys/id")
+
+	t.Setenv("GIT_NO_REPLACE_OBJECTS", "1")
+	patch, diag := r.export("Secret.txt", "Keys/id")
+	require.Empty(t, strings.TrimSpace(patch), patch)
+	require.Equal(t, 2, parseHiddenKept(diag))
+}
+
+func TestExportOfSeveralReposRefusesAChangedLeftOutFile(t *testing.T) {
 	cfg := multiExportConfig(t)
+	host := t.TempDir()
+	writeRepoFiles(t, host, map[string]string{"config/local.json": "s\n"})
+	cfg.AddedRepos[0].Path = host
 	s := &multiExportStub{
-		patches: map[string]string{"app": "diff app\n", "lib": "delete config/local.json\n"},
+		patches: map[string]string{"app": "diff app\n", "lib": "delete config/LOCAL.json\n"},
 		stats:   map[string]string{"app": " 1 file changed", "lib": " 1 file changed"},
 	}
 	stubMultiExport(t, s)
+	if !caseInsensitiveFS(t, host) {
+		s.patches["lib"] = "delete config/local.json\n"
+	}
 	require.NoError(t, writeHiddenList(hiddenListPath(cfg, "lib"), []byte(nulList("config/local.json"))))
 	var buf strings.Builder
 	err := ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Apply: true, InfoWriter: &buf})
-	require.ErrorContains(t, err, "the patch of repo lib from the sandbox deletes config/local.json")
+	require.ErrorContains(t, err, "the patch of repo lib from the sandbox changes config/")
 	_, statErr := os.Stat(filepath.Join(cfg.OutputDir(), "lib.patch"))
 	require.True(t, os.IsNotExist(statErr))
 	require.Empty(t, s.applied)
+}
+
+func TestHiddenTrackedPathsMatchesFilesNotNames(t *testing.T) {
+	skipIfNoGit(t)
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	writeRepoFiles(t, dir, map[string]string{"README.md": "r\n", "h.json": "h\n", ".bubbleignore": "*.json\n"})
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-q", "-m", "base")
+	require.NoError(t, os.Link(filepath.Join(dir, "h.json"), filepath.Join(dir, "copy.txt")))
+	if caseInsensitiveFS(t, dir) {
+		require.NoError(t, os.Rename(filepath.Join(dir, "README.md"), filepath.Join(dir, "Readme.md")))
+	}
+	require.Equal(t, []string{"h.json"}, splitNul(hiddenFor(t, dir)), "a copied file is not hidden whatever case its name takes, and a hidden file stays hidden even with a copied hard link")
 }
 
 func TestHiddenTrackedPathsSkipsFilesGoneFromTheHost(t *testing.T) {

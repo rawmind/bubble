@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"bubble/internal/config"
 	"bubble/internal/readout"
@@ -53,8 +54,8 @@ var runHostGitRevParse = func(projectDir string) ([]byte, error) {
 	return exec.Command("git", "-C", projectDir, "rev-parse", "HEAD").CombinedOutput()
 }
 
-var runHostGitApplySummary = func(patch []byte) ([]byte, error) {
-	cmd := exec.Command("git", "-c", "core.quotePath=false", "apply", "--summary", "-")
+var runHostGitApplyNumstat = func(patch []byte) ([]byte, error) {
+	cmd := exec.Command("git", "apply", "--numstat", "-z", "-")
 	cmd.Dir = os.TempDir()
 	cmd.Stdin = bytes.NewReader(patch)
 	return cmd.Output()
@@ -157,6 +158,7 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"-e", "GIT_CONFIG_KEY_1=core.hooksPath",
 		"-e", "GIT_CONFIG_VALUE_1=/dev/null",
 		"-e", "GIT_PAGER=cat",
+		"-e", "GIT_NO_REPLACE_OBJECTS=1",
 		"-v", vmWorkspacePath + ":" + mountPoint,
 		"-w", mountPoint,
 		imageTag,
@@ -534,7 +536,7 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 	if err := refuseCopiesAndRenames(patch); err != nil {
 		return exportResult{}, fmt.Errorf("bubble: error: the patch%s from the sandbox %v, which an export never does — git apply would read that file from the host, so nothing was written", of, err)
 	}
-	if err := refuseHiddenDeletions(patch, hidden, of); err != nil {
+	if err := refuseHiddenChanges(patch, hidden, t.hostDir, of); err != nil {
 		return exportResult{}, err
 	}
 	if kept := parseHiddenKept(string(out)); kept > 0 {
@@ -559,49 +561,67 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 	return exportResult{target: t, patch: patch, summary: summary}, nil
 }
 
-func patchDeletions(summary []byte) []string {
-	var names []string
-	for _, line := range strings.Split(string(summary), "\n") {
-		rest, ok := strings.CutPrefix(line, " delete ")
-		if !ok {
+func patchPaths(numstat []byte) []string {
+	var paths []string
+	fields := strings.Split(string(numstat), "\x00")
+	for i := 0; i < len(fields); i++ {
+		parts := strings.SplitN(fields[i], "\t", 3)
+		if len(parts) != 3 {
 			continue
 		}
-		names = append(names, unquoteGitPath(rest))
-		if afterMode, ok := strings.CutPrefix(rest, "mode "); ok {
-			if _, name, ok := strings.Cut(afterMode, " "); ok {
-				names = append(names, unquoteGitPath(name))
-			}
+		if parts[2] != "" {
+			paths = append(paths, parts[2])
+			continue
+		}
+		for j := 0; j < 2 && i+1 < len(fields); j++ {
+			i++
+			paths = append(paths, fields[i])
 		}
 	}
-	return names
+	return paths
 }
 
-func unquoteGitPath(name string) string {
-	if len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"' {
-		if unquoted, err := strconv.Unquote(name); err == nil {
-			return unquoted
-		}
+type fileID struct{ dev, ino uint64 }
+
+func fileIdentity(path string) (fileID, bool) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fileID{}, false
 	}
-	return name
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fileID{}, false
+	}
+	return fileID{uint64(st.Dev), uint64(st.Ino)}, true
 }
 
-func refuseHiddenDeletions(patch, hidden []byte, of string) error {
+func refuseHiddenChanges(patch, hidden []byte, hostDir, of string) error {
 	if len(patch) == 0 || len(hidden) == 0 {
 		return nil
 	}
-	summary, err := runHostGitApplySummary(patch)
+	protected := map[fileID]string{}
+	for _, name := range strings.Split(string(hidden), "\x00") {
+		if name == "" {
+			continue
+		}
+		if id, ok := fileIdentity(filepath.Join(hostDir, name)); ok {
+			protected[id] = name
+		}
+	}
+	if len(protected) == 0 {
+		return nil
+	}
+	numstat, err := runHostGitApplyNumstat(patch)
 	if err != nil {
 		return fmt.Errorf("bubble: error: could not read the patch%s to check it for files .bubbleignore kept out of the sandbox, so nothing was written: %v", of, err)
 	}
-	kept := map[string]bool{}
-	for _, name := range strings.Split(string(hidden), "\x00") {
-		if name != "" {
-			kept[name] = true
+	for _, path := range patchPaths(numstat) {
+		id, ok := fileIdentity(filepath.Join(hostDir, path))
+		if !ok {
+			continue
 		}
-	}
-	for _, name := range patchDeletions(summary) {
-		if kept[name] {
-			return fmt.Errorf("bubble: error: the patch%s from the sandbox deletes %s, which .bubbleignore kept out of the sandbox, so the agent never had it — nothing was written. If the agent put something else at that path, move it in the sandbox and export again", of, readout.Inline(name))
+		if name, hit := protected[id]; hit {
+			return fmt.Errorf("bubble: error: the patch%s from the sandbox changes %s, and .bubbleignore kept %s out of the sandbox, so the agent never saw the host's version — nothing was written. Remove that path in the sandbox, or take it out of .bubbleignore and copy the repo in again, then export again", of, readout.Inline(path), readout.Inline(name))
 		}
 	}
 	return nil

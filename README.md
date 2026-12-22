@@ -216,13 +216,15 @@ is `0700`), and `--apply` applies exactly the bytes that were exported. A rename
 copied file appears as a deletion and a new file. bubble refuses a patch that still
 holds a copy or rename, because `git apply` would read the source of such a copy from
 the host, even from outside the repo; nothing is written then. When bubble copies a repo in, it
-records which tracked files `.bubbleignore` kept out, and an export leaves them out of
-the patch, even if the agent commits their deletion. As a last check, bubble refuses any
-patch that would delete one of them, so `--apply` does not delete them on the host. If the
-agent put a file or symlink where a left-out folder was, the export stops and names it. A
-file the agent writes at a left-out file's path is exported as usual; a name with a newline
-in it is not covered. Keeping a tracked file out does not hide its content: the
-sandbox has the repo's git history. The export also leaves
+records which tracked files `.bubbleignore` kept out. The sandbox never had those files, so
+an export never changes them: bubble leaves them out of the patch, even if the agent
+commits their deletion, and refuses any patch that would still change, empty or delete one
+of them, matching the file itself so a different letter case or Unicode form of its name
+does not get past. That includes a file the agent writes at such a path: remove it in the
+sandbox, or take the path out of `.bubbleignore` and copy the repo in again. If the agent
+put a file or symlink where a left-out folder was, the export stops and names it. A name
+with a newline in it is not covered. Keeping a tracked file out does not hide its content:
+the sandbox has the repo's git history. The export also leaves
 the sandbox repo's staged changes as they were. VMs created by
 this version mount no bubble output directory, so the sandbox cannot write there.
 

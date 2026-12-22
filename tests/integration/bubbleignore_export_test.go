@@ -61,4 +61,13 @@ func TestIntegration_ExportKeepsTrackedFilesHiddenByBubbleignore(t *testing.T) {
 	require.NoError(t, err, out)
 	_, err = os.Stat(filepath.Join(proj, "config", "local.json"))
 	require.NoError(t, err, "--apply must not delete a host file hidden by .bubbleignore")
+
+	_, stderr, code = runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "mkdir -p config && echo stub > config/local.json")
+	require.Equal(t, 0, code, "stderr: %s", stderr)
+	out, err = runBubble(t, bin, proj, "export", "--apply")
+	require.Error(t, err, out)
+	require.Contains(t, out, "changes config/local.json")
+	data, err := os.ReadFile(filepath.Join(proj, "config", "local.json"))
+	require.NoError(t, err)
+	require.Equal(t, "{\"token\":\"host-only\"}\n", string(data), "a file the agent wrote at a hidden path must not replace the host's")
 }
