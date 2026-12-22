@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -353,7 +354,30 @@ func restoreExportChangesVars(t *testing.T) {
 	origShellExec := runShellExec
 	origRunBuildImage := runBuildImage
 	origExportContainer := runExportContainer
+	origList := runRsyncList
+	origNumstat := runHostGitApplyNumstat
+	runRsyncList = func(...string) ([]byte, error) { return nil, nil }
+	runHostGitApplyNumstat = func(patch []byte, reverse bool) ([]byte, error) {
+		var entries []string
+		for _, line := range strings.Split(string(patch), "\n") {
+			names, ok := strings.CutPrefix(line, "diff --git a/")
+			if !ok {
+				continue
+			}
+			from, to, _ := strings.Cut(names, " b/")
+			if reverse {
+				to = from
+			}
+			entries = append(entries, "1\t1\t"+to+"\x00")
+		}
+		if reverse {
+			slices.Reverse(entries)
+		}
+		return []byte(strings.Join(entries, "")), nil
+	}
 	t.Cleanup(func() {
+		runRsyncList = origList
+		runHostGitApplyNumstat = origNumstat
 		runExportContainer = origExportContainer
 		lookupHostGit = origLookup
 		runHostGitRevParse = origRevParse

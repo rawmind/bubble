@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -54,8 +55,12 @@ var runHostGitRevParse = func(projectDir string) ([]byte, error) {
 	return exec.Command("git", "-C", projectDir, "rev-parse", "HEAD").CombinedOutput()
 }
 
-var runHostGitApplyNumstat = func(patch []byte) ([]byte, error) {
-	cmd := exec.Command("git", "apply", "--numstat", "-z", "-")
+var runHostGitApplyNumstat = func(patch []byte, reverse bool) ([]byte, error) {
+	args := []string{"apply", "--numstat", "-z", "-"}
+	if reverse {
+		args = []string{"apply", "-R", "--numstat", "-z", "-"}
+	}
+	cmd := exec.Command("git", args...)
 	cmd.Dir = os.TempDir()
 	cmd.Stdin = bytes.NewReader(patch)
 	return cmd.Output()
@@ -482,11 +487,11 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 	if t.added {
 		addedName = t.name
 	}
-	hidden, err := recordedHiddenPaths(cfg, addedName, t.hostDir)
+	record, err := recordedCopy(cfg, addedName, t.hostDir)
 	if err != nil {
 		return exportResult{}, err
 	}
-	patch, out, err := runExportContainer(vmName, hidden, buildExportContainerArgs(t.vmPath, t.mountPoint, t.hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
+	patch, out, err := runExportContainer(vmName, record.hidden, buildExportContainerArgs(t.vmPath, t.mountPoint, t.hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
 	out = readout.Console(out)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "bubble: error:") {
@@ -536,8 +541,24 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 	if err := refuseCopiesAndRenames(patch); err != nil {
 		return exportResult{}, fmt.Errorf("bubble: error: the patch%s from the sandbox %v, which an export never does — git apply would read that file from the host, so nothing was written", of, err)
 	}
-	if err := refuseHiddenChanges(patch, hidden, t.hostDir, of); err != nil {
+	touched, err := refuseChangesOutsideTheCopy(patch, record.copied, t.hostDir, of)
+	if err != nil {
 		return exportResult{}, err
+	}
+	if len(touched) > 0 {
+		had := map[string]bool{}
+		for _, name := range strings.Split(string(record.copied), "\x00") {
+			had[name] = true
+		}
+		for _, path := range touched {
+			if !had[path] {
+				had[path] = true
+				record.copied = append(append(record.copied, path...), 0)
+			}
+		}
+		if err := writeCopyRecord(cfg, addedName, record); err != nil {
+			return exportResult{}, err
+		}
 	}
 	if kept := parseHiddenKept(string(out)); kept > 0 {
 		of := ""
@@ -563,19 +584,9 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 
 func patchPaths(numstat []byte) []string {
 	var paths []string
-	fields := strings.Split(string(numstat), "\x00")
-	for i := 0; i < len(fields); i++ {
-		parts := strings.SplitN(fields[i], "\t", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		if parts[2] != "" {
+	for _, field := range strings.Split(string(numstat), "\x00") {
+		if parts := strings.SplitN(field, "\t", 3); len(parts) == 3 {
 			paths = append(paths, parts[2])
-			continue
-		}
-		for j := 0; j < 2 && i+1 < len(fields); j++ {
-			i++
-			paths = append(paths, fields[i])
 		}
 	}
 	return paths
@@ -595,36 +606,57 @@ func fileIdentity(path string) (fileID, bool) {
 	return fileID{uint64(st.Dev), uint64(st.Ino)}, true
 }
 
-func refuseHiddenChanges(patch, hidden []byte, hostDir, of string) error {
-	if len(patch) == 0 || len(hidden) == 0 {
-		return nil
+func refuseChangesOutsideTheCopy(patch, copied []byte, hostDir, of string) ([]string, error) {
+	if len(patch) == 0 {
+		return nil, nil
 	}
-	protected := map[fileID]string{}
-	for _, name := range strings.Split(string(hidden), "\x00") {
-		if name == "" {
-			continue
+	forward, err := runHostGitApplyNumstat(patch, false)
+	if err == nil {
+		var reverse []byte
+		reverse, err = runHostGitApplyNumstat(patch, true)
+		backward := patchPaths(reverse)
+		slices.Reverse(backward)
+		if err == nil && !slices.Equal(patchPaths(forward), backward) {
+			return nil, fmt.Errorf("bubble: error: the patch%s from the sandbox names a file under one name and writes it under another, which an export never does — git apply would move a host file, so nothing was written", of)
 		}
-		if id, ok := fileIdentity(filepath.Join(hostDir, name)); ok {
-			protected[id] = name
-		}
 	}
-	if len(protected) == 0 {
-		return nil
-	}
-	numstat, err := runHostGitApplyNumstat(patch)
 	if err != nil {
-		return fmt.Errorf("bubble: error: could not read the patch%s to check it for files .bubbleignore kept out of the sandbox, so nothing was written: %v", of, err)
+		return nil, fmt.Errorf("bubble: error: could not read the patch%s to check which host files it changes, so nothing was written: %v", of, err)
 	}
-	for _, path := range patchPaths(numstat) {
-		id, ok := fileIdentity(filepath.Join(hostDir, path))
-		if !ok {
+	had := map[string]bool{}
+	for _, name := range strings.Split(string(copied), "\x00") {
+		if name != "" {
+			had[name] = true
+		}
+	}
+	var hadIDs map[fileID]bool
+	touched := patchPaths(forward)
+	for _, path := range touched {
+		if had[path] {
 			continue
 		}
-		if name, hit := protected[id]; hit {
-			return fmt.Errorf("bubble: error: the patch%s from the sandbox changes %s, and .bubbleignore kept %s out of the sandbox, so the agent never saw the host's version — nothing was written. Remove that path in the sandbox, or take it out of .bubbleignore and copy the repo in again, then export again", of, readout.Inline(path), readout.Inline(name))
+		info, err := os.Lstat(filepath.Join(hostDir, path))
+		if os.IsNotExist(err) {
+			continue
 		}
+		if err == nil && !info.IsDir() {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink == 1 {
+				if hadIDs == nil {
+					hadIDs = map[fileID]bool{}
+					for name := range had {
+						if id, ok := fileIdentity(filepath.Join(hostDir, name)); ok {
+							hadIDs[id] = true
+						}
+					}
+				}
+				if id, ok := fileIdentity(filepath.Join(hostDir, path)); ok && hadIDs[id] {
+					continue
+				}
+			}
+		}
+		return nil, fmt.Errorf("bubble: error: the patch%s from the sandbox changes %s, which the sandbox copy never had (.bubbleignore kept it out, or it appeared on the host after the copy), so the agent never saw the host's version — nothing was written. Remove that path in the sandbox, or take it out of .bubbleignore and copy the repo in again, then export again", of, readout.Inline(path))
 	}
-	return nil
+	return touched, nil
 }
 
 var patchCopySources = [][]byte{[]byte("copy from "), []byte("rename from ")}

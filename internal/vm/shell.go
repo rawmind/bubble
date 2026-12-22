@@ -334,8 +334,7 @@ func syncDir(vmName string, cfg config.Config, source, dest, addedName string) e
 	if err != nil {
 		return err
 	}
-	listPath := hiddenListPath(cfg, addedName)
-	hidden, err := hiddenTrackedPaths(source, ignoreMatcher)
+	record, err := probeCopy(source, ignoreMatcher)
 	if err != nil {
 		return err
 	}
@@ -356,13 +355,13 @@ func syncDir(vmName string, cfg config.Config, source, dest, addedName string) e
 	rsyncArgs = append(rsyncArgs, built[:split]...)
 	rsyncArgs = append(rsyncArgs, "-e", "ssh -F "+stagedPath, "--rsync-path=sudo rsync")
 	rsyncArgs = append(rsyncArgs, built[split:]...)
-	if err := os.Remove(listPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("bubble: error: could not clear the list of files .bubbleignore kept out of the sandbox: %w", err)
+	if err := removeCopyRecord(cfg, addedName); err != nil {
+		return err
 	}
 	if out, err := runRsyncPush(rsyncArgs...); err != nil {
 		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
 	}
-	if err := writeHiddenList(listPath, hidden); err != nil {
+	if err := writeCopyRecord(cfg, addedName, record); err != nil {
 		return err
 	}
 

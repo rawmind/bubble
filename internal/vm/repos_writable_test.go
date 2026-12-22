@@ -209,6 +209,9 @@ func stubUnexportedCheckVM(t *testing.T, home string, s *unexportedCheckStub) {
 	t.Cleanup(func() {
 		runHostGitRevParse, runShellOutput, runExportContainer, runHostGitApply = origRevParse, origOutput, origContainer, origApply
 	})
+	origList := runRsyncList
+	t.Cleanup(func() { runRsyncList = origList })
+	runRsyncList = func(...string) ([]byte, error) { return nil, nil }
 	runHostGitRevParse = func(string) ([]byte, error) { return []byte(strings.Repeat("a", 40) + "\n"), nil }
 	runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte(home + "\n"), nil, nil }
 	runExportContainer = func(_ string, _ []byte, args ...string) ([]byte, []byte, error) {
@@ -309,7 +312,10 @@ func stubMultiExport(t *testing.T, s *multiExportStub) {
 	lookupHostGit = func(string) (string, error) { return "/usr/bin/git", nil }
 	origNumstat := runHostGitApplyNumstat
 	t.Cleanup(func() { runHostGitApplyNumstat = origNumstat })
-	runHostGitApplyNumstat = func(patch []byte) ([]byte, error) {
+	origList := runRsyncList
+	t.Cleanup(func() { runRsyncList = origList })
+	runRsyncList = func(...string) ([]byte, error) { return nil, nil }
+	runHostGitApplyNumstat = func(patch []byte, _ bool) ([]byte, error) {
 		var out strings.Builder
 		for _, line := range strings.Split(string(patch), "\n") {
 			if name, ok := strings.CutPrefix(line, "delete "); ok {

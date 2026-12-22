@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"reflect"
 	"strings"
 
@@ -240,14 +239,14 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 		return err
 	}
 	dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
-	hidden, err := recordedHiddenPaths(cfg, repo.Name, repo.Path)
+	record, err := recordedCopy(cfg, repo.Name, repo.Path)
 	if err != nil {
 		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(err.Error())), remedy)
 	}
 	var patch, out []byte
 	err = withWorkspaceLock(cfg, func() error {
 		var runErr error
-		patch, out, runErr = runExportContainer(vmName, hidden, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, false)...)
+		patch, out, runErr = runExportContainer(vmName, record.hidden, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, false)...)
 		return runErr
 	})
 	if err != nil {
@@ -550,8 +549,8 @@ func removeAddedRepoCopy(vmName string, cfg config.Config, name string) error {
 		if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
 			return subprocess.WrapExitError("Failed to remove the copy of repo "+name, out, err)
 		}
-		if err := os.Remove(hiddenListPath(cfg, name)); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("bubble: error: could not remove the list of files .bubbleignore kept out of repo %s: %w", name, err)
+		if err := removeCopyRecord(cfg, name); err != nil {
+			return err
 		}
 		return nil
 	})

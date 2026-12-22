@@ -100,17 +100,15 @@ func isOctal(c byte) bool {
 	return c >= '0' && c <= '7'
 }
 
-func hiddenTrackedPaths(dir string, matcher IgnoreMatcher) ([]byte, error) {
-	if len(matcher.excludes) == 0 {
-		return nil, nil
-	}
-	tracked, err := runHostGitTracked(dir)
-	if err != nil {
-		return nil, fmt.Errorf("bubble: error: could not list the tracked files of %s: %v", readout.Inline(dir), err)
-	}
+type copyRecord struct {
+	hidden []byte
+	copied []byte
+}
+
+func probeCopy(dir string, matcher IgnoreMatcher) (copyRecord, error) {
 	empty, err := os.MkdirTemp("", "bubble-ignore-probe-")
 	if err != nil {
-		return nil, fmt.Errorf("bubble: error: could not work out which files .bubbleignore keeps out of %s: %w", readout.Inline(dir), err)
+		return copyRecord{}, fmt.Errorf("bubble: error: could not work out which files the copy of %s takes: %w", readout.Inline(dir), err)
 	}
 	defer os.RemoveAll(empty)
 	args := append([]string{"-a", "-n", "--out-format=%n"}, matcher.toRsyncArgs()...)
@@ -120,14 +118,37 @@ func hiddenTrackedPaths(dir string, matcher IgnoreMatcher) ([]byte, error) {
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
 			detail = lastLine(string(exitErr.Stderr))
 		}
-		return nil, fmt.Errorf("bubble: error: could not work out which files .bubbleignore keeps out of %s: %s", readout.Inline(dir), readout.Inline(detail))
+		return copyRecord{}, fmt.Errorf("bubble: error: could not work out which files the copy of %s takes: %s", readout.Inline(dir), readout.Inline(detail))
 	}
 	copied := map[string]bool{}
+	var rec copyRecord
 	for _, line := range strings.Split(string(listed), "\n") {
-		copied[strings.TrimSuffix(unescapeRsyncName(line), "/")] = true
+		name := strings.TrimSuffix(unescapeRsyncName(line), "/")
+		if name == "" || name == "." || copied[name] {
+			continue
+		}
+		copied[name] = true
+		if name == ".git" || strings.HasPrefix(name, ".git/") {
+			continue
+		}
+		rec.copied = append(append(rec.copied, name...), 0)
+	}
+	if len(matcher.excludes) == 0 {
+		return rec, nil
+	}
+	tracked, err := runHostGitTracked(dir)
+	if err != nil {
+		return copyRecord{}, fmt.Errorf("bubble: error: could not list the tracked files of %s: %v", readout.Inline(dir), err)
 	}
 	var copiedIDs map[fileID]bool
 	isCopiedFile := func(path string) bool {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return false
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 && !info.IsDir() {
+			return false
+		}
 		if copiedIDs == nil {
 			copiedIDs = map[fileID]bool{}
 			for name := range copied {
@@ -136,64 +157,75 @@ func hiddenTrackedPaths(dir string, matcher IgnoreMatcher) ([]byte, error) {
 				}
 			}
 		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return false
-		}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 && !info.IsDir() {
-			return false
-		}
 		id, ok := fileIdentity(path)
 		return ok && copiedIDs[id]
 	}
 	seen := map[string]bool{}
-	var hidden []byte
 	for _, name := range strings.Split(string(tracked), "\x00") {
-		if name == "" || seen[name] || strings.Contains(name, "\n") || copied[name] {
+		if name == "" || seen[name] || copied[name] {
 			continue
 		}
 		seen[name] = true
-		path := filepath.Join(dir, name)
-		if _, err := os.Lstat(path); err != nil {
+		if isCopiedFile(filepath.Join(dir, name)) {
 			continue
 		}
-		if isCopiedFile(path) {
-			continue
-		}
-		hidden = append(append(hidden, name...), 0)
+		rec.hidden = append(append(rec.hidden, name...), 0)
 	}
-	return hidden, nil
+	return rec, nil
 }
 
-func hiddenListPath(cfg config.Config, addedName string) string {
+func recordPaths(cfg config.Config, addedName string) (hidden, copied string) {
 	name := "main"
 	if addedName != "" {
 		name = "repo-" + strings.TrimSuffix(config.PatchFileName(addedName), ".patch")
 	}
-	return filepath.Join(cfg.SandboxDir, "hidden", name+".list")
+	dir := filepath.Join(cfg.SandboxDir, "hidden")
+	return filepath.Join(dir, name+".list"), filepath.Join(dir, name+".copied")
 }
 
-func recordedHiddenPaths(cfg config.Config, addedName, dir string) ([]byte, error) {
-	data, err := os.ReadFile(hiddenListPath(cfg, addedName))
-	if err == nil {
-		return data, nil
+func removeCopyRecord(cfg config.Config, addedName string) error {
+	hiddenPath, copiedPath := recordPaths(cfg, addedName)
+	for _, path := range []string{hiddenPath, copiedPath} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("bubble: error: could not clear the record of what the sandbox copy holds: %w", err)
+		}
 	}
-	if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("bubble: error: could not read the list of files .bubbleignore kept out of the sandbox: %w", err)
+	return nil
+}
+
+func writeCopyRecord(cfg config.Config, addedName string, rec copyRecord) error {
+	hiddenPath, copiedPath := recordPaths(cfg, addedName)
+	if err := writeHiddenList(hiddenPath, rec.hidden); err != nil {
+		return err
+	}
+	return writeHiddenList(copiedPath, rec.copied)
+}
+
+func recordedCopy(cfg config.Config, addedName, dir string) (copyRecord, error) {
+	hiddenPath, copiedPath := recordPaths(cfg, addedName)
+	hidden, hErr := os.ReadFile(hiddenPath)
+	copied, cErr := os.ReadFile(copiedPath)
+	if hErr == nil && cErr == nil {
+		return copyRecord{hidden: hidden, copied: copied}, nil
+	}
+	for _, err := range []error{hErr, cErr} {
+		if err != nil && !os.IsNotExist(err) {
+			return copyRecord{}, fmt.Errorf("bubble: error: could not read the record of what the sandbox copy holds: %w", err)
+		}
 	}
 	matcher, err := readBubbleIgnore(dir)
 	if err != nil {
-		return nil, err
+		return copyRecord{}, err
 	}
-	return hiddenTrackedPaths(dir, matcher)
+	return probeCopy(dir, matcher)
 }
 
 func writeHiddenList(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("bubble: error: could not record the files .bubbleignore keeps out of the sandbox: %w", err)
+		return fmt.Errorf("bubble: error: could not record what the sandbox copy holds: %w", err)
 	}
 	if err := writePatchFile(path, data); err != nil {
-		return fmt.Errorf("bubble: error: could not record the files .bubbleignore keeps out of the sandbox: %w", err)
+		return fmt.Errorf("bubble: error: could not record what the sandbox copy holds: %w", err)
 	}
 	return nil
 }

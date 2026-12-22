@@ -39,12 +39,12 @@ func hiddenFor(t *testing.T, dir string) []byte {
 	t.Helper()
 	matcher, err := readBubbleIgnore(dir)
 	require.NoError(t, err)
-	hidden, err := hiddenTrackedPaths(dir, matcher)
+	rec, err := probeCopy(dir, matcher)
 	require.NoError(t, err)
-	return hidden
+	return rec.hidden
 }
 
-func TestHiddenTrackedPathsAreTheTrackedFilesTheCopyLeavesOut(t *testing.T) {
+func TestTheProbeListsWhatTheCopyTakesAndLeavesOut(t *testing.T) {
 	skipIfNoGit(t)
 	dir := t.TempDir()
 	initGitRepo(t, dir)
@@ -58,47 +58,62 @@ func TestHiddenTrackedPathsAreTheTrackedFilesTheCopyLeavesOut(t *testing.T) {
 		"q\"uote.txt":        "q\n",
 		"back\\slash.txt":    "b\n",
 		"tab\there.txt":      "t\n",
+		"new\nline.txt":      "n\n",
 		"dropped.txt":        "d\n",
-		".bubbleignore":      "!vendor/keep.txt\nconfig/local.json\nvendor/*\nsp ace.txt\nq\"uote.txt\nback\\slash.txt\ntab\there.txt\ndropped.txt\n",
+		".bubbleignore":      "!vendor/keep.txt\nconfig/local.json\nvendor/*\nsp ace.txt\nq\"uote.txt\nback\\slash.txt\ntab\there.txt\nnew*\ndropped.txt\n",
 	})
 	runGit(t, dir, "add", "-A")
 	runGit(t, dir, "commit", "-q", "-m", "base")
 	runGit(t, dir, "rm", "-q", "--cached", "dropped.txt")
-	writeRepoFiles(t, dir, map[string]string{"config/untracked.json": "u\n"})
+	writeRepoFiles(t, dir, map[string]string{"config/untracked.json": "u\n", "config/.env": "e\n", ".bubbleignore": "!vendor/keep.txt\nconfig/local.json\nconfig/.env\nvendor/*\nsp ace.txt\nq\"uote.txt\nback\\slash.txt\ntab\there.txt\nnew*\ndropped.txt\n"})
 
-	require.Equal(t, []string{"back\\slash.txt", "config/local.json", "dropped.txt", "q\"uote.txt", "sp ace.txt", "tab\there.txt", "vendor/a.txt"}, splitNul(hiddenFor(t, dir)),
-		"tracked in the index or at HEAD, left out by the copy's own rules, includes respected")
+	matcher, err := readBubbleIgnore(dir)
+	require.NoError(t, err)
+	rec, err := probeCopy(dir, matcher)
+	require.NoError(t, err)
+	require.Equal(t, []string{"back\\slash.txt", "config/local.json", "dropped.txt", "new\nline.txt", "q\"uote.txt", "sp ace.txt", "tab\there.txt", "vendor/a.txt"}, splitNul(rec.hidden),
+		"tracked in the index or at HEAD, left out by the copy's own rules, includes respected, any name")
+	copied := splitNul(rec.copied)
+	require.Subset(t, copied, []string{".bubbleignore", "config", "config/shared.json", "config/untracked.json", "keep.txt", "vendor", "vendor/keep.txt"})
+	for _, name := range copied {
+		require.NotContains(t, []string{"config/local.json", "config/.env", "vendor/a.txt", "new\nline.txt"}, name)
+		require.False(t, name == ".git" || strings.HasPrefix(name, ".git/"), name)
+	}
 }
 
-func TestHiddenTrackedPathsWithoutExcludesAsksNoOne(t *testing.T) {
-	orig := runRsyncList
-	t.Cleanup(func() { runRsyncList = orig })
-	runRsyncList = func(...string) ([]byte, error) {
-		t.Fatal("no exclude rule means nothing is left out, so there is nothing to ask rsync")
+func TestTheProbeWithoutExcludesListsTheCopyAndAsksGitNothing(t *testing.T) {
+	orig := runHostGitTracked
+	t.Cleanup(func() { runHostGitTracked = orig })
+	runHostGitTracked = func(string) ([]byte, error) {
+		t.Fatal("no exclude rule means nothing is left out, so there is nothing to ask git")
 		return nil, nil
 	}
-	hidden, err := hiddenTrackedPaths(t.TempDir(), IgnoreMatcher{})
+	dir := t.TempDir()
+	writeRepoFiles(t, dir, map[string]string{"a.txt": "a\n"})
+	rec, err := probeCopy(dir, IgnoreMatcher{})
 	require.NoError(t, err)
-	require.Nil(t, hidden)
+	require.Nil(t, rec.hidden)
+	require.Equal(t, []string{"a.txt"}, splitNul(rec.copied))
 }
 
-func TestHiddenTrackedPathsNamesWhyRsyncFailed(t *testing.T) {
+func TestTheProbeNamesWhyRsyncFailed(t *testing.T) {
 	origList, origTracked := runRsyncList, runHostGitTracked
 	t.Cleanup(func() { runRsyncList, runHostGitTracked = origList, origTracked })
 	runHostGitTracked = func(string) ([]byte, error) { return []byte("a\x00"), nil }
 	runRsyncList = func(...string) ([]byte, error) {
 		return exec.Command("sh", "-c", "echo 'rsync: bad filter' >&2; exit 3").Output()
 	}
-	_, err := hiddenTrackedPaths(t.TempDir(), IgnoreMatcher{excludes: []string{"x"}})
-	require.ErrorContains(t, err, "could not work out which files .bubbleignore keeps out of")
+	_, err := probeCopy(t.TempDir(), IgnoreMatcher{excludes: []string{"x"}})
+	require.ErrorContains(t, err, "could not work out which files the copy of")
 	require.ErrorContains(t, err, "rsync: bad filter")
 
+	runRsyncList = origList
 	runHostGitTracked = func(string) ([]byte, error) { return nil, errors.New("not a git repository") }
-	_, err = hiddenTrackedPaths(t.TempDir(), IgnoreMatcher{excludes: []string{"x"}})
+	_, err = probeCopy(t.TempDir(), IgnoreMatcher{excludes: []string{"x"}})
 	require.ErrorContains(t, err, "not a git repository")
 }
 
-func TestHiddenTrackedPathsOutsideGitIsEmpty(t *testing.T) {
+func TestTheProbeOutsideGitHidesNothing(t *testing.T) {
 	skipIfNoGit(t)
 	dir := t.TempDir()
 	writeRepoFiles(t, dir, map[string]string{"a.txt": "a\n", ".bubbleignore": "a.txt\n"})
@@ -140,24 +155,34 @@ func TestTheCopyRecordsWhatItLeftOut(t *testing.T) {
 	runGit(t, dir, "commit", "-q", "-m", "base")
 
 	require.NoError(t, syncWorkspace(SharedVMName, cfg, dir))
-	recorded, err := os.ReadFile(hiddenListPath(cfg, ""))
+	hiddenPath, copiedPath := recordPaths(cfg, "")
+	recorded, err := os.ReadFile(hiddenPath)
 	require.NoError(t, err)
 	require.Equal(t, nulList("local.json"), string(recorded))
+	copied, err := os.ReadFile(copiedPath)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{".bubbleignore", "a.txt"}, splitNul(copied))
 
 	writeRepoFiles(t, dir, map[string]string{".bubbleignore": "a.txt\n"})
-	got, err := recordedHiddenPaths(cfg, "", dir)
+	got, err := recordedCopy(cfg, "", dir)
 	require.NoError(t, err)
-	require.Equal(t, nulList("local.json"), string(got), "export uses what the copy left out, not today's .bubbleignore")
+	require.Equal(t, nulList("local.json"), string(got.hidden), "export uses what the copy left out, not today's .bubbleignore")
+	require.ElementsMatch(t, []string{".bubbleignore", "a.txt"}, splitNul(got.copied))
 
 	pushFails = true
 	require.Error(t, syncWorkspace(SharedVMName, cfg, dir))
-	_, err = os.Stat(hiddenListPath(cfg, ""))
-	require.True(t, os.IsNotExist(err), "a failed copy leaves no record of the old one")
-	got, err = recordedHiddenPaths(cfg, "", dir)
+	for _, path := range []string{hiddenPath, copiedPath} {
+		_, err = os.Stat(path)
+		require.True(t, os.IsNotExist(err), "a failed copy leaves no record of the old one")
+	}
+	got, err = recordedCopy(cfg, "", dir)
 	require.NoError(t, err)
-	require.Equal(t, nulList("a.txt"), string(got), "without a record, the current rules are used")
+	require.Equal(t, nulList("a.txt"), string(got.hidden), "without a record, the current rules are used")
+	require.ElementsMatch(t, []string{".bubbleignore", "local.json"}, splitNul(got.copied))
 
-	require.Equal(t, filepath.Join(cfg.SandboxDir, "hidden", "repo-libs+b.list"), hiddenListPath(cfg, "libs/b"))
+	hiddenPath, copiedPath = recordPaths(cfg, "libs/b")
+	require.Equal(t, filepath.Join(cfg.SandboxDir, "hidden", "repo-libs+b.list"), hiddenPath)
+	require.Equal(t, filepath.Join(cfg.SandboxDir, "hidden", "repo-libs+b.copied"), copiedPath)
 }
 
 type sandboxRepo struct {
@@ -265,15 +290,15 @@ func TestExportSendsTheRecordedListToTheContainer(t *testing.T) {
 	cfg := multiExportConfig(t)
 	s := &multiExportStub{patches: map[string]string{"app": "diff app\n"}, stats: map[string]string{"app": " 1 file changed"}}
 	stubMultiExport(t, s)
-	require.NoError(t, writeHiddenList(hiddenListPath(cfg, ""), []byte(nulList("main-secret"))))
-	require.NoError(t, writeHiddenList(hiddenListPath(cfg, "libs/b"), []byte(nulList("b-secret"))))
+	require.NoError(t, writeCopyRecord(cfg, "", copyRecord{hidden: []byte(nulList("main-secret"))}))
+	require.NoError(t, writeCopyRecord(cfg, "libs/b", copyRecord{hidden: []byte(nulList("b-secret"))}))
 	var stdins []string
 	inner := runExportContainer
 	runExportContainer = func(name string, stdin []byte, args ...string) ([]byte, []byte, error) {
 		stdins = append(stdins, string(stdin))
 		return inner(name, stdin, args...)
 	}
-	require.NoError(t, writeHiddenList(hiddenListPath(cfg, "lib"), nil))
+	require.NoError(t, writeCopyRecord(cfg, "lib", copyRecord{}))
 	var buf strings.Builder
 	require.NoError(t, ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{InfoWriter: &buf}))
 	require.ElementsMatch(t, []string{nulList("main-secret"), "", nulList("b-secret")}, stdins)
@@ -354,49 +379,67 @@ func TestNoPatchMayChangeAFileTheSandboxNeverHad(t *testing.T) {
 	host := t.TempDir()
 	writeRepoFiles(t, host, map[string]string{
 		"Secret.txt": "a\nb\n", "Keys/id": "k\n", "caf\u00e9.txt": "c\n", "\"q\"": "q\n",
-		"m.sh": "x\n", "bin.dat": "\x00\x01", "other.txt": "o\n", "gone.txt": "g\n",
+		"m.sh": "x\n", "bin.dat": "\x00\x01", ".env": "TOKEN=1\n",
+		"other.txt": "o\n", "plain.txt": "p\n", "late.txt": "l\n", "naive\u0301.txt": "n\n",
 	})
-	hidden := []byte(nulList("Secret.txt", "Keys/id", "caf\u00e9.txt", "\"q\"", "m.sh", "bin.dat", "gone.txt"))
-	require.NoError(t, os.Remove(filepath.Join(host, "gone.txt")))
+	require.NoError(t, os.Link(filepath.Join(host, "other.txt"), filepath.Join(host, "linked.txt")))
+	copied := []byte(nulList("other.txt", "plain.txt", "naive\u0301.txt", "gone.txt", "Keys"))
 
 	del := func(p string) string {
 		return "diff --git a/" + p + " b/" + p + "\ndeleted file mode 100644\n--- a/" + p + "\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
 	}
+	move := func(from, to string) string {
+		return "diff --git a/" + from + " b/" + to + "\nold mode 100644\nnew mode 100755\n--- a/" + from + "\n+++ b/" + to + "\n"
+	}
 	refused := map[string]string{
-		"exact name":         del("Secret.txt"),
-		"emptying hunk":      "diff --git a/Secret.txt b/Secret.txt\n--- a/Secret.txt\n+++ b/Secret.txt\n@@ -1,2 +0,0 @@\n-a\n-b\n",
-		"headerless delete":  "--- a/Secret.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n",
-		"other prefixes":     "diff --git x/Secret.txt y/Secret.txt\ndeleted file mode 100644\n--- x/Secret.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n",
-		"name with quotes":   del("\"q\""),
-		"mode change":        realPatch(t, map[string]string{"m.sh": "x\n"}, func(d string) { require.NoError(t, os.Chmod(filepath.Join(d, "m.sh"), 0o755)) }),
-		"binary change":      realPatch(t, map[string]string{"bin.dat": "\x00\x01"}, func(d string) { writeRepoFiles(t, d, map[string]string{"bin.dat": "\x00\x02"}) }),
-		"agent wrote a stub": realPatch(t, map[string]string{"Keys/id": "k\n"}, func(d string) { writeRepoFiles(t, d, map[string]string{"Keys/id": "stub\n"}) }),
-		"one of several":     del("other.txt") + del("Keys/id"),
+		"exact name":            del("Secret.txt"),
+		"emptying hunk":         "diff --git a/Secret.txt b/Secret.txt\n--- a/Secret.txt\n+++ b/Secret.txt\n@@ -1,2 +0,0 @@\n-a\n-b\n",
+		"headerless delete":     "--- a/Secret.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n",
+		"other prefixes":        "diff --git x/Secret.txt y/Secret.txt\ndeleted file mode 100644\n--- x/Secret.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n",
+		"name with quotes":      del("\"q\""),
+		"mode change":           realPatch(t, map[string]string{"m.sh": "x\n"}, func(d string) { require.NoError(t, os.Chmod(filepath.Join(d, "m.sh"), 0o755)) }),
+		"binary change":         realPatch(t, map[string]string{"bin.dat": "\x00\x01"}, func(d string) { writeRepoFiles(t, d, map[string]string{"bin.dat": "\x00\x02"}) }),
+		"agent wrote a stub":    realPatch(t, map[string]string{"Keys/id": "k\n"}, func(d string) { writeRepoFiles(t, d, map[string]string{"Keys/id": "stub\n"}) }),
+		"one of several":        del("other.txt") + del("Keys/id"),
+		"untracked hidden file": "diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -999,0 +1000,1 @@\n+EVIL=1\n",
+		"file new on the host":  del("late.txt"),
+		"hard link to a copy":   del("linked.txt"),
+		"silent move out":       move("Secret.txt", "pub.txt"),
+		"silent move of a copy": move("other.txt", "pub.txt"),
+		"silent move with hunk": "diff --git a/Secret.txt b/pub.txt\n--- a/Secret.txt\n+++ b/pub.txt\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n",
+		"silent move over .env": move("other.txt", ".env"),
+		"silent swap of copies": move("other.txt", "plain.txt") + move("plain.txt", "other.txt"),
+	}
+	allowed := map[string]string{
+		"several files the sandbox had": del("other.txt") + del("plain.txt") + "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+n\n",
+		"a file the sandbox had":        del("other.txt"),
+		"a file gone from both":         del("gone.txt"),
+		"a new file":                    "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+n\n",
 	}
 	if caseInsensitiveFS(t, host) {
 		refused["case variant"] = del("secret.txt")
 		refused["folder case variant"] = del("keys/id")
 		refused["decomposed name"] = del("cafe\u0301.txt")
+		allowed["a copied file under another case"] = del("PLAIN.txt")
+		allowed["a copied file under another Unicode form"] = del("na\u00efve.txt")
 	}
 	for name, patch := range refused {
 		t.Run(name, func(t *testing.T) {
-			err := refuseHiddenChanges([]byte(patch), hidden, host, " of repo lib")
-			require.ErrorContains(t, err, "the patch of repo lib from the sandbox changes")
+			_, err := refuseChangesOutsideTheCopy([]byte(patch), copied, host, " of repo lib")
+			require.ErrorContains(t, err, "the patch of repo lib from the sandbox")
 			require.ErrorContains(t, err, "nothing was written")
 		})
 	}
-
-	for name, patch := range map[string]string{
-		"a file the agent could see":       del("other.txt"),
-		"a hidden file gone from the host": del("gone.txt"),
-		"a new file":                       "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+n\n",
-	} {
+	for name, patch := range allowed {
 		t.Run("allowed: "+name, func(t *testing.T) {
-			require.NoError(t, refuseHiddenChanges([]byte(patch), hidden, host, ""))
+			_, err := refuseChangesOutsideTheCopy([]byte(patch), copied, host, "")
+			require.NoError(t, err)
 		})
 	}
 
-	require.ErrorContains(t, refuseHiddenChanges([]byte("not a patch\n"), hidden, host, ""), "could not read the patch")
+	require.ErrorContains(t, second(refuseChangesOutsideTheCopy([]byte(move("other.txt", "pub.txt")), copied, host, "")), "names a file under one name and writes it under another")
+	require.ErrorContains(t, second(refuseChangesOutsideTheCopy([]byte(del("Secret.txt")), copied, host, "")), "changes Secret.txt, which the sandbox copy never had")
+	require.ErrorContains(t, second(refuseChangesOutsideTheCopy([]byte("not a patch\n"), copied, host, "")), "could not read the patch")
 }
 
 func TestExportIgnoresReplaceRefs(t *testing.T) {
@@ -431,7 +474,7 @@ func TestExportOfSeveralReposRefusesAChangedLeftOutFile(t *testing.T) {
 	if !caseInsensitiveFS(t, host) {
 		s.patches["lib"] = "delete config/local.json\n"
 	}
-	require.NoError(t, writeHiddenList(hiddenListPath(cfg, "lib"), []byte(nulList("config/local.json"))))
+	require.NoError(t, writeCopyRecord(cfg, "lib", copyRecord{hidden: []byte(nulList("config/local.json")), copied: []byte(nulList("config"))}))
 	var buf strings.Builder
 	err := ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{Apply: true, InfoWriter: &buf})
 	require.ErrorContains(t, err, "the patch of repo lib from the sandbox changes config/")
@@ -440,7 +483,7 @@ func TestExportOfSeveralReposRefusesAChangedLeftOutFile(t *testing.T) {
 	require.Empty(t, s.applied)
 }
 
-func TestHiddenTrackedPathsMatchesFilesNotNames(t *testing.T) {
+func TestTheProbeMatchesFilesNotNames(t *testing.T) {
 	skipIfNoGit(t)
 	dir := t.TempDir()
 	initGitRepo(t, dir)
@@ -454,7 +497,7 @@ func TestHiddenTrackedPathsMatchesFilesNotNames(t *testing.T) {
 	require.Equal(t, []string{"h.json"}, splitNul(hiddenFor(t, dir)), "a copied file is not hidden whatever case its name takes, and a hidden file stays hidden even with a copied hard link")
 }
 
-func TestHiddenTrackedPathsSkipsFilesGoneFromTheHost(t *testing.T) {
+func TestTheProbeRecordsHiddenFilesGoneFromTheHost(t *testing.T) {
 	skipIfNoGit(t)
 	dir := t.TempDir()
 	initGitRepo(t, dir)
@@ -462,10 +505,10 @@ func TestHiddenTrackedPathsSkipsFilesGoneFromTheHost(t *testing.T) {
 	runGit(t, dir, "add", "-A")
 	runGit(t, dir, "commit", "-q", "-m", "base")
 	require.NoError(t, os.Remove(filepath.Join(dir, "b.json")))
-	require.Equal(t, []string{"a.json"}, splitNul(hiddenFor(t, dir)), "a file already gone from the host has nothing to protect")
+	require.Equal(t, []string{"a.json", "b.json"}, splitNul(hiddenFor(t, dir)), "a hidden file restored on the host later must still not look deleted")
 }
 
-func TestHiddenTrackedPathsMatchesDecomposedNames(t *testing.T) {
+func TestTheProbeMatchesDecomposedNames(t *testing.T) {
 	skipIfNoGit(t)
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS stores names in either Unicode form and git reports them composed")
@@ -494,10 +537,11 @@ func TestAFailedProbeKeepsTheOldRecord(t *testing.T) {
 	runHostGitTracked = func(string) ([]byte, error) { return nil, errors.New("git broke") }
 	dir := t.TempDir()
 	writeRepoFiles(t, dir, map[string]string{".bubbleignore": "x\n"})
-	require.NoError(t, writeHiddenList(hiddenListPath(cfg, ""), []byte(nulList("old"))))
+	require.NoError(t, writeCopyRecord(cfg, "", copyRecord{hidden: []byte(nulList("old"))}))
 
 	require.ErrorContains(t, syncWorkspace(SharedVMName, cfg, dir), "git broke")
-	recorded, err := os.ReadFile(hiddenListPath(cfg, ""))
+	hiddenPath, _ := recordPaths(cfg, "")
+	recorded, err := os.ReadFile(hiddenPath)
 	require.NoError(t, err)
 	require.Equal(t, nulList("old"), string(recorded), "the copy did not start, so the old copy and its record stay")
 }
@@ -519,4 +563,30 @@ func TestTheHiddenCountCannotBeForgedByAFileName(t *testing.T) {
 	require.Equal(t, 2, parseHiddenKept(raw))
 	_, untracked := parseExportSummary(raw)
 	require.Contains(t, untracked, hiddenMarker+" 99", "a file named like the marker is listed as a file")
+}
+
+func second[T any](_ T, err error) error { return err }
+
+func TestAnExportedPathCountsAsTheSandboxs(t *testing.T) {
+	cfg := multiExportConfig(t)
+	host := t.TempDir()
+	cfg.AddedRepos[0].Path = host
+	s := &multiExportStub{
+		patches: map[string]string{"app": "diff app\n", "lib": "delete made.txt\n"},
+		stats:   map[string]string{"app": " 1 file changed", "lib": " 1 file changed"},
+	}
+	stubMultiExport(t, s)
+	require.NoError(t, writeCopyRecord(cfg, "lib", copyRecord{copied: []byte(nulList("a.txt"))}))
+	var buf strings.Builder
+	require.NoError(t, ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{InfoWriter: &buf}))
+	_, copiedPath := recordPaths(cfg, "lib")
+	copied, err := os.ReadFile(copiedPath)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a.txt", "made.txt"}, splitNul(copied))
+
+	writeRepoFiles(t, host, map[string]string{"made.txt": "the agent's file, applied by hand\n"})
+	require.NoError(t, ExportChanges(cfg.Name, cfg, "/src/app", ExportOptions{InfoWriter: &buf}), "a file an earlier export brought to the host is the sandbox's own")
+	copied, err = os.ReadFile(copiedPath)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a.txt", "made.txt"}, splitNul(copied))
 }
