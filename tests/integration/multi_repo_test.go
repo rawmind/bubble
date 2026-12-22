@@ -257,3 +257,117 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 		require.NoError(t, err, out)
 	})
 }
+
+func TestIntegration_SharedMultiRepoWritable(t *testing.T) {
+	requireRealVM(t)
+
+	bin := buildBinary(t)
+	proj := scratchProject(t)
+	other := scratchProject(t)
+	lib := scratchProject(t)
+	otherLib := scratchProject(t)
+	t.Cleanup(func() { destroySharedBestEffort(t, bin, proj) })
+
+	for _, dir := range []string{lib, otherLib} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "lib.txt"), []byte("one\n"), 0o644))
+		out, err := hostGit(t, dir, "add", "lib.txt")
+		require.NoError(t, err, out)
+		out, err = hostGit(t, dir, "commit", "-q", "-m", "lib base")
+		require.NoError(t, err, out)
+	}
+
+	outputDir := func(dir string) string {
+		name, err := naming.NameWithPostfix(dir)
+		require.NoError(t, err)
+		cfg, err := config.New(name)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(cfg.OutputDir()) })
+		return cfg.OutputDir()
+	}
+	projOut, otherOut := outputDir(proj), outputDir(other)
+
+	t.Run("two projects each get their own writable lib", func(t *testing.T) {
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--shared", "--with", lib+"=lib:rw", "--", "sh", "-c",
+			`echo two >> ~/bubble/lib/lib.txt && echo new > ~/bubble/lib/libnew.txt && git -C ~/bubble/lib add lib.txt && echo m > newmain.txt && echo PROJ""WRITE`)
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "PROJWRITE")
+		require.Contains(t, stderr, "lib (writable")
+
+		stdout, stderr, code = runBubbleRun(t, bin, other, "", "--shared", "--with", otherLib+"=lib:rw", "--", "sh", "-c",
+			`test ! -f ~/bubble/lib/libnew.txt && echo OTHER""CLEAN && echo three >> ~/bubble/lib/lib.txt`)
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "OTHERCLEAN", "another project's lib must not see this project's changes")
+
+		lsOut, err := runBubble(t, bin, proj, "repo", "ls")
+		require.NoError(t, err, lsOut)
+		require.Contains(t, lsOut, "~/bubble/lib\twritable\t"+lib)
+		lsOut, err = runBubble(t, bin, other, "repo", "ls")
+		require.NoError(t, err, lsOut)
+		require.Contains(t, lsOut, "~/bubble/lib\twritable\t"+otherLib)
+
+		for _, dir := range []string{proj, other} {
+			statusOut, err := runBubble(t, bin, dir, "status")
+			require.NoError(t, err, statusOut)
+			require.Regexp(t, `VM name:\s+bubble-shared\n`, statusOut, "both projects must run in the shared VM")
+		}
+	})
+
+	t.Run("export writes each project's own patches", func(t *testing.T) {
+		out, err := runBubble(t, bin, proj, "export")
+		require.NoError(t, err, out)
+		libPatch, err := os.ReadFile(filepath.Join(projOut, "lib.patch"))
+		require.NoError(t, err, out)
+		require.Contains(t, string(libPatch), "libnew.txt")
+		require.Contains(t, string(libPatch), "+two")
+		require.NotContains(t, string(libPatch), "+three")
+		mainPatch, err := os.ReadFile(filepath.Join(projOut, filepath.Base(proj)+".patch"))
+		require.NoError(t, err, out)
+		require.Contains(t, string(mainPatch), "newmain.txt")
+
+		out, err = runBubble(t, bin, other, "export", "--repo", "lib")
+		require.NoError(t, err, out)
+		otherPatch, err := os.ReadFile(filepath.Join(otherOut, "lib.patch"))
+		require.NoError(t, err, out)
+		require.Contains(t, string(otherPatch), "+three")
+		require.NotContains(t, string(otherPatch), "libnew.txt")
+	})
+
+	t.Run("unexported changes block going read-only and keep the agent's index", func(t *testing.T) {
+		_, stderr, code := runBubbleRun(t, bin, proj, "", "--shared", "--with", lib+":ro", "--", "true")
+		require.Equal(t, 125, code)
+		require.Contains(t, stderr, "refusing to make repo lib read-only")
+
+		out, err := runBubble(t, bin, proj, "repo", "rm", "lib")
+		require.Error(t, err)
+		require.Contains(t, out, "refusing to remove repo lib")
+
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--shared", "--", "sh", "-c", "git -C ~/bubble/lib status --porcelain")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "M  lib.txt")
+		require.Contains(t, stdout, "?? libnew.txt")
+	})
+
+	t.Run("apply lands both repos and then it can go read-only", func(t *testing.T) {
+		out, err := runBubble(t, bin, proj, "export", "--apply")
+		require.NoError(t, err, out)
+		data, err := os.ReadFile(filepath.Join(lib, "lib.txt"))
+		require.NoError(t, err)
+		require.Equal(t, "one\ntwo\n", string(data))
+		_, err = os.Stat(filepath.Join(proj, "newmain.txt"))
+		require.NoError(t, err)
+
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--shared", "--with", lib+":ro", "--", "sh", "-c", "touch ~/bubble/lib/y 2>/dev/null || echo RO\"\"NOW")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "RONOW")
+
+		out, err = runBubble(t, bin, proj, "repo", "rm", "lib")
+		require.NoError(t, err, out)
+	})
+
+	t.Run("the other project's writable lib is untouched", func(t *testing.T) {
+		stdout, stderr, code := runBubbleRun(t, bin, other, "", "--shared", "--", "sh", "-c", "cat ~/bubble/lib/lib.txt; touch ~/bubble/lib/z && echo STILL\"\"RW")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+		require.Contains(t, stdout, "three")
+		require.Contains(t, stdout, "STILLRW")
+	})
+}
