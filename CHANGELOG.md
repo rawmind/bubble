@@ -96,6 +96,18 @@ All notable changes to bubble are documented here. The format follows
   `bubble export -o <file>` (outside bubble's output directory). Export leaves out files git
   ignores and volume data; back up any you need.
 
+### Security
+
+- `bubble export` refuses a patch that copies or renames a file, and diffs with
+  `--no-renames`. Before, an agent could write a patch whose `copy from` named any host
+  file, and `bubble export --apply` copied that file into the repo, from where the next
+  copy-in handed it to the agent.
+- Text from the sandbox in export summaries and errors is stripped of terminal escape
+  sequences, and only the last diffstat line is shown, so the agent cannot fake bubble's
+  status lines.
+- Making a writable repo read-only copies it in again from the host, so files the agent
+  hid from git do not stay in a repo meant as a reference. `--no-sync` refuses the switch.
+
 ## [0.2.0] - 2026-12-16
 
 First public release.

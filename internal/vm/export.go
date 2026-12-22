@@ -99,10 +99,10 @@ func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, pr
 		"  git ls-files -z --others --exclude-standard | GIT_INDEX_FILE=\"$EXPORT_INDEX\" xargs -0 -r git add -N\n" +
 		"fi\n" +
 		"if [ -n \"$DRY_RUN\" ]; then\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --stat \"$HOST_HEAD\" >&2\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --stat \"$HOST_HEAD\" >&2\n" +
 		"else\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --binary \"$HOST_HEAD\"\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --shortstat \"$HOST_HEAD\" >&2\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --binary \"$HOST_HEAD\"\n" +
+		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --shortstat \"$HOST_HEAD\" >&2\n" +
 		"fi\n" +
 		"echo \"" + untrackedMarker + "\" >&2\n" +
 		"git ls-files --others --exclude-standard >&2\n"
@@ -181,17 +181,20 @@ func writePatchFile(path string, data []byte) error {
 }
 
 func applyPatchToHost(projectDir string, patch []byte, merge bool) error {
+	if err := refuseCopiesAndRenames(patch); err != nil {
+		return fmt.Errorf("bubble: error: refusing to apply a patch that %v — host working tree left untouched", err)
+	}
 	if merge {
 		if out, err := runHostGitApply(projectDir, patch, "--3way"); err != nil {
-			return subprocess.WrapExitError("Failed to apply patch to host working tree", out, err)
+			return subprocess.WrapExitError("Failed to apply patch to host working tree", readout.Console(out), err)
 		}
 		return nil
 	}
 	if out, err := runHostGitApply(projectDir, patch, "--check"); err != nil {
-		return fmt.Errorf("bubble: error: cannot apply cleanly — host working tree left untouched: %s", strings.TrimSpace(string(out)))
+		return fmt.Errorf("bubble: error: cannot apply cleanly — host working tree left untouched: %s", readout.Field(strings.TrimSpace(string(out))))
 	}
 	if out, err := runHostGitApply(projectDir, patch); err != nil {
-		return subprocess.WrapExitError("Failed to apply patch to host working tree", out, err)
+		return subprocess.WrapExitError("Failed to apply patch to host working tree", readout.Console(out), err)
 	}
 	return nil
 }
@@ -438,6 +441,7 @@ func refuseUnfinishedExportTargets(vmName string, cfg config.Config, targets []e
 
 func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOptions, multi bool) (exportResult, error) {
 	patch, out, err := runExportContainer(vmName, buildExportContainerArgs(t.vmPath, t.mountPoint, t.hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
+	out = readout.Console(out)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "bubble: error:") {
 			return exportResult{}, err
@@ -472,6 +476,13 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 			untracked = append(untracked, line)
 		}
 	}
+	if err := refuseCopiesAndRenames(patch); err != nil {
+		of := ""
+		if multi {
+			of = " of repo " + t.name
+		}
+		return exportResult{}, fmt.Errorf("bubble: error: the patch%s from the sandbox %v, which an export never does — git apply would read that file from the host, so nothing was written", of, err)
+	}
 	if opts.NoUntracked && len(untracked) > 0 {
 		where := ""
 		if multi {
@@ -480,7 +491,24 @@ func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOpti
 		fmt.Fprintf(os.Stderr, "bubble: warning: %d untracked file(s)%s were not included in the exported patch (never staged with git add): %s\n",
 			len(untracked), where, strings.Join(untracked, ", "))
 	}
-	return exportResult{target: t, patch: patch, summary: strings.TrimSpace(statSegment)}, nil
+	summary := strings.TrimSpace(statSegment)
+	if !opts.DryRun && summary != "" {
+		summary = readout.Inline(lastLine(summary))
+	}
+	return exportResult{target: t, patch: patch, summary: summary}, nil
+}
+
+var patchCopySources = [][]byte{[]byte("copy from "), []byte("rename from ")}
+
+func refuseCopiesAndRenames(patch []byte) error {
+	for _, line := range bytes.Split(patch, []byte("\n")) {
+		for _, prefix := range patchCopySources {
+			if bytes.HasPrefix(line, prefix) {
+				return fmt.Errorf("names a file to copy or rename (%s)", readout.Inline(string(line)))
+			}
+		}
+	}
+	return nil
 }
 
 func writeSingleExport(cfg config.Config, r exportResult, opts ExportOptions, infoW io.Writer, multi bool) error {
@@ -600,6 +628,9 @@ func printMultiSummary(w io.Writer, cfg config.Config, results []exportResult) {
 func applyPatchesToHost(results []exportResult, merge bool) error {
 	var pending []exportResult
 	for _, r := range results {
+		if err := refuseCopiesAndRenames(r.patch); err != nil {
+			return fmt.Errorf("bubble: error: refusing to apply the patch of repo %s, which %v — no host repo was changed", r.target.name, err)
+		}
 		if len(r.patch) > 0 {
 			pending = append(pending, r)
 		}
@@ -608,7 +639,7 @@ func applyPatchesToHost(results []exportResult, merge bool) error {
 		var refusals []string
 		for _, r := range pending {
 			if out, err := runHostGitApply(r.target.hostDir, r.patch, "--check"); err != nil {
-				refusals = append(refusals, fmt.Sprintf("repo %s: %s", r.target.name, strings.TrimSpace(string(out))))
+				refusals = append(refusals, fmt.Sprintf("repo %s: %s", r.target.name, readout.Field(strings.TrimSpace(string(out)))))
 			}
 		}
 		if len(refusals) > 0 {
@@ -631,7 +662,7 @@ func applyPatchesToHost(results []exportResult, merge bool) error {
 				failed = "it may now hold conflict markers or partly applied changes"
 			}
 			return fmt.Errorf("bubble: error: applying the patch of repo %s to %s failed, and %s: %s\nbubble: changed on the host before it: %s; not applied: %s. Each patch is also in the export folder, to apply by hand",
-				r.target.name, readout.Inline(r.target.hostDir), failed, strings.TrimSpace(string(out)), listOrNone(applied), listOrNone(rest))
+				r.target.name, readout.Inline(r.target.hostDir), failed, readout.Field(strings.TrimSpace(string(out))), listOrNone(applied), listOrNone(rest))
 		}
 		applied = append(applied, r.target.name)
 	}

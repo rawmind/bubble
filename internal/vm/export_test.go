@@ -90,11 +90,11 @@ func TestBuildExportContainerArgs_ContainsExpectedElements(t *testing.T) {
 	assertEnvInjected("DRY_RUN")
 
 	script := args[len(args)-1]
-	const patchLine = "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --binary \"$HOST_HEAD\"\n"
-	const statLine = "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --stat \"$HOST_HEAD\" >&2\n"
+	const patchLine = "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --binary \"$HOST_HEAD\"\n"
+	const statLine = "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --stat \"$HOST_HEAD\" >&2\n"
 	require.Contains(t, script, "[ -n \"$DRY_RUN\" ]")
 	require.Contains(t, script, statLine)
-	require.Contains(t, script, "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --shortstat \"$HOST_HEAD\" >&2\n")
+	require.Contains(t, script, "GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --shortstat \"$HOST_HEAD\" >&2\n")
 	require.Contains(t, script, patchLine, "the patch is the only thing written to stdout")
 
 	dryRunIdx := strings.Index(script, "[ -n \"$DRY_RUN\" ]")

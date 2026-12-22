@@ -191,7 +191,7 @@ func modeChangeReason(repo config.Repo) string {
 	return "make repo " + repo.Name + " " + repo.Mode()
 }
 
-func checkRepoModeChanges(vmName string, cfg config.Config) error {
+func checkRepoModeChanges(vmName string, cfg config.Config, recopy bool) error {
 	stored, _, err := config.ReadRepos(cfg)
 	if err != nil {
 		return err
@@ -207,7 +207,13 @@ func checkRepoModeChanges(vmName string, cfg config.Config) error {
 		if repo.Writable {
 			continue
 		}
+		if !recopy {
+			return fmt.Errorf("bubble: error: making repo %s read-only copies it in again from the host, and --no-sync never copies anything in — run the same command without --no-sync", repo.Name)
+		}
 		if err := refuseUnexportedRepoChanges(vmName, cfg, repo, fmt.Sprintf("bubble: error: refusing to make repo %s read-only, because its copy in the sandbox has changes that are not on the host", repo.Name), fmt.Sprintf("to keep them, apply them on the host with `bubble export --repo %s --apply` and re-run; to drop them, run `bubble reset --repo %s`, which copies the repo in again from the host, and re-run", repo.Name, repo.Name)); err != nil {
+			return err
+		}
+		if err := removeAddedRepoCopy(vmName, cfg, repo.Name); err != nil {
 			return err
 		}
 	}
@@ -252,10 +258,12 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 	if len(patch) == 0 {
 		return nil
 	}
-	if _, err := runHostGitApply(repo.Path, patch, "--reverse", "--check"); err == nil {
-		return nil
+	if refuseCopiesAndRenames(patch) == nil {
+		if _, err := runHostGitApply(repo.Path, patch, "--reverse", "--check"); err == nil {
+			return nil
+		}
 	}
-	stat, _ := parseExportSummary(string(out))
+	stat, _ := parseExportSummary(string(readout.Console(out)))
 	summary := strings.TrimSpace(stat)
 	if summary == "" {
 		summary = "untracked files"
@@ -353,7 +361,7 @@ func guardRepoChange(vmName string, cfg config.Config) error {
 }
 
 func prepareReposExclusive(vmName string, cfg config.Config) error {
-	if err := checkRepoModeChanges(vmName, cfg); err != nil {
+	if err := checkRepoModeChanges(vmName, cfg, true); err != nil {
 		return err
 	}
 	needCopy, err := addedReposNeedCopy(vmName, cfg)

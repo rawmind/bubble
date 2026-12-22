@@ -89,14 +89,45 @@ func TestModeChangesCheckForUnexportedWorkOnlyWhenGoingReadOnly(t *testing.T) {
 
 	checked := stubUnexportedCheck(t, errors.New("dirty"))
 	cfg.AddedRepos = []config.Repo{{Name: "lib", Path: "/src/lib", Writable: true}, {Name: "c", Path: "/src/c", Writable: true}}
-	require.NoError(t, checkRepoModeChanges("bubble-x", cfg), "making a repo writable keeps its copy and needs no check")
+	require.NoError(t, checkRepoModeChanges("bubble-x", cfg, true), "making a repo writable keeps its copy and needs no check")
 	require.Empty(t, *checked)
 
 	cfg.AddedRepos = []config.Repo{{Name: "lib", Path: "/src/lib"}, {Name: "c", Path: "/src/c"}}
-	err := checkRepoModeChanges("bubble-x", cfg)
+	err := checkRepoModeChanges("bubble-x", cfg, true)
 	require.ErrorContains(t, err, "refusing to make repo lib read-only")
 	require.ErrorContains(t, err, "bubble export --repo lib")
 	require.Equal(t, []string{"lib"}, *checked)
+}
+
+func TestGoingReadOnlyCopiesTheRepoInAgain(t *testing.T) {
+	home := t.TempDir()
+	stubNothingLive(t)
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir()}
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{{Name: "lib", Path: "/src/lib", Writable: true}}}))
+	checked := stubUnexportedCheck(t, nil)
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+	var removed []string
+	runShellExec = func(_ string, args ...string) ([]byte, error) {
+		switch {
+		case len(args) == 3 && args[2] == "echo $HOME":
+			return []byte(home + "\n"), nil
+		case len(args) == 4 && args[0] == "sudo" && strings.HasPrefix(args[3], "rm -rf -- "):
+			removed = append(removed, args[3])
+		}
+		return nil, nil
+	}
+	cfg.AddedRepos = []config.Repo{{Name: "lib", Path: "/src/lib"}}
+
+	err := checkRepoModeChanges("bubble-x", cfg, false)
+	require.ErrorContains(t, err, "--no-sync never copies anything in")
+	require.Empty(t, *checked)
+	require.Empty(t, removed)
+
+	require.NoError(t, checkRepoModeChanges("bubble-x", cfg, true))
+	require.Equal(t, []string{"lib"}, *checked)
+	require.Len(t, removed, 1, "the old copy and its marker go, so the next step copies the repo in fresh from the host")
+	require.Contains(t, removed[0], ".repos/lib' ")
 }
 
 func TestModeChangeRefusedWhileASessionIsLive(t *testing.T) {
@@ -106,7 +137,7 @@ func TestModeChangeRefusedWhileASessionIsLive(t *testing.T) {
 	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir()}
 	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{{Name: "lib", Path: "/src/lib"}}}))
 	cfg.AddedRepos = []config.Repo{{Name: "lib", Path: "/src/lib", Writable: true}}
-	err := checkRepoModeChanges("bubble-x", cfg)
+	err := checkRepoModeChanges("bubble-x", cfg, true)
 	require.ErrorContains(t, err, "change its mode while a bubble session for this directory is live")
 	require.Empty(t, *checked)
 }
