@@ -46,4 +46,5 @@ func init() {
 	rootCmd.AddCommand(statusCmd)
 	rootCmd.AddCommand(composeCmd)
 	rootCmd.AddCommand(lsCmd)
+	rootCmd.AddCommand(repoCmd)
 }

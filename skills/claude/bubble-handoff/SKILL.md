@@ -70,6 +70,7 @@ Invocation rules, or the permission rules stop matching and the user is prompted
 - A patch touching any protected path (step 2) or containing binary content is not applied unless the user approves each such path by name, in chat, before the `apply` call.
 - Never read secret files (`.env*`, credentials). Check names and patterns only.
 - A synced run (without `--no-sync`) discards unexported sandbox work. Export before re-running.
+- Never add, remove or rename the repos the sandbox can see: no `--with`, `--as`, `bubble repo rm` or `bubble reset --repo`. Every added repo is more code the sandboxed agent can read and send out, so that is the user's decision. If the task needs another repo, tell the user and give them the command, `bubble shell --with <path>` with their usual flags, then stop until they have run it; later runs include it by themselves. In the brief, say that the project is the start folder and other repos are read-only at `~/bubble/<name>`, as `bubble repo ls` shows.
 
 ## 1. Preflight
 

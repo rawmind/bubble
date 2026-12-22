@@ -15,6 +15,7 @@ func sharedSyncTestConfig(t *testing.T, name string) config.Config {
 	t.Helper()
 	sandboxDir := t.TempDir()
 	cfg := config.Config{
+		MainRepo:       "proj",
 		Name:           name,
 		SandboxDir:     sandboxDir,
 		ContainerdUser: "wanderer",

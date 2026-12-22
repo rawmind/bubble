@@ -62,6 +62,19 @@ func acquireExclusiveSession(cfg config.Config) (*sessionLock, error) {
 	return lock, nil
 }
 
+var exclusiveRetryWindow = 5 * time.Second
+
+func acquireExclusiveWithin(cfg config.Config, window time.Duration) (*sessionLock, error) {
+	started := time.Now()
+	for {
+		lock, err := acquireExclusiveSession(cfg)
+		if !errors.Is(err, errWorkspaceInUse) || time.Since(started) > window {
+			return lock, err
+		}
+		time.Sleep(workspaceLockPoll)
+	}
+}
+
 func joinSession(cfg config.Config, notices io.Writer) (*sessionLock, error) {
 	lock, err := openSessionLock(cfg)
 	if err != nil {
@@ -81,11 +94,11 @@ func joinSession(cfg config.Config, notices io.Writer) (*sessionLock, error) {
 		waited := time.Since(started)
 		if waited > workspaceLockTimeout {
 			lock.release()
-			return nil, fmt.Errorf("bubble: error: a `bubble run` or `bubble reset` is still preparing this project's sandbox workspace (lock held on %q) — wait for it to finish and try again", lock.path)
+			return nil, fmt.Errorf("bubble: error: a `bubble run`, `bubble reset` or repo copy is still preparing this project's sandbox workspace (lock held on %q) — wait for it to finish and try again. A repo that takes too long to copy can be removed with `bubble repo rm <name>`", lock.path)
 		}
 		if !announced && waited > sessionWaitNotice {
 			announced = true
-			fmt.Fprintln(notices, "bubble: waiting for a `bubble run` or `bubble reset` that is preparing this project's sandbox workspace...")
+			fmt.Fprintln(notices, "bubble: waiting for a `bubble run`, `bubble reset` or repo copy that is preparing this project's sandbox workspace...")
 		}
 		time.Sleep(workspaceLockPoll)
 	}

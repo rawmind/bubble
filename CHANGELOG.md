@@ -8,12 +8,23 @@ All notable changes to bubble are documented here. The format follows
 
 ### Added
 
+- `bubble shell --with <path>[=<name>]` and `bubble run --with ...` copy other git repos into
+  the workspace, read-only, at `~/bubble/<name>`. Each repo uses its own `.bubbleignore`. The
+  list is kept on the host and used at every start. `bubble repo ls` and `bubble repo rm`
+  show and change it; `bubble reset --repo <name>` copies one repo in again. `bubble status`
+  lists the repos.
 - `bubble reset` clears the sandbox workspace and copies the host project in again. It asks
   for confirmation unless given `--force` (`-y`), and refuses while a session, compose stack
   or export for the project is live.
 
 ### Changed
 
+- **The project is at `~/bubble/<name>` in the sandbox, not at `~/bubble`.** `<name>` is the
+  host folder's name; `--as <name>` sets another. Shells and commands start there, and
+  `$BUBBLE_DIR` points there. Scripts or agent instructions that use `~/bubble` as the project
+  folder must change. A project whose folder name has characters other than letters, digits,
+  `.`, `_` and `-`, or starts with `.`, `_` or `-`, needs `--as <name>` once. The workspace's
+  files stay where they are in the VM, so nothing is copied again.
 - bubble's exit codes now tell its own failures apart from the command it runs. `bubble run` and
   `bubble shell` still exit with the command's code. A failure or refusal of bubble itself exits with
   125, as `docker run` does, instead of 1. Interrupted by Ctrl-C it exits with 130, by `SIGTERM` with

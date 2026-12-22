@@ -181,6 +181,14 @@ a read-only tail of the VM console and this project's container logs.`,
 		fmt.Fprintf(w, "Presets:\t%s\n", presets)
 		fmt.Fprintf(w, "Own session live:\t%s\n", ownSession)
 		fmt.Fprintf(w, "Workspace:\t%s\n", sanitizeInline(workspace))
+		if repos, has, reposErr := config.ReadRepos(cfg); reposErr != nil {
+			fmt.Fprintf(w, "Repos:\t%s\n", statusUnknown)
+		} else if has {
+			fmt.Fprintf(w, "Repos:\t~/bubble/%s (main, writable)\n", repos.Main)
+			for _, repo := range repos.Added {
+				fmt.Fprintf(w, "  ~/bubble/%s\tread-only, from %s\n", repo.Name, sanitizeInline(repo.Path))
+			}
+		}
 		fmt.Fprintf(w, "Compose:\t%s\n", composeSummary)
 		for _, r := range composeServices {
 			fmt.Fprintf(w, "  %s\t%s\n", sanitizeInline(r.Service), sanitizeInline(r.Status))

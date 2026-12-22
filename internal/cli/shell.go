@@ -34,6 +34,8 @@ func init() {
 	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	shellCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset for this sandbox (repeatable; order is install order)")
 	shellCmd.Flags().BoolVar(&sharedFlag, "shared", false, "run this project inside the single global shared VM (bubble-shared) instead of a per-project VM")
+	shellCmd.Flags().StringArrayVar(&withFlag, "with", nil, "add another repo to the workspace, read-only, at ~/bubble/<name>: <path>[=<name>] (repeatable; remembered for later starts). Read-only is not private: the agent can read and send out anything in it")
+	shellCmd.Flags().StringVar(&asFlag, "as", "", "name of this project's folder under ~/bubble in the sandbox (default: the host folder's name)")
 	shellCmd.Flags().StringVar(&networkFlag, "network", "", "attach the sandbox container to this CNI network (created if missing); overrides the auto-joined project network")
 }
 
@@ -57,10 +59,17 @@ the same sandbox.`,
 
 		warnLegacyMount(target.vmName, target.cfg)
 
+		early, err := bindSharedBeforeSession(target.cfg)
+		if err != nil {
+			return err
+		}
+		if early {
+			return enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag)
+		}
+
 		if err := enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag); err != nil {
 			return err
 		}
-
 		return recordSharedBinding(target.cfg)
 	},
 }
@@ -141,6 +150,10 @@ func prepareSandbox() (sandboxTarget, error) {
 	}
 	cfg.Presets = presets
 
+	if err := loadRepos(&cfg, cwd, withFlag, asFlag); err != nil {
+		return sandboxTarget{}, err
+	}
+
 	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
@@ -150,6 +163,17 @@ func prepareSandbox() (sandboxTarget, error) {
 	}
 
 	return sandboxTarget{vmName: vmName, cfg: cfg, cwd: cwd}, nil
+}
+
+func bindSharedBeforeSession(cfg config.Config) (bool, error) {
+	if !sharedFlag {
+		return false, nil
+	}
+	exists, err := perProjectVMExists(cfg.Name)
+	if err != nil || exists {
+		return false, nil
+	}
+	return true, recordSharedBinding(cfg)
 }
 
 func recordSharedBinding(cfg config.Config) error {

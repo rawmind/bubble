@@ -9,7 +9,7 @@ import (
 )
 
 func TestBaseImageTagFor(t *testing.T) {
-	cfg := config.Config{Name: "bubble-proj-1111111111111111", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-proj-1111111111111111", ContainerdUser: "wanderer"}
 
 	t.Run("per-project", func(t *testing.T) {
 		vmName := cfg.Name
@@ -26,7 +26,7 @@ func TestBaseImageTagFor(t *testing.T) {
 	})
 
 	t.Run("two projects in the shared VM get distinct base tags", func(t *testing.T) {
-		other := config.Config{Name: "bubble-other-2222222222222222", ContainerdUser: "wanderer"}
+		other := config.Config{MainRepo: "proj", Name: "bubble-other-2222222222222222", ContainerdUser: "wanderer"}
 		require.NotEqual(t, baseImageTagFor(SharedVMName, cfg), baseImageTagFor(SharedVMName, other))
 	})
 

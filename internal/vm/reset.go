@@ -61,6 +61,11 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 	}
 	defer session.release()
 
+	cfg, err = refreshRepos(cfg)
+	if err != nil {
+		return err
+	}
+
 	if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 		return err
 	}
@@ -73,6 +78,12 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 		if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 			return err
 		}
-		return populateWorkspace(vmName, cfg, projectDir)
+		if err := populateWorkspace(vmName, cfg, projectDir); err != nil {
+			return err
+		}
+		if cfg.MainRepo == "" {
+			return nil
+		}
+		return ensureAddedRepos(vmName, cfg, true)
 	})
 }

@@ -68,7 +68,7 @@ func TestIntegration_ExportOverhaul(t *testing.T) {
 	)
 
 	setupCmd, setupWant := okSignal("SETUPOK")
-	setup := "cd ~/bubble && " +
+	setup := "" +
 		"printf '" + modMarker + "\\n' >> README-scratch.txt && " +
 		"printf '" + textMarker + "\\n' > " + textFile + " && " +
 		"printf 'BUBBLEBIN\\000\\001\\002\\003\\377\\376\\375\\000BINEND' > " + binFile + " && " +

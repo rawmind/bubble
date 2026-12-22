@@ -107,7 +107,6 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	sessionLabel := cfg.Name
 	runUser := cfg.ContainerdUser
 	slog.Debug("entering sandbox shell", "vmName", vmName, "vmWorkspacePath", vmWorkspacePath, "imageTag", imageTag, "runUser", runUser)
-	home := "/home/" + runUser
 	args := []string{
 		"shell", vmName, "--",
 		"sudo", "nerdctl", "run", "--rm",
@@ -134,9 +133,19 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	for _, m := range mountSet.Files {
 		args = append(args, "-v", m.VMPath+":"+m.ContainerEntry.Path)
 	}
+	mainName, err := mainRepoName(cfg)
+	if err != nil {
+		return nil, err
+	}
+	repoMounts, err := addedRepoMounts(vmName, cfg)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "-e", "BUBBLE_DIR="+workspaceMountPoint(cfg, mainName))
+	args = append(args, "-v", vmWorkspacePath+":"+workspaceMountPoint(cfg, mainName))
+	args = append(args, repoMounts...)
 	args = append(args,
-		"-v", vmWorkspacePath+":"+home+"/bubble",
-		"-w", home+"/bubble",
+		"-w", workspaceMountPoint(cfg, mainName),
 		"--label", "bubble.session="+sessionLabel,
 		imageTag,
 	)
@@ -313,27 +322,30 @@ func stageSSHConfig(cfg config.Config, vmName string) (string, error) {
 }
 
 func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
-	ignoreMatcher, err := readBubbleIgnore(projectDir)
-	if err != nil {
-		return err
-	}
-
 	workspaceDest, err := workspaceDestFor(vmName, cfg)
 	if err != nil {
 		return err
 	}
+	return syncDir(vmName, cfg, projectDir, workspaceDest)
+}
 
-	if out, err := runShellExec(vmName, "mkdir", "-p", workspaceDest); err != nil {
+func syncDir(vmName string, cfg config.Config, source, dest string) error {
+	ignoreMatcher, err := readBubbleIgnore(source)
+	if err != nil {
+		return err
+	}
+
+	if out, err := runShellExec(vmName, "mkdir", "-p", dest); err != nil {
 		return subprocess.WrapExitError("Failed to prepare sandbox workspace directory", out, err)
 	}
 
-	slog.Debug("syncing workspace", "projectDir", projectDir, "workspaceDest", workspaceDest)
+	slog.Debug("syncing workspace", "source", source, "dest", dest)
 
 	stagedPath, err := stageSSHConfig(cfg, vmName)
 	if err != nil {
 		return err
 	}
-	built := buildRsyncArgs(ignoreMatcher, projectDir+"/", "lima-"+vmName+":"+workspaceDest+"/")[1:]
+	built := buildRsyncArgs(ignoreMatcher, source+"/", "lima-"+vmName+":"+dest+"/")[1:]
 	split := len(built) - 2
 	rsyncArgs := make([]string, 0, len(built)+3)
 	rsyncArgs = append(rsyncArgs, built[:split]...)
@@ -343,7 +355,7 @@ func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
 	}
 
-	return chownWorkspaceToRunUser(vmName, cfg, workspaceDest)
+	return chownWorkspaceToRunUser(vmName, cfg, dest)
 }
 
 func repairRootOwnedWorkspaceFiles(vmName string, cfg config.Config, workspaceDest string) error {
@@ -822,7 +834,7 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
-	session, err := joinSession(cfg, workspaceNoticeWriter)
+	session, cfg, err := joinSessionWithRepos(vmName, cfg)
 	if err != nil {
 		return err
 	}
@@ -871,18 +883,38 @@ const (
 	WorkspaceNoSync
 )
 
-func prepareRunWorkspace(vmName string, cfg config.Config, projectDir string, mode WorkspaceMode) error {
+func prepareRunWorkspace(vmName string, cfg config.Config, projectDir string, mode WorkspaceMode) (config.Config, error) {
 	if err := guardAgainstConcurrentRun(vmName, cfg); err != nil {
-		return err
+		return cfg, err
+	}
+	cfg, err := refreshRepos(cfg)
+	if err != nil {
+		return cfg, err
 	}
 	switch mode {
 	case WorkspaceSync:
-		return reimportWorkspace(vmName, cfg, projectDir)
+		if err := reimportWorkspace(vmName, cfg, projectDir); err != nil {
+			return cfg, err
+		}
+		err = ensureAddedRepos(vmName, cfg, true)
 	case WorkspaceNoSync:
-		return refuseUnfinishedWorkspace(vmName, cfg)
+		if err := refuseUnfinishedWorkspace(vmName, cfg); err != nil {
+			return cfg, err
+		}
+		if err := refuseMissingAddedRepos(vmName, cfg); err != nil {
+			return cfg, err
+		}
+		err = storeRepoList(cfg)
 	default:
-		return ensureWorkspacePopulated(vmName, cfg, projectDir)
+		if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
+			return cfg, err
+		}
+		err = prepareReposExclusive(vmName, cfg)
 	}
+	if err == nil {
+		announceRepos(workspaceNoticeWriter, cfg)
+	}
+	return cfg, err
 }
 
 func RunCommand(vmName string, cfg config.Config, projectDir string, networkName string, command []string, mode WorkspaceMode) error {
@@ -903,7 +935,8 @@ func RunCommand(vmName string, cfg config.Config, projectDir string, networkName
 	}
 	defer session.release()
 
-	if err := prepareRunWorkspace(vmName, cfg, projectDir, mode); err != nil {
+	cfg, err = prepareRunWorkspace(vmName, cfg, projectDir, mode)
+	if err != nil {
 		return err
 	}
 

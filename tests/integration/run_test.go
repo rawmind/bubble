@@ -88,9 +88,9 @@ func TestIntegration_Run(t *testing.T) {
 
 	t.Run("hostile argv reaches the container byte-for-byte", func(t *testing.T) {
 		hostile := []string{
-			"x; touch ~/bubble/PWNED",
-			"$(touch ~/bubble/PWNED)",
-			"`touch ~/bubble/PWNED`",
+			"x; touch PWNED",
+			"$(touch PWNED)",
+			"`touch PWNED`",
 			`"double" 'single' \back\slash`,
 			"*",
 			"~",

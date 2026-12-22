@@ -21,6 +21,7 @@ func testConfig(t *testing.T) config.Config {
 	t.Setenv("HOME", tmpHome)
 	cfg, err := config.New(testVMName)
 	require.NoError(t, err)
+	cfg.MainRepo = "proj"
 	return cfg
 }
 

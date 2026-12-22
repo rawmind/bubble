@@ -56,7 +56,7 @@ func mustRunArgs(t *testing.T, vmName, vmWorkspacePath string, cfg config.Config
 }
 
 func TestBuildContainerRunArgs_MountSetErrorAborts(t *testing.T) {
-	cfg := config.Config{Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer"}
 	cfg.Presets = []preset.Preset{
 		preset.New("claude-ish", []preset.Mount{
 			{Path: ".claude", Kind: "dir", Mode: "0700"},
@@ -72,7 +72,7 @@ func TestBuildContainerRunArgs_MountSetErrorAborts(t *testing.T) {
 
 func bareRunArgsTestConfig(t *testing.T, name, user string) config.Config {
 	t.Helper()
-	cfg := config.Config{Name: name, SandboxDir: t.TempDir(), ContainerdUser: user}
+	cfg := config.Config{MainRepo: "proj", Name: name, SandboxDir: t.TempDir(), ContainerdUser: user}
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 	return cfg
 }
@@ -87,8 +87,9 @@ func TestBuildContainerRunArgs_BareDefault(t *testing.T) {
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
-		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
-		"-w", "/home/wanderer/bubble",
+		"-e", "BUBBLE_DIR=/home/wanderer/bubble/proj",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
+		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",
 		"bubble-agent",
 		"bash", "-l",
@@ -131,7 +132,7 @@ func TestRunContainerShell_MutesStderrAroundRawModeWindow(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte("/home/testuser\n"), nil
 	}
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
 	execCommand = func(name string, arg ...string) *exec.Cmd {
 		return exec.Command("sh", "-c", "exit 0")
 	}
@@ -179,7 +180,7 @@ func TestRunContainerShell_LogsArgvAtDebug(t *testing.T) {
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		return []byte("/home/testuser\n"), nil
 	}
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
 	execCommand = func(name string, arg ...string) *exec.Cmd {
 		return exec.Command("sh", "-c", "exit 0")
 	}
@@ -217,8 +218,9 @@ func TestBuildContainerRunArgs_OrderAndFlags(t *testing.T) {
 		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
 		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
-		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
-		"-w", "/home/wanderer/bubble",
+		"-e", "BUBBLE_DIR=/home/wanderer/bubble/proj",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
+		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",
 		"bubble-agent",
 		"bash", "-l",
@@ -253,8 +255,9 @@ func TestBuildContainerRunArgs_OmitsNetworkFlagWhenEmpty(t *testing.T) {
 		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
 		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
-		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
-		"-w", "/home/wanderer/bubble",
+		"-e", "BUBBLE_DIR=/home/wanderer/bubble/proj",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
+		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",
 		"bubble-agent",
 		"bash", "-l",
@@ -332,7 +335,7 @@ func TestResolveShellNetwork_AutoJoinExistingPatchesNeverCreates(t *testing.T) {
 		return nil, nil
 	}
 
-	cfg := config.Config{Name: "bubble-foo-0000000000000000"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-foo-0000000000000000"}
 	name, err := resolveShellNetwork("bubble-foo-0000000000000000", cfg, "")
 	require.NoError(t, err)
 	require.Equal(t, networkNameFor(cfg.Name), name, "auto-join returns the derived project network name")
@@ -371,7 +374,7 @@ func TestResolveShellNetwork_AutoJoinMissingReturnsEmpty(t *testing.T) {
 		return nil, nil
 	}
 
-	cfg := config.Config{Name: "bubble-foo-0000000000000000"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-foo-0000000000000000"}
 	name, err := resolveShellNetwork("bubble-foo-0000000000000000", cfg, "")
 	require.NoError(t, err)
 	require.Equal(t, "", name, "a missing derived network yields a plain shell (empty name)")
@@ -408,7 +411,7 @@ func TestProbeNetworkReachable_LoopbackDownReturnsChecklist(t *testing.T) {
 		return nil, nil
 	}
 
-	cfg := config.Config{Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
 	err := probeNetworkReachable("bubble-foo-0000000000000000", cfg, "bubble-foo_default")
 	require.Error(t, err)
 
@@ -441,7 +444,7 @@ func TestProbeNetworkReachable_HealthyEmptyNetworkPassesSilently(t *testing.T) {
 		return nil, nil
 	}
 
-	cfg := config.Config{Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
 	err := probeNetworkReachable("bubble-foo-0000000000000000", cfg, "bubble-foo_default")
 	require.NoError(t, err, "a healthy loopback-up network with no peers is benign")
 }
@@ -455,7 +458,7 @@ func TestProbeNetworkReachable_UnrecognizedFailureWraps(t *testing.T) {
 		return []byte("some unrelated nerdctl failure"), fakeExitError(1)
 	}
 
-	cfg := config.Config{Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-foo-0000000000000000", ContainerdUser: "wanderer"}
 	err := probeNetworkReachable("bubble-foo-0000000000000000", cfg, "bubble-foo_default")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to probe sandbox network reachability")
@@ -569,7 +572,7 @@ func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
 	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
-	require.Contains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble")
+	require.Contains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble/proj")
 	require.NotContains(t, args, "/home/vmuser/workspace:/home/wanderer/bubble:ro")
 }
 
@@ -598,7 +601,11 @@ func TestBuildContainerRunArgs_NoTerminalEnv_OmitsEFlags(t *testing.T) {
 	cfg := buildContainerRunArgsTestConfig(t, "bubble-x", "wanderer")
 	args := mustRunArgs(t, "bubble-x", "/home/vmuser/workspace", cfg, nil, "")
 
-	require.NotContains(t, args, "-e")
+	for i, a := range args {
+		if a == "-e" {
+			require.Equal(t, "BUBBLE_DIR=/home/wanderer/bubble/proj", args[i+1], "without terminal env, BUBBLE_DIR is the only variable passed")
+		}
+	}
 }
 
 func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
@@ -618,8 +625,9 @@ func TestBuildContainerRunArgs_PassesThroughTerminalEnv(t *testing.T) {
 		"-v", "/home/wanderer/.config/cursor:/home/wanderer/.config/cursor",
 		"-v", "/home/wanderer/.claude:/home/wanderer/.claude",
 		"-v", "/home/wanderer/.claude.json:/home/wanderer/.claude.json",
-		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
-		"-w", "/home/wanderer/bubble",
+		"-e", "BUBBLE_DIR=/home/wanderer/bubble/proj",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
+		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",
 		"bubble-agent",
 		"bash", "-l",
@@ -671,11 +679,11 @@ func TestBuildContainerRunArgs_UserAndMountsUseRunUserParam(t *testing.T) {
 	require.Contains(t, wanderer, "/home/wanderer/.claude:/home/wanderer/.claude")
 	require.Contains(t, other, "/home/other/.claude:/home/other/.claude")
 
-	require.Contains(t, wanderer, "/home/vmuser/workspace:/home/wanderer/bubble")
-	require.Contains(t, other, "/home/vmuser/workspace:/home/other/bubble")
+	require.Contains(t, wanderer, "/home/vmuser/workspace:/home/wanderer/bubble/proj")
+	require.Contains(t, other, "/home/vmuser/workspace:/home/other/bubble/proj")
 
-	require.Contains(t, wanderer, "/home/wanderer/bubble")
-	require.Contains(t, other, "/home/other/bubble")
+	require.Contains(t, wanderer, "/home/wanderer/bubble/proj")
+	require.Contains(t, other, "/home/other/bubble/proj")
 }
 
 func TestRunWithTerminalRestoreOnPanic_RestoresBeforeRepanicking(t *testing.T) {
@@ -745,7 +753,7 @@ func TestRunContainerShell_MakeRawFailureStartsNothing(t *testing.T) {
 
 	t.Setenv("HOME", t.TempDir())
 
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
 	err := runContainerShell("bubble-testshell-0000000000000000", cfg, "", strings.NewReader(""), io.Discard, io.Discard)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not a tty (test)")
@@ -940,7 +948,7 @@ func TestEnterShell_RebuildsMissingImageAndEnters(t *testing.T) {
 	}
 
 	sandboxDir := t.TempDir()
-	testCfg := config.Config{Name: "bubble-testshell-0000000000000000", SandboxDir: sandboxDir, ContainerdUser: "wanderer"}
+	testCfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", SandboxDir: sandboxDir, ContainerdUser: "wanderer"}
 	require.NoError(t, os.WriteFile(testCfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 
 	var builtName string
@@ -989,7 +997,7 @@ func TestEnterShell_InspectFailureNonMissingIsReturned(t *testing.T) {
 		return nil
 	}
 
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
 	err := EnterShell("bubble-testshell-0000000000000000", cfg, "/tmp/bubble-test-project", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to check bubble-agent image")
@@ -1083,6 +1091,7 @@ func syncWorkspaceTestConfig(t *testing.T) config.Config {
 	t.Helper()
 	sandboxDir := t.TempDir()
 	cfg := config.Config{
+		MainRepo:       "proj",
 		Name:           "bubble-testshell-0000000000000000",
 		SandboxDir:     sandboxDir,
 		ContainerdUser: "wanderer",
@@ -1251,7 +1260,7 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 
 	projectDir := t.TempDir()
 
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer", SandboxDir: t.TempDir()}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer", SandboxDir: t.TempDir()}
 	runShellExec = func(name string, args ...string) ([]byte, error) {
 		switch {
 		case len(args) >= 3 && args[0] == "sh" && args[1] == "-c" && args[2] == "echo $HOME":
@@ -1986,8 +1995,11 @@ func TestWorkspaceCopyAlwaysMarks_SourceInvariant(t *testing.T) {
 	require.Equal(t, []string{"populateWorkspace"}, graph["syncWorkspace"],
 		"a copy that is not followed by the completion marker leaves the workspace in the pair the next entry reads as needing population, and that population is an unconfirmed rsync --delete over whatever the previous session produced. Route the copy through populateWorkspace so the marker cannot be skipped, or add a second named primitive with its own marker policy and extend this test's allowed set in the same commit. The set covers every mention of the identifier and not merely direct calls, so assigning syncWorkspace to a variable trips this too.")
 
-	require.Equal(t, []string{"syncWorkspace"}, graph["runRsyncPush"],
-		"the host-to-workspace push must stay inside syncWorkspace so there is exactly one argv builder, one ignore filter and one destination. A second push site can copy without marking and without the ignore rules. Extend this test's allowed set in the same commit if a second primitive is genuinely needed. The set covers every mention of the identifier and not merely direct calls, so assigning runRsyncPush to a variable trips this too.")
+	require.Equal(t, []string{"copyAddedRepo", "syncWorkspace"}, graph["syncDir"],
+		"every copy into the sandbox must go through a primitive that records its own completion marker: syncWorkspace for the main repo, copyAddedRepo for each added repo. Extend this test's allowed set in the same commit if a third is genuinely needed.")
+
+	require.Equal(t, []string{"syncDir"}, graph["runRsyncPush"],
+		"the host-to-workspace push must stay inside syncDir so there is exactly one argv builder and one ignore filter. A second push site can copy without marking and without the ignore rules. Extend this test's allowed set in the same commit if a second primitive is genuinely needed. The set covers every mention of the identifier and not merely direct calls, so assigning runRsyncPush to a variable trips this too.")
 }
 
 func TestPackageReferenceGraph_AttributesFunctionLiteralVarBodies(t *testing.T) {
