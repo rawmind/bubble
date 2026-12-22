@@ -32,7 +32,7 @@ func TestIntegration_RealSandbox(t *testing.T) {
 	})
 
 	wsCmd, wsWant := okSignal("WSSYNCED")
-	firstShell := enterShell(t, bin, proj, "test -f ~/bubble/README-scratch.txt && "+wsCmd)
+	firstShell := enterShell(t, bin, proj, "test -f README-scratch.txt && "+wsCmd)
 	require.NotContains(t, firstShell, "exit status 23",
 		"first bubble shell must build the image without the Dockerfile-copy exit-23 failure")
 	require.NotContains(t, firstShell, "Failed to copy Dockerfile into VM", firstShell)
@@ -90,7 +90,7 @@ func TestIntegration_RealSandbox(t *testing.T) {
 		okCmd, okWant := okSignal("COMMITOK")
 		failCmd, failWant := okSignal("COMMITFAIL")
 		committed := enterShell(t, bin, proj,
-			`cd ~/bubble && echo agentchange-EXPORTMARK > agent_file.txt && git add -A && git commit -q -m sandboxcommit && `+okCmd+` || `+failCmd)
+			`echo agentchange-EXPORTMARK > agent_file.txt && git add -A && git commit -q -m sandboxcommit && `+okCmd+` || `+failCmd)
 		require.Contains(t, committed, okWant,
 			"committing inside the sandbox must succeed: %s", committed)
 		require.NotContains(t, committed, failWant, committed)

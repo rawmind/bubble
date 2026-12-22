@@ -19,7 +19,9 @@ type Config struct {
 	SandboxDir     string
 	ContainerdUser string
 	DockerfilePath string
-	Presets []preset.Preset
+	Presets        []preset.Preset
+	MainRepo       string
+	AddedRepos     []Repo
 }
 
 func BaseDir() (string, error) {

@@ -16,14 +16,14 @@ import (
 
 func mountSetTestConfig(t *testing.T, presets ...preset.Preset) config.Config {
 	t.Helper()
-	cfg := config.Config{Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer", Presets: presets}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer", Presets: presets}
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 	return cfg
 }
 
 func namedMountSetTestConfig(t *testing.T, name string, presets ...preset.Preset) config.Config {
 	t.Helper()
-	cfg := config.Config{Name: name, SandboxDir: t.TempDir(), ContainerdUser: "wanderer", Presets: presets}
+	cfg := config.Config{MainRepo: "proj", Name: name, SandboxDir: t.TempDir(), ContainerdUser: "wanderer", Presets: presets}
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 	return cfg
 }
@@ -118,7 +118,7 @@ func TestToScript_UsesNamespacedVMPath(t *testing.T) {
 }
 
 func TestMountSetFor_BareDefaultIsEmptyAndNeedsNoUIDCache(t *testing.T) {
-	cfg := config.Config{Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-x", SandboxDir: t.TempDir(), ContainerdUser: "wanderer"}
 
 	ms, err := MountSetFor("bubble-x", cfg)
 	require.NoError(t, err)

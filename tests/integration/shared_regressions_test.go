@@ -32,7 +32,7 @@ func TestIntegration_SharedRealSandbox(t *testing.T) {
 	})
 
 	firstCmd, firstWant := okSignal("SHAREDSYNCED")
-	firstShell := enterSharedShell(t, bin, proj, "test -f ~/bubble/README-scratch.txt && "+firstCmd)
+	firstShell := enterSharedShell(t, bin, proj, "test -f README-scratch.txt && "+firstCmd)
 	firstLower := strings.ToLower(firstShell)
 	require.NotContains(t, firstLower, "operation not permitted",
 		"first bubble shell --shared must not fail with the rsync chgrp permission error: %s", firstShell)

@@ -146,7 +146,7 @@ func TestResetWorkspace_RefusesUnderLiveExport(t *testing.T) {
 
 func TestGuardAgainstLiveResetClobber_PredicateOrder(t *testing.T) {
 	routeShellOutputToShellExec(t)
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
 	allStacks := []ContainerRow{{Project: composeProjectNameFor(cfg.Name)}}
 
 	t.Run("a live session wins over a running stack and an in-flight export", func(t *testing.T) {
@@ -184,7 +184,7 @@ func TestGuardAgainstLiveResetClobber_PredicateOrder(t *testing.T) {
 }
 
 func TestGuardAgainstLiveResetClobber_PropagatesEveryPredicateError(t *testing.T) {
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
 
 	t.Run("the container listing", func(t *testing.T) {
 		stubResetLiveSessions(t, nil)
@@ -237,7 +237,7 @@ func TestGuardAgainstLiveResetClobber_RefusesOnlyForSameProjectLabel(t *testing.
 	orig := listLiveSessions
 	t.Cleanup(func() { listLiveSessions = orig })
 
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
 	stubResetProjectContainers(t, nil, nil)
 	stubResetVMCallsFatal(t, "the gate must decide from the liveness listings alone")
 	stubResetExportProbe(t, "bubble-otherproj-ffffffffffffffff", "deadbeef\n", nil)
@@ -364,7 +364,7 @@ func TestGuardAgainstLiveResetClobber_PropagatesListError(t *testing.T) {
 	listLiveSessions = func(vmName string) ([]string, error) {
 		return nil, subprocess.WrapExitError("Failed to list live shared sessions", []byte("boom"), fakeExitError(1))
 	}
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000"}
 	err := guardAgainstLiveResetClobber("bubble-testshell-0000000000000000", cfg)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to list live shared sessions")

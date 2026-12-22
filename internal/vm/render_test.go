@@ -17,7 +17,7 @@ func syntheticPreset(t *testing.T, name string, pathEntries []string, install, v
 }
 
 func renderTestConfig() config.Config {
-	return config.Config{Name: "bubble-x", ContainerdUser: "wanderer"}
+	return config.Config{MainRepo: "proj", Name: "bubble-x", ContainerdUser: "wanderer"}
 }
 
 func renderDefault(t *testing.T, presets ...preset.Preset) string {

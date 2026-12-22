@@ -174,7 +174,7 @@ func TestProjectScopedKeysNeverCollide(t *testing.T) {
 }
 
 func TestLiveSessionForProject_MatchesLabelByteForByte(t *testing.T) {
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000"}
 
 	stubResetLiveSessions(t, []string{"bubble-otherproj-ffffffffffffffff", cfg.Name})
 	live, err := liveSessionForProject(cfg.Name, cfg)
@@ -200,7 +200,7 @@ func TestLiveSessionForProject_MatchesLabelByteForByte(t *testing.T) {
 
 func TestGuardAgainstLiveCatchUpClobber_RemediatesForEntryNotReset(t *testing.T) {
 	routeShellOutputToShellExec(t)
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000"}
 
 	stubResetProjectContainers(t, nil, nil)
 	stubResetExportProbe(t, "bubble-otherproj-ffffffffffffffff", "deadbeef\n", nil)
@@ -220,7 +220,7 @@ func TestGuardAgainstLiveCatchUpClobber_RemediatesForEntryNotReset(t *testing.T)
 }
 
 func TestGuardAgainstLiveCatchUpClobber_CoversEveryResetPredicate(t *testing.T) {
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000"}
 
 	orig := livenessPredicates
 	t.Cleanup(func() { livenessPredicates = orig })
@@ -293,7 +293,7 @@ func TestGuardAgainstLiveCatchUpClobber_CoversEveryResetPredicate(t *testing.T) 
 }
 
 func TestGuardAgainstLiveCatchUpClobber_SessionRefusalIsTheShippedString(t *testing.T) {
-	cfg := config.Config{Name: "bubble-testshell-0000000000000000"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000"}
 
 	stubResetLiveSessions(t, []string{cfg.Name})
 	stubResetProjectContainers(t, nil, nil)

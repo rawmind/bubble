@@ -73,6 +73,9 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 		if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 			return err
 		}
-		return populateWorkspace(vmName, cfg, projectDir)
+		if err := populateWorkspace(vmName, cfg, projectDir); err != nil {
+			return err
+		}
+		return ensureAddedRepos(vmName, cfg, true)
 	})
 }

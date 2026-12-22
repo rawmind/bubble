@@ -37,7 +37,8 @@ Every layer nests inside the previous one:
   surface rather than direct host-kernel access.
 - **Your code here** — your project is copied into the sandbox workspace on first entry so
   the agent can read and edit it in place, isolated from the real working tree on your
-  host. The workspace persists across sessions.
+  host. Inside the sandbox it is at `~/bubble/<name>`, where `<name>` is the host folder's
+  name. The workspace persists across sessions.
 
 ### Credentials are VM-native
 
@@ -438,6 +439,47 @@ and `env_file` paths that a symlink takes outside the workspace, and variables i
 that decide what a stack mounts or publishes. A `.env` file the agent wrote can still set
 variables elsewhere, such as in `image:` or `environment:`.
 
+## Other repos in the workspace
+
+An agent working on one repo often needs to read another: a library it calls, or the
+service whose API it uses. Add such repos with `--with`; each is copied in read-only next
+to the main one.
+
+```
+cd ~/work/app
+bubble shell --with ~/work/acme/lib=acme-lib --with ../../shared/c=libs/c
+```
+
+In the sandbox this gives `~/bubble/app` (writable, where the shell starts),
+`~/bubble/acme-lib` and `~/bubble/libs/c`.
+
+- `--with <path>[=<name>]` adds a repo. The name defaults to the host folder's name; give
+  one after `=` when that name is taken or has characters other than letters, digits, `.`,
+  `_` and `-`. A name has at most 3 parts separated by `/`. `--as <name>` names the main
+  repo. Names are compared without regard to case, and `libs` cannot be used together
+  with `libs/c`.
+- Only the top folder of a git repo can be added. Worktrees and submodules are refused,
+  because their `.git` points to a folder that is not copied. The path cannot contain `:`
+  or `=`.
+- The list is kept on the host and used again at every start, so `--with` is needed once.
+  When there is more than one repo, every start lists them on stderr. `bubble repo ls`
+  shows the list and `bubble repo rm <name>` removes a repo and its copy. The host folder
+  is never touched. A repo whose host folder has moved or gone stops the start until you
+  remove it, or remove it and add it again from its new place.
+- Each repo is copied with its own `.bubbleignore`. Adding a repo copies only that repo,
+  and needs the workspace to itself: it is refused while another session, a compose stack
+  or an export for this project is live.
+- When an added repo's host commit has moved, the next start prints a note. `bubble reset
+  --repo <name>` copies that repo in again and keeps the rest of the workspace. A plain
+  `bubble reset` and `bubble run --sync` copy every repo again.
+- Added repos cannot be written to, so tools that write into a repo, such as `npm install`
+  or a build, fail there. `bubble export` covers only the main repo; compose uses only the
+  main repo's compose file, and its bind mounts must stay inside the main repo.
+
+> **Read-only is not private.** The agent can read everything in an added repo, including
+> its git history, and can send it out. Do not add repos that hold secrets or code you may
+> not share with the agent.
+
 ---
 
 ## Tool presets
@@ -635,6 +677,8 @@ bubble status
 bubble status --log     # also print host log files + a tail of in-VM logs when running
 ```
 
+It also lists the repos in the workspace, with the host folder of each added one.
+
 ### `bubble reset`
 
 Clears the sandbox workspace and copies the host project in again, honoring `.bubbleignore`.
@@ -642,7 +686,11 @@ Clears the sandbox workspace and copies the host project in again, honoring `.bu
 ```
 bubble reset            # asks for confirmation first
 bubble reset --force    # skip the prompt (short form: -y)
+bubble reset --repo lib # copy only the added repo `lib` in again
 ```
+
+Added read-only repos are copied in again too. `--repo <name>` copies only that repo,
+keeps everything else and asks for no confirmation.
 
 - It discards everything in the workspace that is not in the host project. Run
   `bubble export` first to keep unexported work.

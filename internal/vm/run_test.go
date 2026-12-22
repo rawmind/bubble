@@ -30,8 +30,8 @@ func TestBuildContainerCommandArgs_BareDefault(t *testing.T) {
 		"--runtime", "runsc",
 		"--security-opt=no-new-privileges",
 		"--user", "wanderer",
-		"-v", "/home/vmuser/workspace:/home/wanderer/bubble",
-		"-w", "/home/wanderer/bubble",
+		"-v", "/home/vmuser/workspace:/home/wanderer/bubble/proj",
+		"-w", "/home/wanderer/bubble/proj",
 		"--label", "bubble.session=bubble-x",
 		"bubble-agent",
 		"bash", "-lc", `exec "$@"`, "bubble-run",
@@ -123,7 +123,7 @@ func TestRunContainerCommand_WiresStdioAndArgv(t *testing.T) {
 	require.Equal(t, "out:hello\n", stdout.String())
 	require.Equal(t, "err\n", stderr.String())
 	require.Equal(t, "cat", gotArgs[len(gotArgs)-1])
-	require.Contains(t, gotArgs, "/home/testuser/"+workspaceRelPathFor("bubble-testshell-0000000000000000", cfg)+":/home/wanderer/bubble")
+	require.Contains(t, gotArgs, "/home/testuser/"+workspaceRelPathFor("bubble-testshell-0000000000000000", cfg)+":/home/wanderer/bubble/proj")
 	require.Equal(t, []string{"bubble-test-run-abc"}, removed, "the named container is removed after every run")
 	require.Equal(t, []string{"--", "sudo", "sh", "-c", startRunScript, "bubble-start", "bubble-test-run-abc", "nerdctl", "run"}, gotArgs[2:11])
 }
@@ -337,7 +337,7 @@ func TestRemoveRunContainer_NeverPassesTheWholeName(t *testing.T) {
 }
 
 func TestNewRunContainerName_UniqueAndScopedToSandbox(t *testing.T) {
-	cfg := config.Config{Name: "bubble-proj-0123456789abcdef"}
+	cfg := config.Config{MainRepo: "proj", Name: "bubble-proj-0123456789abcdef"}
 	a, err := newContainerName(cfg, "run")
 	require.NoError(t, err)
 	b, err := newContainerName(cfg, "run")

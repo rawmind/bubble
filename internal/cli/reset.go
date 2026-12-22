@@ -22,9 +22,12 @@ var ensureExistingSandbox = vm.EnsureExisting
 var stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 var resetForce bool
+var resetRepoFlag string
+var resetRepo = vm.ResetRepo
 
 func init() {
 	resetCmd.Flags().BoolVarP(&resetForce, "force", "y", false, "skip the confirmation prompt and reset the workspace immediately")
+	resetCmd.Flags().StringVar(&resetRepoFlag, "repo", "", "copy only this added read-only repo in again from the host; the rest of the workspace is kept")
 }
 
 var resetCmd = &cobra.Command{
@@ -45,6 +48,10 @@ workspace is left owned by the sandbox run user.
 
 The VM is selected from this project's binding, so a shared-bound project resets
 its own subdirectory inside the shared VM and never touches a sibling project's.
+
+Added read-only repos are copied in again too. "bubble reset --repo <name>" copies
+only that repo again, keeps everything else, and needs no confirmation, because a
+read-only repo holds no sandbox changes.
 
 Three kinds of live work block a reset. Each names its own remedy when it refuses:
 
@@ -88,8 +95,16 @@ project's reset.`,
 			vmName = vm.SharedVMName
 		}
 
+		if err := loadRepos(&cfg, cwd, nil, ""); err != nil {
+			return err
+		}
+
 		if err := ensureExistingSandbox(vmName, cfg); err != nil {
 			return err
+		}
+
+		if resetRepoFlag != "" {
+			return resetRepo(vmName, cfg, resetRepoFlag)
 		}
 
 		if resetForce {
