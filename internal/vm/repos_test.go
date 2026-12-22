@@ -38,13 +38,17 @@ func TestProbeAddedReposReadsEachRepoState(t *testing.T) {
 		{Name: "libs/c", Path: "/src/it's c"},
 		{Name: "half", Path: "/src/half"},
 		{Name: "never", Path: "/src/never"},
+		{Name: "done.commit", Path: "/src/other"},
 	}}
 	markers := filepath.Join(home, workspaceSentinelDirName, cfg.Name+addedReposSuffix)
-	require.NoError(t, os.MkdirAll(filepath.Join(markers, "libs"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(markers, "done"), []byte("/src/done\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(markers, "done.commit"), []byte(strings.Repeat("a", 40)+"\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(markers, "libs", "c"), []byte("/src/it's c\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(markers, "half.copying"), nil, 0o644))
+	write := func(rel, content string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(markers, rel)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(markers, rel), []byte(content), 0o644))
+	}
+	write("done/source", "/src/done\n")
+	write("done/commit", strings.Repeat("a", 40)+"\n")
+	write("libs/c/source", "/src/it's c\n")
+	write("half/copying", "")
 
 	states, err := probeAddedRepos("bubble-x", cfg)
 	require.NoError(t, err)
@@ -52,6 +56,7 @@ func TestProbeAddedReposReadsEachRepoState(t *testing.T) {
 	require.Equal(t, addedRepoState{copied: true, source: "/src/it's c"}, states["libs/c"])
 	require.Equal(t, addedRepoState{copying: true}, states["half"])
 	require.Equal(t, addedRepoState{}, states["never"])
+	require.Equal(t, addedRepoState{}, states["done.commit"], "a repo named like another repo's marker must have its own state")
 
 	require.False(t, addedRepoNeedsCopy(cfg.AddedRepos[0], states["done"]))
 	require.True(t, addedRepoNeedsCopy(config.Repo{Name: "done", Path: "/src/elsewhere"}, states["done"]), "a repo stored under the same name from another folder must be copied again")
@@ -117,4 +122,75 @@ func TestCopyAddedRepoCreatesItsFoldersAsTheVMUserFirst(t *testing.T) {
 	require.Error(t, copyAddedRepo(SharedVMName, cfg, repo))
 	require.Equal(t, [][]string{{"mkdir", "-p", home + "/workspace/" + cfg.Name + ".repos"}}, calls,
 		"in the shared VM, ~/workspace is created by the first copy; a sudo mkdir there would leave it owned by root and every project's own copy would fail")
+}
+
+func runCopyStepsLocally(t *testing.T) {
+	t.Helper()
+	origExec := runShellExec
+	t.Cleanup(func() { runShellExec = origExec })
+	runShellExec = func(name string, args ...string) ([]byte, error) {
+		if args[0] == "sudo" {
+			args = args[1:]
+		}
+		return exec.Command(args[0], args[1:]...).CombinedOutput()
+	}
+	t.Setenv("HOME", t.TempDir())
+}
+
+func TestCopyAddedRepoStartsOverALeftoverMarkerFolder(t *testing.T) {
+	home := t.TempDir()
+	runLocallyInsteadOfVM(t, home)
+	runCopyStepsLocally(t)
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", ContainerdUser: "wanderer", SandboxDir: t.TempDir()}
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+	markers := filepath.Join(home, workspaceSentinelDirName, cfg.Name+addedReposSuffix)
+	require.NoError(t, os.MkdirAll(filepath.Join(markers, "libs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(markers, "libs", "source"), []byte("/old\n"), 0o644))
+
+	err := copyAddedRepo("bubble-app-0000000000000000", cfg, config.Repo{Name: "libs", Path: t.TempDir()})
+	require.ErrorContains(t, err, "ssh config", "the copy must get as far as the rsync step")
+	require.FileExists(t, filepath.Join(markers, "libs", "copying"))
+	require.NoFileExists(t, filepath.Join(markers, "libs", "source"), "an unfinished copy must not look finished")
+	require.DirExists(t, filepath.Join(home, "workspace.repos", "libs"))
+}
+
+func TestRenamingTheMainRepoNeedsTheWorkspaceAlone(t *testing.T) {
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir()}
+	alone, err := reposNeedWorkspaceAlone("bubble-x", cfg)
+	require.NoError(t, err)
+	require.False(t, alone)
+
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app"}))
+	alone, err = reposNeedWorkspaceAlone("bubble-x", cfg)
+	require.NoError(t, err)
+	require.False(t, alone)
+
+	cfg.MainRepo = "renamed"
+	alone, err = reposNeedWorkspaceAlone("bubble-x", cfg)
+	require.NoError(t, err)
+	require.True(t, alone)
+}
+
+func TestJoiningASessionNeverCopiesARepoUnderTheSharedLock(t *testing.T) {
+	cfg := config.Config{MainRepo: "app", Name: "bubble-app-0000000000000000", SandboxDir: t.TempDir(),
+		AddedRepos: []config.Repo{{Name: "lib", Path: "/src/lib"}}}
+	origProbe := probeAddedRepos
+	t.Cleanup(func() { probeAddedRepos = origProbe })
+	probes := 0
+	probeAddedRepos = func(string, config.Config) (map[string]addedRepoState, error) {
+		probes++
+		if probes == 1 {
+			return map[string]addedRepoState{"lib": {copied: true, source: "/src/lib"}}, nil
+		}
+		return map[string]addedRepoState{"lib": {copying: true}}, nil
+	}
+
+	other, err := openSessionLock(cfg)
+	require.NoError(t, err)
+	defer other.release()
+	require.NoError(t, other.share())
+
+	session, err := joinSessionWithRepos("bubble-x", cfg)
+	require.Nil(t, session)
+	require.EqualError(t, err, repoBusyRefusal, "a copy found only after joining must wait for the workspace to be free, not run next to a live session")
 }

@@ -95,8 +95,12 @@ project's reset.`,
 			vmName = vm.SharedVMName
 		}
 
-		if err := loadRepos(&cfg, cwd, nil, ""); err != nil {
+		if _, hasRepos, err := config.ReadRepos(cfg); err != nil {
 			return err
+		} else if hasRepos {
+			if err := loadRepos(&cfg, cwd, nil, ""); err != nil {
+				return err
+			}
 		}
 
 		if err := ensureExistingSandbox(vmName, cfg); err != nil {

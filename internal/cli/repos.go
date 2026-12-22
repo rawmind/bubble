@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"bubble/internal/config"
 )
@@ -64,12 +65,17 @@ func resolveRepoPath(raw, cwd, home string) (string, error) {
 	return resolved, nil
 }
 
+const maxRepoPathLen = 1024
+
 func checkRepoRoot(path, home string) error {
-	if path == "/" || path == home {
+	if samePath(path, "/") || samePath(path, home) || samePath(path, resolvedHome(home)) {
 		return fmt.Errorf("%s is the root or home folder, not a repo", path)
 	}
 	if strings.ContainsAny(path, ":=") {
 		return fmt.Errorf("%s contains ':' or '=', which bubble cannot pass to its copy step safely", path)
+	}
+	if len(path) > maxRepoPathLen || path != strings.TrimSpace(path) || strings.ContainsFunc(path, unicode.IsControl) {
+		return fmt.Errorf("%q is longer than %d bytes, ends in a space or contains a control character, which bubble does not support in a repo path", path, maxRepoPathLen)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -85,14 +91,30 @@ func checkRepoRoot(path, home string) error {
 	if err != nil {
 		return fmt.Errorf("%s is not the top folder of a git repo (it has no .git folder)", path)
 	}
+	if gitInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s has a .git that is a link to another folder, which is not copied into the sandbox; add the folder that holds the real .git instead", path)
+	}
 	if !gitInfo.IsDir() {
 		return fmt.Errorf("%s is a git worktree or submodule (its .git is a file that points elsewhere), which does not work once copied into the sandbox; add the main checkout of that repo instead", path)
 	}
 	return nil
 }
 
+func resolvedHome(home string) string {
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		return resolved
+	}
+	return home
+}
+
+func samePath(a, b string) bool {
+	return strings.EqualFold(a, b)
+}
+
 func pathsOverlap(a, b string) bool {
-	return a == b || strings.HasPrefix(a, b+string(filepath.Separator)) || strings.HasPrefix(b, a+string(filepath.Separator))
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	sep := string(filepath.Separator)
+	return a == b || strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
 }
 
 func defaultRepoName(path, flagHint string) (string, error) {
@@ -147,10 +169,10 @@ func resolveRepos(cwd, home string, stored config.Repos, withs []string, as stri
 		if err := checkRepoRoot(path, home); err != nil {
 			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
 		}
-		if seenThisRun[path] {
+		if seenThisRun[strings.ToLower(path)] {
 			return config.Repos{}, fmt.Errorf("bubble: error: --with %s: %s is given more than once", raw, path)
 		}
-		seenThisRun[path] = true
+		seenThisRun[strings.ToLower(path)] = true
 		name := spec.name
 		if name == "" {
 			if name, err = defaultRepoName(path, "--with "+spec.path+"=<name>"); err != nil {
@@ -193,7 +215,7 @@ func resolveRepos(cwd, home string, stored config.Repos, withs []string, as stri
 
 func findRepoByPath(repos []config.Repo, path string) (config.Repo, bool) {
 	for _, repo := range repos {
-		if repo.Path == path {
+		if samePath(repo.Path, path) {
 			return repo, true
 		}
 	}

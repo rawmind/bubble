@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path"
 	"reflect"
 	"strings"
 
@@ -16,6 +15,12 @@ import (
 const addedReposSuffix = ".repos"
 
 const addedRepoTokenPrefix = "bubble-repo:"
+
+const (
+	repoMarkerSource  = "/source"
+	repoMarkerCopying = "/copying"
+	repoMarkerCommit  = "/commit"
+)
 
 type addedRepoState struct {
 	copied  bool
@@ -59,9 +64,10 @@ var probeAddedRepos = func(vmName string, cfg config.Config) (map[string]addedRe
 	var script strings.Builder
 	for _, repo := range cfg.AddedRepos {
 		_, marker := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
-		m, n := shellSingleQuote(marker), shellSingleQuote(repo.Name)
-		fmt.Fprintf(&script, "if [ -f %s ]; then c=$(head -c 64 %s.commit 2>/dev/null | tr -d ' \\n'); printf '%s %%s done %%s %%s\\n' %s \"${c:--}\" \"$(head -c 4096 %s | tr -d '\\n')\"; elif [ -e %s.copying ]; then printf '%s %%s copying\\n' %s; else printf '%s %%s absent\\n' %s; fi\n",
-			m, m, addedRepoTokenPrefix, n, m, m, addedRepoTokenPrefix, n, addedRepoTokenPrefix, n)
+		n := shellSingleQuote(repo.Name)
+		src, copying, commit := shellSingleQuote(marker+repoMarkerSource), shellSingleQuote(marker+repoMarkerCopying), shellSingleQuote(marker+repoMarkerCommit)
+		fmt.Fprintf(&script, "if [ -f %s ]; then c=$(head -c 64 %s 2>/dev/null | tr -d ' \\n'); printf '%s %%s done %%s %%s\\n' %s \"${c:--}\" \"$(head -c 4096 %s | tr -d '\\n')\"; elif [ -e %s ]; then printf '%s %%s copying\\n' %s; else printf '%s %%s absent\\n' %s; fi\n",
+			src, commit, addedRepoTokenPrefix, n, src, copying, addedRepoTokenPrefix, n, addedRepoTokenPrefix, n)
 	}
 	out, err := answerFromVM(vmName, "sudo", "sh", "-c", script.String())
 	if err != nil {
@@ -122,6 +128,9 @@ func ensureAddedRepos(vmName string, cfg config.Config, recopyAll bool) error {
 	if err != nil {
 		return err
 	}
+	if err := storeRepoList(cfg); err != nil {
+		return err
+	}
 	for _, repo := range cfg.AddedRepos {
 		if recopyAll || addedRepoNeedsCopy(repo, states[repo.Name]) {
 			if err := copyAddedRepo(vmName, cfg, repo); err != nil {
@@ -131,7 +140,23 @@ func ensureAddedRepos(vmName string, cfg config.Config, recopyAll bool) error {
 		}
 		noteMovedRepoCommit(workspaceNoticeWriter, repo, states[repo.Name])
 	}
-	return storeRepoList(cfg)
+	return nil
+}
+
+func mainRepoRenamed(cfg config.Config) (bool, error) {
+	stored, has, err := config.ReadRepos(cfg)
+	if err != nil {
+		return false, err
+	}
+	return has && stored.Main != cfg.MainRepo, nil
+}
+
+func reposNeedWorkspaceAlone(vmName string, cfg config.Config) (bool, error) {
+	renamed, err := mainRepoRenamed(cfg)
+	if err != nil || renamed {
+		return renamed, err
+	}
+	return addedReposNeedCopy(vmName, cfg)
 }
 
 func addedReposNeedCopy(vmName string, cfg config.Config) (bool, error) {
@@ -183,20 +208,28 @@ func prepareReposExclusive(vmName string, cfg config.Config) error {
 }
 
 func joinSessionWithRepos(vmName string, cfg config.Config) (*sessionLock, error) {
-	needCopy, err := addedReposNeedCopy(vmName, cfg)
+	alone, err := reposNeedWorkspaceAlone(vmName, cfg)
 	if err != nil {
 		return nil, err
 	}
-	if !needCopy {
+	if !alone {
 		session, err := joinSession(cfg, workspaceNoticeWriter)
 		if err != nil {
 			return nil, err
 		}
-		if err := ensureAddedRepos(vmName, cfg, false); err != nil {
+		alone, err = reposNeedWorkspaceAlone(vmName, cfg)
+		if err != nil {
 			session.release()
 			return nil, err
 		}
-		return session, nil
+		if !alone {
+			if err := ensureAddedRepos(vmName, cfg, false); err != nil {
+				session.release()
+				return nil, err
+			}
+			return session, nil
+		}
+		session.release()
 	}
 	session, err := acquireExclusiveSession(cfg)
 	if errors.Is(err, errWorkspaceInUse) {
@@ -211,6 +244,9 @@ func joinSessionWithRepos(vmName string, cfg config.Config) (*sessionLock, error
 	}
 	if err := session.share(); err != nil {
 		session.release()
+		if errors.Is(err, errWorkspaceInUse) {
+			return nil, errors.New(repoBusyRefusal)
+		}
 		return nil, err
 	}
 	return session, nil
@@ -255,9 +291,9 @@ func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
 	if out, err := runShellExec(vmName, "mkdir", "-p", addedReposRootFor(guestHome, vmName, cfg)); err != nil {
 		return subprocess.WrapExitError("Failed to prepare the copy of repo "+repo.Name, out, err)
 	}
-	start := "mkdir -p " + shellSingleQuote(path.Dir(marker)) + " " + shellSingleQuote(dest) +
-		" && touch " + shellSingleQuote(marker+workspaceCopyingSuffix) +
-		" && rm -f " + shellSingleQuote(marker) + " " + shellSingleQuote(marker+workspaceCommitSuffix)
+	start := "rm -rf -- " + shellSingleQuote(marker) +
+		" && mkdir -p " + shellSingleQuote(marker) + " " + shellSingleQuote(dest) +
+		" && touch " + shellSingleQuote(marker+repoMarkerCopying)
 	if out, err := runShellExec(vmName, "sudo", "sh", "-c", start); err != nil {
 		return subprocess.WrapExitError("Failed to prepare the copy of repo "+repo.Name, out, err)
 	}
@@ -266,10 +302,10 @@ func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
 	if err := syncDir(vmName, cfg, repo.Path, dest); err != nil {
 		return err
 	}
-	finish := "printf '%s\\n' " + shellSingleQuote(repo.Path) + " > " + shellSingleQuote(marker) +
-		" && rm -f " + shellSingleQuote(marker+workspaceCopyingSuffix)
+	finish := "printf '%s\\n' " + shellSingleQuote(repo.Path) + " > " + shellSingleQuote(marker+repoMarkerSource) +
+		" && rm -f " + shellSingleQuote(marker+repoMarkerCopying)
 	if headErr == nil {
-		finish = "echo " + shellSingleQuote(hostHEAD) + " > " + shellSingleQuote(marker+workspaceCommitSuffix) + " && " + finish
+		finish = "echo " + shellSingleQuote(hostHEAD) + " > " + shellSingleQuote(marker+repoMarkerCommit) + " && " + finish
 	}
 	if out, err := runShellExec(vmName, "sudo", "sh", "-c", finish); err != nil {
 		return subprocess.WrapExitError("Failed to record the copy of repo "+repo.Name, out, err)
@@ -283,8 +319,7 @@ func removeAddedRepoCopy(vmName string, cfg config.Config, name string) error {
 		return err
 	}
 	dest, marker := addedRepoPaths(guestHome, vmName, cfg, name)
-	script := "rm -rf -- " + shellSingleQuote(dest) + " " + shellSingleQuote(marker) + " " +
-		shellSingleQuote(marker+workspaceCopyingSuffix) + " " + shellSingleQuote(marker+workspaceCommitSuffix)
+	script := "rm -rf -- " + shellSingleQuote(dest) + " " + shellSingleQuote(marker)
 	if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
 		return subprocess.WrapExitError("Failed to remove the copy of repo "+name, out, err)
 	}
@@ -310,7 +345,7 @@ func addedRepoMounts(vmName string, cfg config.Config) ([]string, error) {
 	return args, nil
 }
 
-const repoBusyRefusal = "bubble: error: a repo has to be copied into this directory's sandbox workspace, which needs the workspace to itself, but another bubble session, run, reset or compose start is using it — wait for it to finish or exit it first, then re-run"
+const repoBusyRefusal = "bubble: error: a repo has to be copied into this directory's sandbox workspace, or the project's name in it changed (--as), which needs the workspace to itself, but another bubble session, run, reset or compose start is using it — wait for it to finish or exit it first, then re-run"
 
 func RemoveRepo(vmName string, cfg config.Config, name string, vmExists bool) error {
 	session, err := acquireExclusiveSession(cfg)

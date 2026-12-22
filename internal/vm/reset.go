@@ -76,6 +76,9 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 		if err := populateWorkspace(vmName, cfg, projectDir); err != nil {
 			return err
 		}
+		if cfg.MainRepo == "" {
+			return nil
+		}
 		return ensureAddedRepos(vmName, cfg, true)
 	})
 }

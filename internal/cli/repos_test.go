@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -130,4 +131,45 @@ func TestResolveReposBadProjectFolderNeedsAs(t *testing.T) {
 	repos, err := resolveRepos(odd, home, config.Repos{}, nil, "odd")
 	require.NoError(t, err)
 	require.Equal(t, "odd", repos.Main)
+}
+
+func TestResolveReposIgnoresCaseLikeMacOS(t *testing.T) {
+	_, home, project := repoFixture(t)
+	lib := makeGitRepo(t, filepath.Join(home, "Code", "Lib"))
+	makeGitRepo(t, filepath.Join(home, ".git"))
+
+	repos, err := resolveRepos(project, home, config.Repos{}, []string{lib + "=a"}, "")
+	require.NoError(t, err)
+
+	_, err = resolveRepos(project, home, repos, []string{strings.ToLower(lib) + "=b"}, "")
+	if _, statErr := os.Stat(strings.ToLower(lib)); statErr == nil {
+		require.ErrorContains(t, err, "already in this workspace as a")
+	}
+
+	_, err = resolveRepos(project, home, config.Repos{}, []string{strings.ToUpper(home)}, "")
+	if _, statErr := os.Stat(strings.ToUpper(home)); statErr == nil {
+		require.ErrorContains(t, err, "root or home")
+	}
+
+	require.True(t, pathsOverlap("/Users/x/App", "/users/x/app/inner"))
+	require.True(t, samePath("/Users/x/Lib", "/users/X/lib"))
+}
+
+func TestResolveReposRefusesPathsItCannotRecordExactly(t *testing.T) {
+	_, home, project := repoFixture(t)
+	for _, name := range []string{"ends in space ", "tab\there", "new\nline"} {
+		makeGitRepo(t, filepath.Join(home, name))
+		_, err := resolveRepos(project, home, config.Repos{}, []string{filepath.Join(home, name) + "=x"}, "")
+		require.ErrorContains(t, err, "control character", "%q", name)
+	}
+}
+
+func TestResolveReposExplainsALinkedGitFolder(t *testing.T) {
+	_, home, project := repoFixture(t)
+	real := makeGitRepo(t, filepath.Join(home, "real"))
+	linked := filepath.Join(home, "linked")
+	require.NoError(t, os.MkdirAll(linked, 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(real, ".git"), filepath.Join(linked, ".git")))
+	_, err := resolveRepos(project, home, config.Repos{}, []string{linked}, "")
+	require.ErrorContains(t, err, "link to another folder")
 }
