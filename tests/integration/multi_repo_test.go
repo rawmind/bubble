@@ -248,9 +248,13 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 	})
 
 	t.Run("once applied on the host it can go read-only without a commit", func(t *testing.T) {
-		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+":ro", "--", "sh", "-c", "cat ~/bubble/lib/libnew.txt; touch ~/bubble/lib/y 2>/dev/null || echo RO\"\"AGAIN")
+		_, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "echo x > ~/bubble/lib/hidden && echo hidden >> ~/bubble/lib/.git/info/exclude")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+":ro", "--", "sh", "-c", "cat ~/bubble/lib/libnew.txt; test -e ~/bubble/lib/hidden || echo HIDDEN\"\"GONE; touch ~/bubble/lib/y 2>/dev/null || echo RO\"\"AGAIN")
 		require.Equal(t, 0, code, "stderr: %s", stderr)
 		require.Contains(t, stdout, "new")
+		require.Contains(t, stdout, "HIDDENGONE", "going read-only copies the repo in again from the host")
 		require.Contains(t, stdout, "ROAGAIN")
 
 		out, err := runBubble(t, bin, proj, "repo", "rm", "lib")

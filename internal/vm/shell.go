@@ -904,7 +904,7 @@ func prepareRunWorkspace(vmName string, cfg config.Config, projectDir string, mo
 		if err := refuseMissingAddedRepos(vmName, cfg); err != nil {
 			return cfg, err
 		}
-		if err := checkRepoModeChanges(vmName, cfg); err != nil {
+		if err := checkRepoModeChanges(vmName, cfg, false); err != nil {
 			return cfg, err
 		}
 		err = storeRepoList(cfg)

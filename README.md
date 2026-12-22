@@ -212,7 +212,11 @@ With writable added repos there is one `<name>.patch` per repo instead; see
 [Exporting several repos](#exporting-several-repos).
 
 The patch file is written by bubble on the host with mode `0600` (the output directory
-is `0700`), and `--apply` applies exactly the bytes that were exported. VMs created by
+is `0700`), and `--apply` applies exactly the bytes that were exported. A renamed or
+copied file appears as a deletion and a new file. bubble refuses a patch that still
+holds a copy or rename, because `git apply` would read the source of such a copy from
+the host, even from outside the repo; nothing is written then. The export also leaves
+the sandbox repo's staged changes as they were. VMs created by
 this version mount no bubble output directory, so the sandbox cannot write there.
 
 VMs created by older bubble versions still mount the output directory writable (the
