@@ -23,6 +23,7 @@ func runWorkspaceMode() vm.WorkspaceMode {
 func init() {
 	runCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	runCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset by name (current folder, then ~/.config/bubble/presets/, then built-ins) or by path (repeatable; order is install order)")
+	_ = runCmd.RegisterFlagCompletionFunc("preset", completePresetNames)
 	runCmd.Flags().BoolVar(&sharedFlag, "shared", false, "run this project inside the single global shared VM (bubble-shared) instead of a per-project VM")
 	runCmd.Flags().StringArrayVar(&withFlag, "with", nil, "add another repo to the workspace at ~/bubble/<name>: <path>[=<name>][:rw|:ro] (repeatable; remembered for later starts). Read-only unless :rw is given; :rw or :ro on a repo already added changes its mode. Read-only is not private: the agent can read and send out anything in it")
 	runCmd.Flags().StringVar(&asFlag, "as", "", "name of this project's folder under ~/bubble in the sandbox (default: the host folder's name)")

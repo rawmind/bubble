@@ -56,14 +56,11 @@ func TestResolve_RefusesACurrentFolderFileThatHidesAUserPreset(t *testing.T) {
 	planted := writePreset(t, cwd, "tf.yml", "tf")
 	for _, arg := range []string{"tf", "tf.yml"} {
 		_, err := Resolve(cwd, []string{arg})
-		if arg == "tf.yml" {
-			require.NoError(t, err, "tf.yml exists only in the current folder")
-			continue
-		}
-		require.Error(t, err)
+		require.Error(t, err, "typing the extension does not get around the refusal")
 		require.Contains(t, err.Error(), "may not replace one of your presets")
 		require.Contains(t, err.Error(), planted)
-		require.Contains(t, err.Error(), mine)
+		require.Contains(t, err.Error(), userDir)
+		_ = mine
 		require.Contains(t, err.Error(), "--preset ./tf.yml")
 	}
 	got, err := Resolve(cwd, []string{"./tf.yml"})
@@ -293,4 +290,26 @@ func TestIsSearchForm(t *testing.T) {
 	for _, arg := range []string{"./x.yaml", "a/b.yaml", "/abs/x.yaml", ".", ".."} {
 		require.False(t, IsSearchForm(arg), arg)
 	}
+}
+
+func TestResolve_AnExplicitExtensionCannotGetAroundTheUserPresetRefusal(t *testing.T) {
+	userDir, _ := withPresetDir(t)
+	cwd := t.TempDir()
+	writePreset(t, userDir, "foo.yaml", "foo")
+	writePreset(t, cwd, "foo.yml", "foo")
+	for _, arg := range []string{"foo", "foo.yml", "foo.yaml"} {
+		_, err := Resolve(cwd, []string{arg})
+		if arg == "foo.yaml" {
+			require.NoError(t, err, "foo.yaml exists only in your folder")
+			continue
+		}
+		require.ErrorContains(t, err, "may not replace one of your presets", arg)
+	}
+}
+
+func TestLoadFile_RefusesAFileOverTheSizeCap(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "big.yaml")
+	require.NoError(t, os.WriteFile(p, append([]byte("name: big\ninstall: echo hi\n#"), bytes.Repeat([]byte("x"), MaxPresetSize)...), 0o600))
+	_, err := LoadFile(p)
+	require.ErrorContains(t, err, "larger than")
 }

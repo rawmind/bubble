@@ -164,9 +164,12 @@ func LoadFile(resolved string) (Preset, error) {
 	if !info.Mode().IsRegular() {
 		return Preset{}, fmt.Errorf("bubble: error: preset path %q is not a regular file", resolved)
 	}
-	data, err := io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, MaxPresetSize+1))
 	if err != nil {
 		return Preset{}, fmt.Errorf("bubble: error: cannot read preset %q: %w", resolved, err)
+	}
+	if len(data) > MaxPresetSize {
+		return Preset{}, fmt.Errorf("bubble: error: preset %q is larger than %d bytes", resolved, MaxPresetSize)
 	}
 	p, err := Decode(data, resolved)
 	if err != nil {
@@ -190,6 +193,8 @@ func IsPathForm(arg string) bool {
 }
 
 var WarningWriter io.Writer = os.Stderr
+
+const MaxPresetSize = 1 << 20
 
 var UserPresetDir = func() string {
 	home, err := os.UserHomeDir()
@@ -220,25 +225,53 @@ func isUserPresetDir(cwd, user string) bool {
 	return err == nil && os.SameFile(a, b)
 }
 
-func nameOnDisk(dir, name string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return name
+var readDir = os.ReadDir
+
+type dirNames map[string][]string
+
+func (c dirNames) names(dir string) []string {
+	if got, ok := c[dir]; ok {
+		return got
 	}
-	for _, e := range entries {
-		if e.Name() == name {
-			return name
+	var names []string
+	if entries, err := readDir(dir); err == nil {
+		for _, e := range entries {
+			names = append(names, e.Name())
 		}
 	}
-	for _, e := range entries {
-		if strings.EqualFold(e.Name(), name) {
-			return e.Name()
+	if c != nil {
+		c[dir] = names
+	}
+	return names
+}
+
+func nameOnDisk(dir, name string, cache dirNames) string {
+	names := cache.names(dir)
+	if slices.Contains(names, name) {
+		return name
+	}
+	for _, n := range names {
+		if strings.EqualFold(n, name) {
+			return n
 		}
 	}
 	return name
 }
 
+func hasPresetFile(dir, base string) bool {
+	for _, name := range []string{base + ".yaml", base + ".yml"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func findInDir(dir, arg string) (string, error) {
+	return findInDirCached(dir, arg, nil)
+}
+
+func findInDirCached(dir, arg string, cache dirNames) (string, error) {
 	base, explicit := presetBaseName(arg)
 	names := []string{base + ".yaml", base + ".yml"}
 	if explicit {
@@ -252,7 +285,7 @@ func findInDir(dir, arg string) (string, error) {
 		} else if err != nil {
 			return "", fmt.Errorf("bubble: error: cannot look for presets in %q: %w", dir, err)
 		}
-		candidate = filepath.Join(dir, nameOnDisk(dir, name))
+		candidate = filepath.Join(dir, nameOnDisk(dir, name, cache))
 		info, err := os.Stat(candidate)
 		if err != nil {
 			return "", fmt.Errorf("bubble: error: preset %q cannot be opened (a broken link?): %w", candidate, err)
@@ -281,10 +314,12 @@ func resolveSearchForm(cwd, raw, arg string) (Preset, error) {
 		return Preset{}, err
 	}
 	var mine string
+	userHasName := false
 	if user != "" && !cwdIsUser {
 		if mine, err = findInDir(user, arg); err != nil {
 			return Preset{}, err
 		}
+		userHasName = mine != "" || hasPresetFile(user, base)
 	}
 	if cwdIsUser {
 		mine, local = local, ""
@@ -295,8 +330,8 @@ func resolveSearchForm(cwd, raw, arg string) (Preset, error) {
 	switch {
 	case local != "" && builtin:
 		return Preset{}, fmt.Errorf("bubble: error: %q in the current folder has the name of the built-in preset %q; a project folder may not replace a built-in, since a cloned repo could plant one. %s", local, base, pick(local))
-	case local != "" && mine != "":
-		return Preset{}, fmt.Errorf("bubble: error: %q in the current folder has the name of your preset %q; a project folder may not replace one of your presets, since a cloned repo could plant one. %s", local, mine, pick(local))
+	case local != "" && userHasName:
+		return Preset{}, fmt.Errorf("bubble: error: %q in the current folder has the name of your preset %q in %q; a project folder may not replace one of your presets, since a cloned repo could plant one. %s", local, base, user, pick(local))
 	case local == "" && mine == "":
 		return loadBuiltinForArg(cwd, arg)
 	}
