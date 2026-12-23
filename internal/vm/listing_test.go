@@ -147,9 +147,13 @@ func TestValidateExportNameAppliesGitsBackslashRule(t *testing.T) {
 }
 
 func TestParseListingRefusesSymlinksGitWillNotTrack(t *testing.T) {
-	for _, name := range []string{".gitmodules", "sub/.gitmodules", ".GitModules", ".gitmodules .", "gitmod~1", "gi7eba~1", ".gitattributes", ".gitignore", ".mailmap"} {
+	for _, name := range []string{".gitmodules", "sub/.gitmodules", ".GitModules", ".gitmodules .", "gitmod~1", "gi7eba~1", ".gitattributes", "gitatt~2", "gi7d29~1", ".gitignore", "gitign~1", "gi250a~1", ".mailmap", "mailma~1", "maba30~1"} {
 		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
-		require.ErrorContains(t, err, "git refuses to track", "%q", name)
+		require.ErrorContains(t, err, "git control file", "%q", name)
+	}
+	for _, name := range []string{"github~1", "gitlab~2", "gizmos~1"} {
+		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
+		require.NoError(t, err, "%q is an ordinary link name", name)
 	}
 	entries, err := parseListing(listing("f 644 3 1.0 1.0 .gitmodules", "l 777 3 1.0 1.0 gitmodules-link", "end 0"), maxListEntries, maxListNameBytes)
 	require.NoError(t, err, "a regular .gitmodules and other links are fine")
@@ -164,4 +168,9 @@ func TestParseFindTimeIsStrict(t *testing.T) {
 	got, err := parseFindTime([]byte("-5.25"))
 	require.NoError(t, err)
 	require.Equal(t, fileTime{sec: -5, nsec: 250000000}, got)
+}
+
+func TestParseListingAllowsOneTopGitRecord(t *testing.T) {
+	_, err := parseListing(listing("g 0 0 0 0 .git", "g 0 0 0 0 .git", "end 0"), maxListEntries, maxListNameBytes)
+	require.ErrorContains(t, err, "top .git twice")
 }

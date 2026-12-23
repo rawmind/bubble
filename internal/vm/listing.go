@@ -45,9 +45,9 @@ func listingFail(format string, args ...any) error {
 	return &listingError{msg: fmt.Sprintf(format, args...)}
 }
 
-func listCopy(j jailSpec) ([]listEntry, error) {
+func listCopy(lock workspaceLock, j jailSpec) ([]listEntry, error) {
 	var entries []listEntry
-	err := runJail(j, nil, listScript, func(r io.Reader) error {
+	err := runJail(lock, j, nil, listScript, func(r io.Reader) error {
 		var perr error
 		entries, perr = parseListing(r, maxListEntries, maxListNameBytes)
 		return perr
@@ -66,6 +66,7 @@ func parseListing(r io.Reader, limit, nameBytes int) ([]listEntry, error) {
 	seen := make(map[string]struct{})
 	total := 0
 	ended := false
+	topGit := false
 	for sc.Scan() {
 		rec := sc.Bytes()
 		if ended {
@@ -83,6 +84,10 @@ func parseListing(r io.Reader, limit, nameBytes int) ([]listEntry, error) {
 			return nil, err
 		}
 		if e.kind == 'g' && e.name == ".git" {
+			if topGit {
+				return nil, listingFail("the sandbox file list names the top .git twice")
+			}
+			topGit = true
 			continue
 		}
 		if len(entries) >= limit {
@@ -157,7 +162,7 @@ func parseListRecord(rec []byte) (listEntry, error) {
 		return listEntry{}, err
 	}
 	if e.kind == 'l' && isGitSpecialLinkName(lastPart(e.name)) {
-		return listEntry{}, listingFail("the sandbox has a symlink that git refuses to track: %q", e.name)
+		return listEntry{}, listingFail("the sandbox has a symlink named like a git control file (.gitmodules, .gitattributes, .gitignore, .mailmap), which bubble does not export as a link: %q", e.name)
 	}
 	return e, nil
 }
@@ -243,7 +248,7 @@ func isDotGitLike(part string) bool {
 	return s == ".git" || s == "git~1"
 }
 
-var gitShortName = regexp.MustCompile(`^gi[a-z0-9]{4}~[0-9]+$`)
+var gitControlShortName = regexp.MustCompile(`^(gitmod|gi7eba|gitatt|gi7d29|gitign|gi250a|mailma|maba30)~[0-9]+$`)
 
 func isGitSpecialLinkName(part string) bool {
 	s := foldGitName(part)
@@ -251,7 +256,7 @@ func isGitSpecialLinkName(part string) bool {
 	case ".gitmodules", ".gitattributes", ".gitignore", ".mailmap":
 		return true
 	}
-	return gitShortName.MatchString(s)
+	return gitControlShortName.MatchString(s)
 }
 
 func isHFSIgnorable(r rune) bool {
