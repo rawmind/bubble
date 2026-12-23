@@ -70,6 +70,7 @@ agent — the sandbox has its own.
 - **macOS only.** Lima is macOS-native; there is no Linux path in v1.
 - **Go 1.26.4** — the module targets `go 1.26.4` (see `go.mod`). Use this to build
   from source.
+- **git** on the host. bubble records each copy of your project into the sandbox with it.
 - **Lima >= 0.21.0** — enforced at runtime by bubble's preflight check. If `limactl`
   is missing or too old, bubble refuses to run and tells you to
   `brew install lima` / `brew upgrade lima`.
@@ -439,6 +440,11 @@ close its terminal first. Do not use `bubble destroy` for this: it deletes the w
 
 If Lima gets stuck while it starts a VM that is in fact ready, bubble notices after about two minutes
 and goes on by itself.
+
+**Files that change during a copy.** bubble records what it copies as a git snapshot on the
+host, in `~/.config/bubble/sandboxes/<name>/base/`. If files change on the host while it copies,
+it prints `copying again...` and copies once more. If they change a second time, it stops, names
+the files, and asks you to stop whatever writes them, such as a build or a watcher.
 
 **Concurrent shells.** Several `bubble shell` sessions can share one workspace. Nothing
 locks files between them; the last writer wins. Copies into one workspace never overlap.
