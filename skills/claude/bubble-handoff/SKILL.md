@@ -201,3 +201,50 @@ Lint, tests, builds, installs, scripts and `git commit` all run code the sandbox
 - A follow-up is a new run and needs approval 1. To keep the sandbox's work, use `--no-sync`. Write the feedback, including any quotes from the patch, to `<S>/handoff-prompt-<n>.md` with the Write tool, starting with "Follow-up on .handoff/TASK.md:" and ending with "Update HANDOFF-RESULT.md.", then call `$H run <S> <n> --no-sync` in the background and classify the outcome as in step 3. An updated `TASK.md` only arrives with a sync. Export again and review from step 4.
 - To start the next task, apply or discard the previous patch first, then run `$H preflight <S> --new-task`; the next synced run wipes the sandbox workspace.
 - `bubble export` failing with "sandbox HEAD has diverged from host HEAD" means either the host `HEAD` moved or the agent rewrote history (amend, rebase, reset). The helper already confirmed the host `HEAD` is unchanged before exporting, so the agent broke the no-commit rule: report it. Plain commits on top of `HEAD` pass this check and are folded into the diff.
+
+## Sandbox git keys (bubble-sandbox preset)
+
+The `bubble-sandbox` user preset (`~/.config/bubble/presets/bubble-sandbox.yaml`) gives the sandbox its own git identity, separate from the host:
+
+- Persistent mount `~/.bubble-keys` (mode 0700) holding `auth_ed25519`, `signing_ed25519`, their `.pub` files and `allowed_signers`.
+- System git config: `user.name <your-name>`, `user.email <your-email>`, `gpg.format ssh`, `user.signingkey ~/.bubble-keys/signing_ed25519.pub`, `gpg.ssh.allowedSignersFile ~/.bubble-keys/allowed_signers`, `commit.gpgsign true`, `tag.gpgsign true`.
+- `/etc/ssh/ssh_config.d/bubble-sandbox.conf` points `Host github.com` at `~/.bubble-keys/auth_ed25519`; GitHub's ed25519 host key is pinned in `/etc/ssh/ssh_known_hosts`.
+- `/usr/local/bin/bubble-keys`, run from `/etc/bash.bashrc` in interactive shells: creates any missing key, writes `allowed_signers`, prints the public keys when it creates one; `bubble-keys --show` prints them again.
+
+On GitHub the pair is registered as "bubble-sandbox auth" (Authentication Key) and "bubble-sandbox signing" (Signing Key). Host copies live in `~/.ssh/bubble-sandbox_auth`, `~/.ssh/bubble-sandbox_signing` and their `.pub` files. The host's own keys (`~/.ssh/id_ed25519`, GPG `<your-gpg-key-id>`) never go into the sandbox.
+
+The handoff agent never commits, so these keys matter only for the user's own `bubble shell` sessions. Anything in the sandbox can read the keys: they can push and sign as the user. Revoking means deleting both keys on GitHub.
+
+### Reusing the keys in another project or after `bubble destroy`
+
+Before the project's first `bubble shell`, with no bubble session open, from that project's folder (the user runs these, or the host agent with the user's approval):
+
+```
+for f in auth signing; do
+  bubble run --shared --no-sync -- sh -c "umask 077; cat > ~/.bubble-keys/${f}_ed25519" < ~/.ssh/bubble-sandbox_${f}
+  bubble run --shared --no-sync -- sh -c "cat > ~/.bubble-keys/${f}_ed25519.pub" < ~/.ssh/bubble-sandbox_${f}.pub
+done
+```
+
+Then `bubble shell --shared`; `bubble-keys` finds both keys and only writes `allowed_signers`. Check with `bubble-keys --show`: each fingerprint should match its key on GitHub.
+
+- The project must use the `bubble-sandbox` preset, or there is no `~/.bubble-keys` mount.
+- If a shell opened first, `bubble-keys` made a fresh pair: re-run the copy (it overwrites) and delete the extra keys on GitHub.
+
+### Copying the keys from the sandbox to the host
+
+With no bubble session open, from the project folder:
+
+```
+umask 077
+bubble run --shared --no-sync -- sh -c 'cat ~/.bubble-keys/auth_ed25519' > ~/.ssh/bubble-sandbox_auth
+bubble run --shared --no-sync -- sh -c 'cat ~/.bubble-keys/signing_ed25519' > ~/.ssh/bubble-sandbox_signing
+ssh-keygen -y -f ~/.ssh/bubble-sandbox_auth > ~/.ssh/bubble-sandbox_auth.pub
+ssh-keygen -y -f ~/.ssh/bubble-sandbox_signing > ~/.ssh/bubble-sandbox_signing.pub
+```
+
+### Pitfalls
+
+- Plain `bubble shell --shared` uses the project's saved presets. Passing any `--preset` flags replaces the saved list; to name them, give every one in order, for example `--preset claude-code --preset <your-other-preset> --preset bubble-sandbox`.
+- Editing a preset file makes the image stale, and the next `bubble run` or `bubble shell` rebuilds it without asking. Rebuild through `$H rebuild` (approval 0) right after editing a preset, before any other bubble command.
+- Tracked files that `.bubbleignore` excludes show as `deleted` in the sandbox; `git commit -a` / `git add -A` there would commit and push their deletion.
