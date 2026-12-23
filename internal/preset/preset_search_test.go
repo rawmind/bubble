@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,13 +41,101 @@ func TestResolve_SearchesTheCurrentFolderThenTheUserPresetFolder(t *testing.T) {
 	}
 	require.Empty(t, warnings.String())
 
-	inCwd := writePreset(t, cwd, "terraform-aws.yaml", "terraform-aws")
-	got, err := Resolve(cwd, []string{"terraform-aws"})
+	other := t.TempDir()
+	onlyHere := writePreset(t, other, "local-only.yaml", "local-only")
+	got, err := Resolve(other, []string{"local-only"})
 	require.NoError(t, err)
-	require.Equal(t, inCwd, got[0].SourceRef(), "the current folder comes first")
-	require.Contains(t, warnings.String(), "bubble: warning:")
-	require.Contains(t, warnings.String(), inCwd)
-	require.Contains(t, warnings.String(), inUser, "the warning names the file it skipped")
+	require.Equal(t, onlyHere, got[0].SourceRef(), "a name only the current folder has is found there")
+	require.Empty(t, warnings.String())
+}
+
+func TestResolve_RefusesACurrentFolderFileThatHidesAUserPreset(t *testing.T) {
+	userDir, warnings := withPresetDir(t)
+	cwd := t.TempDir()
+	mine := writePreset(t, userDir, "tf.yaml", "tf")
+	planted := writePreset(t, cwd, "tf.yml", "tf")
+	for _, arg := range []string{"tf", "tf.yml"} {
+		_, err := Resolve(cwd, []string{arg})
+		if arg == "tf.yml" {
+			require.NoError(t, err, "tf.yml exists only in the current folder")
+			continue
+		}
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "may not replace one of your presets")
+		require.Contains(t, err.Error(), planted)
+		require.Contains(t, err.Error(), mine)
+		require.Contains(t, err.Error(), "--preset ./tf.yml")
+	}
+	got, err := Resolve(cwd, []string{"./tf.yml"})
+	require.NoError(t, err, "an explicit path still selects the project file")
+	require.Equal(t, planted, got[0].SourceRef())
+	require.Empty(t, warnings.String())
+}
+
+func TestResolve_RunningFromTheUserPresetFolderMayReplaceABuiltin(t *testing.T) {
+	userDir, warnings := withPresetDir(t)
+	mine := writePreset(t, userDir, "claude-code.yaml", "claude-code")
+	got, err := Resolve(userDir, []string{"claude-code"})
+	require.NoError(t, err, "the user preset folder is not a project folder, even as the current folder")
+	require.Equal(t, mine, got[0].SourceRef())
+	require.Contains(t, warnings.String(), `the built-in "claude-code"`)
+	require.Equal(t, 1, strings.Count(warnings.String(), "\n"))
+}
+
+func TestResolve_AUserPresetFolderThatIsAFileLeavesBuiltinsWorking(t *testing.T) {
+	_, _ = withPresetDir(t)
+	notADir := filepath.Join(t.TempDir(), "presets")
+	require.NoError(t, os.WriteFile(notADir, []byte("x"), 0o600))
+	UserPresetDir = func() string { return notADir }
+	got, err := Resolve(t.TempDir(), []string{"claude-code"})
+	require.NoError(t, err)
+	require.Equal(t, "claude-code", got[0].SourceRef())
+}
+
+func TestResolve_AnUnreadableUserPresetFolderNamesTheFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	userDir, _ := withPresetDir(t)
+	locked := filepath.Join(userDir, "locked")
+	require.NoError(t, os.Mkdir(locked, 0o700))
+	UserPresetDir = func() string { return locked }
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	_, err := Resolve(t.TempDir(), []string{"claude-code"})
+	require.ErrorContains(t, err, "cannot look for presets in")
+	require.ErrorContains(t, err, locked)
+}
+
+func TestResolve_ACaseMismatchNamesTheFileAsItIsOnDisk(t *testing.T) {
+	if !caseInsensitive(t) {
+		t.Skip("needs a case-insensitive file system")
+	}
+	userDir, _ := withPresetDir(t)
+	writePreset(t, userDir, "tf.yaml", "tf")
+	_, err := Resolve(t.TempDir(), []string{"TF"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), filepath.Join(userDir, "tf.yaml"))
+	require.Contains(t, err.Error(), `must declare that name ("TF")`)
+}
+
+func TestLoadFile_RefusesANamedPipe(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "p.yaml")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	_, err := LoadFile(fifo)
+	require.ErrorContains(t, err, "not a regular file", "opening a pipe must not hang")
+}
+
+func TestWarningsGoToStderrByDefault(t *testing.T) {
+	require.Equal(t, os.Stderr, WarningWriter)
+}
+
+func caseInsensitive(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a"), nil, 0o600))
+	_, err := os.Stat(filepath.Join(dir, "A"))
+	return err == nil
 }
 
 func TestResolve_FindsYmlFiles(t *testing.T) {
@@ -62,7 +151,13 @@ func TestResolve_RefusesACurrentFolderFileThatHidesABuiltin(t *testing.T) {
 	_, warnings := withPresetDir(t)
 	cwd := t.TempDir()
 	local := writePreset(t, cwd, "claude-code.yaml", "claude-code")
-	for _, arg := range []string{"claude-code", "claude-code.yaml", "claude-code.YAML"} {
+	args := []string{"claude-code", "claude-code.yaml"}
+	if caseInsensitive(t) {
+		args = append(args, "claude-code.YAML")
+		_, err := Resolve(cwd, []string{"Claude-Code.yaml"})
+		require.ErrorContains(t, err, "must declare that name", "a mixed-case name cannot load the file either")
+	}
+	for _, arg := range args {
 		_, err := Resolve(cwd, []string{arg})
 		require.Error(t, err, arg)
 		require.Contains(t, err.Error(), "may not replace a built-in")

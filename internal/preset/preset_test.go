@@ -520,7 +520,7 @@ func TestIsPathForm(t *testing.T) {
 		require.True(t, IsPathForm(arg), "%q is a path", arg)
 	}
 	for _, arg := range []string{"claude-code", "cursor-agent", "nope", "x"} {
-		require.False(t, IsPathForm(arg), "%q is a built-in name", arg)
+		require.False(t, IsPathForm(arg), "%q is a name, not a path", arg)
 	}
 }
 

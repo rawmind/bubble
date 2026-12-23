@@ -545,15 +545,16 @@ bubble shell --preset ./my-tool.yaml                    # a user preset, by cwd-
 
 - `--preset` is **repeatable**, and the order you give is the order the installs are
   layered into the image.
-- A name with no slash (`terraform-aws` or `terraform-aws.yaml`) is looked up in this
-  order: `<name>.yaml` or `<name>.yml` in the current folder, then in
-  `~/.config/bubble/presets/`, then the built-ins. When it exists in more than one of those
-  places, bubble uses the first and prints a warning naming the ones it skipped. A file
-  found this way must declare that name in its `name:` field.
-- A file in the current folder may **not** replace a built-in: a cloned repo could ship
-  its own `claude-code.yaml`. bubble refuses, and you select the file by path
-  (`--preset ./claude-code.yaml`) if you mean it. A file in `~/.config/bubble/presets/`
-  may replace a built-in, with a warning.
+- A name with no slash (`terraform-aws`, or `terraform-aws.yaml`) is looked up in this
+  order: in the current folder, then in `~/.config/bubble/presets/`, then among the
+  built-ins. A bare name matches `<name>.yaml` or `<name>.yml`; if a folder has both,
+  bubble asks you to name one by path. A file found this way must declare that name in
+  its `name:` field. This also applies to `x.yaml` typed without `./`.
+- A file in the current folder may **not** replace a built-in or one of your presets in
+  `~/.config/bubble/presets/`: a cloned repo could ship its own `claude-code.yaml` or
+  `tf.yml`. bubble refuses, and you select the file by path (`--preset ./tf.yml`) if you
+  mean it. A file in `~/.config/bubble/presets/` may replace a built-in, with a warning,
+  also when you run bubble from that folder.
 - Anything with a slash (`./x.yaml`, `presets/x.yaml`, an absolute path) selects exactly
   that **file**, resolved relative to your current directory. Symlinks are followed.
 - Identity is the preset's own `name:` field, not the argument you typed. Selecting

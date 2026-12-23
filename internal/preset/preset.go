@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"gopkg.in/yaml.v3"
 )
@@ -148,14 +149,22 @@ func LoadBuiltin(name string) (Preset, error) {
 }
 
 func LoadFile(resolved string) (Preset, error) {
-	info, err := os.Stat(resolved)
+	f, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return Preset{}, fmt.Errorf("bubble: error: cannot read preset %q: %w", resolved, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return Preset{}, fmt.Errorf("bubble: error: cannot read preset %q: %w", resolved, err)
 	}
 	if info.IsDir() {
 		return Preset{}, fmt.Errorf("bubble: error: preset path %q is a directory, not a preset file", resolved)
 	}
-	data, err := os.ReadFile(resolved)
+	if !info.Mode().IsRegular() {
+		return Preset{}, fmt.Errorf("bubble: error: preset path %q is not a regular file", resolved)
+	}
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return Preset{}, fmt.Errorf("bubble: error: cannot read preset %q: %w", resolved, err)
 	}
@@ -202,18 +211,31 @@ func presetBaseName(arg string) (string, bool) {
 	return arg, false
 }
 
-func presetSearchDirs(cwd string) []string {
-	dirs := []string{cwd}
-	user := UserPresetDir()
-	if user == "" {
-		return dirs
+func isUserPresetDir(cwd, user string) bool {
+	a, err := os.Stat(cwd)
+	if err != nil {
+		return false
 	}
-	if a, err := os.Stat(cwd); err == nil {
-		if b, err := os.Stat(user); err == nil && os.SameFile(a, b) {
-			return dirs
+	b, err := os.Stat(user)
+	return err == nil && os.SameFile(a, b)
+}
+
+func nameOnDisk(dir, name string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return name
+	}
+	for _, e := range entries {
+		if e.Name() == name {
+			return name
 		}
 	}
-	return append(dirs, user)
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), name) {
+			return e.Name()
+		}
+	}
+	return name
 }
 
 func findInDir(dir, arg string) (string, error) {
@@ -225,11 +247,12 @@ func findInDir(dir, arg string) (string, error) {
 	var found []string
 	for _, name := range names {
 		candidate := filepath.Join(dir, name)
-		if _, err := os.Lstat(candidate); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(candidate); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		} else if err != nil {
-			return "", fmt.Errorf("bubble: error: cannot read preset %q: %w", candidate, err)
+			return "", fmt.Errorf("bubble: error: cannot look for presets in %q: %w", dir, err)
 		}
+		candidate = filepath.Join(dir, nameOnDisk(dir, name))
 		info, err := os.Stat(candidate)
 		if err != nil {
 			return "", fmt.Errorf("bubble: error: preset %q cannot be opened (a broken link?): %w", candidate, err)
@@ -251,39 +274,45 @@ func findInDir(dir, arg string) (string, error) {
 func resolveSearchForm(cwd, raw, arg string) (Preset, error) {
 	base, _ := presetBaseName(arg)
 	builtin := slices.Contains(BuiltinNames(), base)
-	var places []string
-	for i, dir := range presetSearchDirs(cwd) {
-		found, err := findInDir(dir, arg)
-		if err != nil {
+	user := UserPresetDir()
+	cwdIsUser := user != "" && isUserPresetDir(cwd, user)
+	local, err := findInDir(cwd, arg)
+	if err != nil {
+		return Preset{}, err
+	}
+	var mine string
+	if user != "" && !cwdIsUser {
+		if mine, err = findInDir(user, arg); err != nil {
 			return Preset{}, err
 		}
-		if found == "" {
-			continue
-		}
-		if i == 0 && builtin {
-			return Preset{}, fmt.Errorf("bubble: error: %q in the current folder has the name of the built-in preset %q; a project folder may not replace a built-in, since a cloned repo could plant one. Select the file by path (--preset ./%s) if you mean it, or rename it", found, base, filepath.Base(found))
-		}
-		places = append(places, found)
 	}
-	if len(places) == 0 {
+	if cwdIsUser {
+		mine, local = local, ""
+	}
+	pick := func(other string) string {
+		return fmt.Sprintf("Select the file by path (--preset ./%s) if you mean it, or rename it", filepath.Base(other))
+	}
+	switch {
+	case local != "" && builtin:
+		return Preset{}, fmt.Errorf("bubble: error: %q in the current folder has the name of the built-in preset %q; a project folder may not replace a built-in, since a cloned repo could plant one. %s", local, base, pick(local))
+	case local != "" && mine != "":
+		return Preset{}, fmt.Errorf("bubble: error: %q in the current folder has the name of your preset %q; a project folder may not replace one of your presets, since a cloned repo could plant one. %s", local, mine, pick(local))
+	case local == "" && mine == "":
 		return loadBuiltinForArg(cwd, arg)
 	}
-	if len(places) > 1 || builtin {
-		skipped := make([]string, 0, len(places))
-		for _, s := range places[1:] {
-			skipped = append(skipped, strconv.Quote(s))
-		}
+	chosen := local
+	if chosen == "" {
+		chosen = mine
 		if builtin {
-			skipped = append(skipped, "the built-in "+strconv.Quote(base))
+			fmt.Fprintf(WarningWriter, "bubble: warning: preset %q is in more than one place; using %q, not the built-in %q\n", arg, mine, base)
 		}
-		fmt.Fprintf(WarningWriter, "bubble: warning: preset %q is in more than one place; using %q, not %s\n", arg, places[0], strings.Join(skipped, ", "))
 	}
-	p, err := loadPresetFile(raw, places[0])
+	p, err := loadPresetFile(raw, chosen)
 	if err != nil {
 		return Preset{}, err
 	}
 	if p.Name != base {
-		return Preset{}, fmt.Errorf("bubble: error: preset file %q declares name %q; a preset selected by name must declare that name (%q)", places[0], p.Name, base)
+		return Preset{}, fmt.Errorf("bubble: error: preset file %q declares name %q; a preset selected by name must declare that name (%q)", chosen, p.Name, base)
 	}
 	return p, nil
 }
