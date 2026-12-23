@@ -320,7 +320,7 @@ func TestPopulateWorkspace_InterruptedCopyLeavesNoStaleMarker(t *testing.T) {
 		return []byte("connection reset"), fakeExitError(12)
 	}
 
-	require.Error(t, populateWorkspace(cfg.Name, cfg, t.TempDir()))
+	require.Error(t, populateWorkspace(workspaceLock{}, cfg.Name, cfg, t.TempDir()))
 	require.False(t, marked, "a half-copied workspace must not read as complete")
 }
 
@@ -334,7 +334,7 @@ func TestPopulateWorkspace_FailureBeforeCopyingKeepsTheMarker(t *testing.T) {
 	}
 	require.NoError(t, os.Remove(cfg.RunUserIDsCachePath()))
 
-	require.ErrorContains(t, populateWorkspace(cfg.Name, cfg, t.TempDir()), "UID/GID")
+	require.ErrorContains(t, populateWorkspace(workspaceLock{}, cfg.Name, cfg, t.TempDir()), "UID/GID")
 }
 
 func TestLiveExportForProject_IgnoresStderr(t *testing.T) {

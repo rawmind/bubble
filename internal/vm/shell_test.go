@@ -1019,7 +1019,7 @@ func TestReadBubbleignore_ParsesCommentsAndBlankLines(t *testing.T) {
 
 	lines, err := readBubbleIgnore(dir)
 	require.NoError(t, err)
-	require.Equal(t, IgnoreMatcher{excludes: []string{"foo/", "bar.log"}}, lines)
+	require.Equal(t, IgnoreMatcher{excludes: []string{"foo/", "bar.log"}, rules: []string{"foo/", "bar.log"}}, lines)
 }
 
 func TestBuildRsyncArgs_DefaultAndExtraExcludes(t *testing.T) {
@@ -1227,7 +1227,7 @@ func TestSyncWorkspace_CallOrderAndArgs(t *testing.T) {
 		return []byte(""), nil
 	}
 
-	err := syncWorkspace("bubble-testshell-0000000000000000", cfg, projectDir)
+	err := syncWorkspace(workspaceLock{}, "bubble-testshell-0000000000000000", cfg, projectDir)
 	require.NoError(t, err)
 
 	require.Len(t, calls, 3)
@@ -1275,7 +1275,7 @@ func TestSyncWorkspace_RsyncFailureWrapsError(t *testing.T) {
 		return []byte("rsync failed"), fakeExitError(23)
 	}
 
-	err := syncWorkspace("bubble-testshell-0000000000000000", cfg, projectDir)
+	err := syncWorkspace(workspaceLock{}, "bubble-testshell-0000000000000000", cfg, projectDir)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to sync project into sandbox")
 	require.Contains(t, err.Error(), "rsync failed", "the real subprocess diagnostic text must survive into the wrapped error, not just the context string")
