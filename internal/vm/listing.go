@@ -5,17 +5,21 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
-	maxListEntries  = 2_000_000
-	maxPathBytes    = 4096
-	maxPartBytes    = 255
-	maxRecordFields = 96
+	maxListEntries   = 2_000_000
+	maxListNameBytes = 256 << 20
+	maxPathBytes     = 4096
+	maxPartBytes     = 255
+	maxRecordFields  = 96
 )
+
+var findTimePattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 const listScript = `find . -mindepth 1 \( -name .git -prune -printf 'g 0 0 0 0 %P\0' \) -o -printf '%y %m %s %T@ %C@ %P\0'; printf 'end %d\0' "$?"`
 
@@ -45,7 +49,7 @@ func listCopy(j jailSpec) ([]listEntry, error) {
 	var entries []listEntry
 	err := runJail(j, nil, listScript, func(r io.Reader) error {
 		var perr error
-		entries, perr = parseListing(r, maxListEntries)
+		entries, perr = parseListing(r, maxListEntries, maxListNameBytes)
 		return perr
 	})
 	if err != nil {
@@ -54,11 +58,13 @@ func listCopy(j jailSpec) ([]listEntry, error) {
 	return entries, nil
 }
 
-func parseListing(r io.Reader, limit int) ([]listEntry, error) {
+func parseListing(r io.Reader, limit, nameBytes int) ([]listEntry, error) {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), maxPathBytes+maxRecordFields+1)
+	sc.Buffer(make([]byte, 0, 4096), maxPathBytes+maxRecordFields+1)
 	sc.Split(splitNUL)
 	var entries []listEntry
+	seen := make(map[string]struct{})
+	total := 0
 	ended := false
 	for sc.Scan() {
 		rec := sc.Bytes()
@@ -82,6 +88,14 @@ func parseListing(r io.Reader, limit int) ([]listEntry, error) {
 		if len(entries) >= limit {
 			return nil, listingFail("the sandbox copy has more than %d entries; bubble stops instead of exporting part of it", limit)
 		}
+		total += len(e.name)
+		if total > nameBytes {
+			return nil, listingFail("the names in the sandbox copy add up to more than %d bytes; bubble stops instead of exporting part of it", nameBytes)
+		}
+		if _, dup := seen[e.name]; dup {
+			return nil, listingFail("the sandbox file list names %q twice", e.name)
+		}
+		seen[e.name] = struct{}{}
 		entries = append(entries, e)
 	}
 	if err := sc.Err(); err != nil {
@@ -142,11 +156,24 @@ func parseListRecord(rec []byte) (listEntry, error) {
 	if err := validateExportName(check); err != nil {
 		return listEntry{}, err
 	}
+	if e.kind == 'l' && isGitSpecialLinkName(lastPart(e.name)) {
+		return listEntry{}, listingFail("the sandbox has a symlink that git refuses to track: %q", e.name)
+	}
 	return e, nil
+}
+
+func lastPart(name string) string {
+	if i := strings.LastIndexAny(name, "/\\"); i >= 0 {
+		return name[i+1:]
+	}
+	return name
 }
 
 func parseFindTime(b []byte) (fileTime, error) {
 	s := string(b)
+	if !findTimePattern.MatchString(s) {
+		return fileTime{}, fmt.Errorf("bad time")
+	}
 	secPart, frac, _ := strings.Cut(s, ".")
 	sec, err := strconv.ParseInt(secPart, 10, 64)
 	if err != nil {
@@ -187,14 +214,17 @@ func validateExportName(name string) error {
 			return listingFail("the sandbox file list has a path with an empty, . or .. part: %q", name)
 		case len(part) > maxPartBytes:
 			return listingFail("the sandbox has a file name part longer than %d bytes: %q", maxPartBytes, name)
-		case isDotGitLike(part):
-			return listingFail("the sandbox has a path that git would treat as a .git folder: %q", name)
+		}
+		for _, sub := range strings.Split(part, "\\") {
+			if isDotGitLike(sub) || ((sub == "." || sub == "..") && sub != part) {
+				return listingFail("the sandbox has a path that git would treat as a .git folder or refuse: %q", name)
+			}
 		}
 	}
 	return nil
 }
 
-func isDotGitLike(part string) bool {
+func foldGitName(part string) string {
 	s := strings.Map(func(r rune) rune {
 		if isHFSIgnorable(r) {
 			return -1
@@ -205,8 +235,23 @@ func isDotGitLike(part string) bool {
 	if i := strings.IndexByte(s, ':'); i >= 0 {
 		s = s[:i]
 	}
-	s = strings.TrimRight(s, " .")
+	return strings.TrimRight(s, " .")
+}
+
+func isDotGitLike(part string) bool {
+	s := foldGitName(part)
 	return s == ".git" || s == "git~1"
+}
+
+var gitShortName = regexp.MustCompile(`^gi[a-z0-9]{4}~[0-9]+$`)
+
+func isGitSpecialLinkName(part string) bool {
+	s := foldGitName(part)
+	switch s {
+	case ".gitmodules", ".gitattributes", ".gitignore", ".mailmap":
+		return true
+	}
+	return gitShortName.MatchString(s)
 }
 
 func isHFSIgnorable(r rune) bool {

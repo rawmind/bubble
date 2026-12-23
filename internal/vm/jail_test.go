@@ -1,8 +1,14 @@
 package vm
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,10 +29,10 @@ func testJail() jailSpec {
 }
 
 func TestJailArgsConfineTheRead(t *testing.T) {
-	args := testJail().args(false, "find .")
+	args := testJail().args("bubble-jail-1", false, "find .")
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
-		"sudo nerdctl run --rm --pull never",
+		"sudo nerdctl run --rm --pull never --name bubble-jail-1 --label " + jailLabelKey + "=proj",
 		"--runtime " + sandboxRuntime,
 		"--read-only",
 		"--network none",
@@ -34,7 +40,7 @@ func TestJailArgsConfineTheRead(t *testing.T) {
 		"--security-opt=" + sandboxSecurityOpt,
 		"--user 1001:1002",
 		"--label " + exportLabelKey + "=proj",
-		"--mount type=bind,src=/home/u.guest/workspace,dst=/w,ro",
+		"--mount type=bind,src=/home/u.guest/workspace,dst=/w,ro,bind-nonrecursive=true",
 		"--workdir /w",
 		"--env LC_ALL=C",
 		"--env TZ=UTC",
@@ -46,7 +52,7 @@ func TestJailArgsConfineTheRead(t *testing.T) {
 	tail := args[len(args)-9:]
 	require.Equal(t, []string{"--entrypoint", "timeout", "bubble-agent", "-s", "KILL", "90", "sh", "-c", "find ."}, tail)
 
-	withStdin := testJail().args(true, "tar")
+	withStdin := testJail().args("bubble-jail-1", true, "tar")
 	require.Contains(t, withStdin, "-i")
 }
 
@@ -59,7 +65,7 @@ func TestCheckJailSourcePassesTheCopyAndUser(t *testing.T) {
 		return []byte("bubble-jail: ok\n"), nil
 	}
 	require.NoError(t, checkJailSource(testJail()))
-	require.Equal(t, []string{"bubble-x", "sudo", "sh", "-c", jailSourceCheckScript, "jail-check", "/home/u.guest/workspace", "1001", "1002"}, got)
+	require.Equal(t, []string{"bubble-x", "sudo", "sh", "-c", jailSourceCheckScript, "jail-check", "/home/u.guest/workspace", "1001"}, got)
 }
 
 func TestCheckJailSourceRefusesWithTheReason(t *testing.T) {
@@ -83,13 +89,13 @@ func TestRunJailReportsListingAndCommandFailures(t *testing.T) {
 	t.Cleanup(func() { runShellExec, runJailCommand = origShell, origJail })
 	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
 
-	runJailCommand = func(_ string, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
+	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
 		return nil, consume(strings.NewReader("f 644 1 1.0 1.0 a\x00"))
 	}
 	_, err := listCopy(testJail())
 	require.ErrorContains(t, err, "cut off before its end marker")
 
-	runJailCommand = func(_ string, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
+	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
 		require.NoError(t, consume(strings.NewReader("f 644 1 1.0 1.0 a\x00end 0\x00")))
 		return []byte("image not found\x1b[31m"), errors.New("exit status 1")
 	}
@@ -98,7 +104,7 @@ func TestRunJailReportsListingAndCommandFailures(t *testing.T) {
 	require.ErrorContains(t, err, "image not found")
 	require.NotContains(t, err.Error(), "\x1b")
 
-	runJailCommand = func(_ string, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
+	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
 		return nil, consume(strings.NewReader("f 644 1 1.0 1.0 a\x00end 0\x00"))
 	}
 	entries, err := listCopy(testJail())
@@ -109,11 +115,231 @@ func TestRunJailReportsListingAndCommandFailures(t *testing.T) {
 		return []byte("bubble-jail: not a real directory: /x"), errors.New("exit status 3")
 	}
 	called := false
-	runJailCommand = func(string, []byte, func(io.Reader) error, ...string) ([]byte, error) {
+	runJailCommand = func(string, time.Duration, []byte, func(io.Reader) error, ...string) ([]byte, error) {
 		called = true
 		return nil, nil
 	}
 	_, err = listCopy(testJail())
 	require.ErrorContains(t, err, "not a real directory")
 	require.False(t, called, "nothing is read when the source check fails")
+}
+
+func TestJailSourceMustBeACleanAbsolutePath(t *testing.T) {
+	for _, src := range []string{"/home/u.guest/workspace", "/a"} {
+		require.NoError(t, validateJailSource(src), src)
+	}
+	for _, src := range []string{"", "/", "rel/x", "/a/", "/a//b", "/a/./b", "/a/../b", "/a,ro=false", "/a\nb"} {
+		require.Error(t, validateJailSource(src), "%q", src)
+	}
+	j := testJail()
+	j.source = "/x/link/"
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	called := false
+	runShellExec = func(string, ...string) ([]byte, error) { called = true; return []byte("bubble-jail: ok"), nil }
+	require.Error(t, checkJailSource(j))
+	require.False(t, called, "an unclean source never reaches the VM")
+}
+
+func TestJailTimeoutIsAtLeastOneSecond(t *testing.T) {
+	for in, want := range map[time.Duration]int{0: 1, time.Millisecond: 1, time.Second: 1, 1500 * time.Millisecond: 2, 90 * time.Second: 90} {
+		j := testJail()
+		j.timeout = in
+		require.Equal(t, want, j.timeoutSeconds(), "%s", in)
+		require.Contains(t, strings.Join(j.args("n", false, "x"), " "), " KILL "+strconv.Itoa(want)+" sh -c x")
+	}
+}
+
+func runCheckScript(t *testing.T, src, uid string) (string, error) {
+	t.Helper()
+	out, err := exec.Command("sh", "-c", jailSourceCheckScript, "jail-check", src, uid).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func TestJailSourceCheckScript(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	if out, _ := runCheckScript(t, base, "4294967000"); out != "bubble-jail: ok" {
+		t.Skipf("the temp folder's parents do not pass the check on this machine: %s", out)
+	}
+	me := strconv.Itoa(os.Getuid())
+
+	safe := filepath.Join(base, "safe", "copy")
+	require.NoError(t, os.MkdirAll(safe, 0o755))
+	require.NoError(t, os.Chmod(filepath.Join(base, "safe"), 0o755))
+	out, err := runCheckScript(t, safe, "4294967000")
+	require.NoError(t, err)
+	require.Equal(t, "bubble-jail: ok", out)
+
+	out, err = runCheckScript(t, safe, me)
+	require.Error(t, err)
+	require.Contains(t, out, "a parent belongs to the sandbox user")
+
+	for _, mode := range []os.FileMode{0o775, 0o757, 0o777} {
+		dir := filepath.Join(base, "open"+strconv.FormatUint(uint64(mode), 8), "copy")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.Chmod(filepath.Dir(dir), mode))
+		out, err = runCheckScript(t, dir, "4294967000")
+		require.Error(t, err, "mode %o", mode)
+		require.Contains(t, out, "writable by its group or by others")
+	}
+
+	require.NoError(t, os.Symlink(filepath.Join(base, "safe"), filepath.Join(base, "link")))
+	out, err = runCheckScript(t, filepath.Join(base, "link", "copy"), "4294967000")
+	require.Error(t, err)
+	require.Contains(t, out, "a parent is not a real directory")
+
+	require.NoError(t, os.Symlink(safe, filepath.Join(base, "safe", "copylink")))
+	out, err = runCheckScript(t, filepath.Join(base, "safe", "copylink"), "4294967000")
+	require.Error(t, err)
+	require.Contains(t, out, "not a real directory")
+
+	out, err = runCheckScript(t, filepath.Join(base, "missing"), "4294967000")
+	require.Error(t, err)
+	require.Contains(t, out, "not a real directory")
+
+	out, err = runCheckScript(t, "relative", "4294967000")
+	require.Error(t, err)
+	require.Contains(t, out, "not absolute")
+}
+
+func fakeJailCommand(t *testing.T, script string) {
+	t.Helper()
+	orig := jailCommand
+	t.Cleanup(func() { jailCommand = orig })
+	jailCommand = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", script)
+	}
+}
+
+func shortGrace(t *testing.T) {
+	t.Helper()
+	orig := jailHostGrace
+	t.Cleanup(func() { jailHostGrace = orig })
+	jailHostGrace = 500 * time.Millisecond
+}
+
+func TestRunJailCommandStopsAReadThatHangs(t *testing.T) {
+	shortGrace(t)
+	fakeJailCommand(t, "printf start; sleep 30 & wait")
+	begin := time.Now()
+	_, err := runJailCommand("vm", 0, nil, func(r io.Reader) error { _, e := io.ReadAll(r); return e }, "x")
+	require.ErrorIs(t, err, errJailTimeout)
+	require.Less(t, time.Since(begin), 10*time.Second, "a child holding the pipe must not keep the read open past the limit")
+}
+
+func TestRunJailCommandKillsTheCommandOnAConsumerError(t *testing.T) {
+	fakeJailCommand(t, "while :; do printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; done")
+	boom := errors.New("bad listing")
+	begin := time.Now()
+	_, err := runJailCommand("vm", time.Minute, nil, func(r io.Reader) error {
+		_, _ = r.Read(make([]byte, 10))
+		return boom
+	}, "x")
+	require.ErrorIs(t, err, boom)
+	require.Less(t, time.Since(begin), 10*time.Second)
+}
+
+func TestRunJailCommandEndsWhenTheConsumerStopsEarly(t *testing.T) {
+	fakeJailCommand(t, "while :; do printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; done")
+	begin := time.Now()
+	_, err := runJailCommand("vm", time.Minute, nil, func(r io.Reader) error {
+		_, _ = r.Read(make([]byte, 10))
+		return nil
+	}, "x")
+	require.Error(t, err, "the writer dies on the closed pipe, which is reported")
+	require.Less(t, time.Since(begin), 10*time.Second)
+}
+
+func TestRunJailCommandReportsAKilledCommandAsATimeout(t *testing.T) {
+	fakeJailCommand(t, "printf 'f 644 1 1.0 1.0 a\\000'; exit 137")
+	_, err := runJailCommand("vm", 3*time.Second, nil, func(r io.Reader) error {
+		_, e := parseListing(r, maxListEntries, maxListNameBytes)
+		return e
+	}, "x")
+	require.ErrorIs(t, err, errJailTimeout, "a list cut off by the time limit is reported as a timeout, not as a cut-off list")
+	require.ErrorContains(t, err, "after 3s")
+}
+
+func TestRunJailCommandCapsStderrAndPassesStdin(t *testing.T) {
+	fakeJailCommand(t, "cat; head -c 200000 /dev/zero | tr '\\000' e >&2")
+	var got []byte
+	stderr, err := runJailCommand("vm", time.Minute, []byte("in"), func(r io.Reader) error {
+		var e error
+		got, e = io.ReadAll(r)
+		return e
+	}, "x")
+	require.NoError(t, err)
+	require.Equal(t, "in", string(got))
+	require.LessOrEqual(t, len(stderr), jailStderrLimit)
+}
+
+func TestRunJailKeepsTheTimeoutRecognisable(t *testing.T) {
+	origShell, origJail := runShellExec, runJailCommand
+	t.Cleanup(func() { runShellExec, runJailCommand = origShell, origJail })
+	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
+	runJailCommand = func(string, time.Duration, []byte, func(io.Reader) error, ...string) ([]byte, error) {
+		return nil, fmt.Errorf("%w after 2s", errJailTimeout)
+	}
+	_, err := listCopy(testJail())
+	require.ErrorIs(t, err, errJailTimeout)
+	require.ErrorIs(t, err, errJailFailed)
+}
+
+func TestRunJailRemovesLeftoverAndFailedReaders(t *testing.T) {
+	origShell, origJail := runShellExec, runJailCommand
+	t.Cleanup(func() { runShellExec, runJailCommand = origShell, origJail })
+	var removed []string
+	runShellExec = func(_ string, args ...string) ([]byte, error) {
+		if len(args) > 4 && args[3] == jailRemoveScript {
+			removed = append(removed, args[5])
+			return nil, nil
+		}
+		return []byte("bubble-jail: ok"), nil
+	}
+	var used string
+	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, args ...string) ([]byte, error) {
+		for i, a := range args {
+			if a == "--name" {
+				used = args[i+1]
+			}
+		}
+		return nil, consume(strings.NewReader("end 0\x00"))
+	}
+	_, err := listCopy(testJail())
+	require.NoError(t, err)
+	require.Equal(t, []string{"label=" + jailLabelKey + "=proj"}, removed, "leftovers are removed first; a reader that ended well needs no removal")
+	require.True(t, strings.HasPrefix(used, "bubble-jail-") && len(used) == len("bubble-jail-")+16)
+
+	removed = nil
+	runJailCommand = func(_ string, _ time.Duration, _ []byte, _ func(io.Reader) error, args ...string) ([]byte, error) {
+		for i, a := range args {
+			if a == "--name" {
+				used = args[i+1]
+			}
+		}
+		return nil, fmt.Errorf("%w after 1s", errJailTimeout)
+	}
+	_, err = listCopy(testJail())
+	require.Error(t, err)
+	require.Equal(t, []string{"label=" + jailLabelKey + "=proj", "name=" + used}, removed, "a reader that failed is removed by name")
+
+	first := used
+	_, _ = listCopy(testJail())
+	require.NotEqual(t, first, used, "every reader gets a new name")
+
+	runShellExec = func(_ string, args ...string) ([]byte, error) {
+		if len(args) > 4 && args[3] == jailRemoveScript {
+			return []byte("nerdctl: broken"), errors.New("exit status 1")
+		}
+		return []byte("bubble-jail: ok"), nil
+	}
+	called := false
+	runJailCommand = func(string, time.Duration, []byte, func(io.Reader) error, ...string) ([]byte, error) {
+		called = true
+		return nil, nil
+	}
+	_, err = listCopy(testJail())
+	require.Error(t, err)
+	require.False(t, called, "no new reader starts while an old one cannot be removed")
 }

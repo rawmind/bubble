@@ -31,7 +31,7 @@ func TestParseListingReadsFindRecords(t *testing.T) {
 		"g 0 0 0 0 .git",
 		"g 0 0 0 0 vendor/x/.git",
 		"end 0",
-	), maxListEntries)
+	), maxListEntries, maxListNameBytes)
 	require.NoError(t, err)
 	require.Len(t, entries, 7, "the top .git is dropped, a nested one is kept")
 
@@ -67,7 +67,7 @@ func TestParseListingRefusesAnIncompleteOrFailedList(t *testing.T) {
 	}
 	for name, input := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := parseListing(strings.NewReader(input), maxListEntries)
+			_, err := parseListing(strings.NewReader(input), maxListEntries, maxListNameBytes)
 			require.Error(t, err)
 			var le *listingError
 			require.True(t, errors.As(err, &le), "a listing problem is a listingError: %v", err)
@@ -81,10 +81,10 @@ func TestParseListingStopsOverTheEntryLimit(t *testing.T) {
 		records = append(records, fmt.Sprintf("f 644 1 1.0 1.0 f%d", i))
 	}
 	records = append(records, "end 0")
-	_, err := parseListing(listing(records...), 3)
+	_, err := parseListing(listing(records...), 3, maxListNameBytes)
 	require.ErrorContains(t, err, "more than 3 entries")
 
-	entries, err := parseListing(listing(records...), 4)
+	entries, err := parseListing(listing(records...), 4, maxListNameBytes)
 	require.NoError(t, err)
 	require.Len(t, entries, 4)
 }
@@ -125,4 +125,43 @@ func TestParseFindTime(t *testing.T) {
 		_, err := parseFindTime([]byte(in))
 		require.Error(t, err, in)
 	}
+}
+
+func TestParseListingRefusesDuplicatesAndOversizedNames(t *testing.T) {
+	_, err := parseListing(listing("f 644 1 1.0 1.0 a", "f 644 1 1.0 1.0 a", "end 0"), maxListEntries, maxListNameBytes)
+	require.ErrorContains(t, err, "twice")
+
+	_, err = parseListing(listing("f 644 1 1.0 1.0 aaaa", "f 644 1 1.0 1.0 bbbb", "end 0"), maxListEntries, 7)
+	require.ErrorContains(t, err, "more than 7 bytes")
+	_, err = parseListing(listing("f 644 1 1.0 1.0 aaaa", "f 644 1 1.0 1.0 bbbb", "end 0"), maxListEntries, 8)
+	require.NoError(t, err)
+}
+
+func TestValidateExportNameAppliesGitsBackslashRule(t *testing.T) {
+	for _, name := range []string{`a\.git\config`, `.git\hooks`, `git~1\x`, `a\..\b`, `.\x`, `sub/x\.GIT`} {
+		require.Error(t, validateExportName(name), "%q", name)
+	}
+	for _, name := range []string{`a\b`, `back\slash.txt`, `x\.gitignore`} {
+		require.NoError(t, validateExportName(name), "%q", name)
+	}
+}
+
+func TestParseListingRefusesSymlinksGitWillNotTrack(t *testing.T) {
+	for _, name := range []string{".gitmodules", "sub/.gitmodules", ".GitModules", ".gitmodules .", "gitmod~1", "gi7eba~1", ".gitattributes", ".gitignore", ".mailmap"} {
+		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
+		require.ErrorContains(t, err, "git refuses to track", "%q", name)
+	}
+	entries, err := parseListing(listing("f 644 3 1.0 1.0 .gitmodules", "l 777 3 1.0 1.0 gitmodules-link", "end 0"), maxListEntries, maxListNameBytes)
+	require.NoError(t, err, "a regular .gitmodules and other links are fine")
+	require.Len(t, entries, 2)
+}
+
+func TestParseFindTimeIsStrict(t *testing.T) {
+	for _, in := range []string{"+1.5", "1.+5", " 1", "1 ", "1.", ".5", "1e3", "0x10", "1.5.5", "--1"} {
+		_, err := parseFindTime([]byte(in))
+		require.Error(t, err, "%q", in)
+	}
+	got, err := parseFindTime([]byte("-5.25"))
+	require.NoError(t, err)
+	require.Equal(t, fileTime{sec: -5, nsec: 250000000}, got)
 }

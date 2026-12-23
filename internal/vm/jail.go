@@ -3,11 +3,16 @@ package vm
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
+	"path"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"bubble/internal/config"
@@ -16,9 +21,11 @@ import (
 )
 
 const jailMountPoint = "/w"
+const jailLabelKey = "bubble.jail"
 const jailStderrLimit = 64 << 10
 
 var jailStepTimeout = defaultSubprocessTimeout
+var jailHostGrace = time.Minute
 
 type jailSpec struct {
 	vmName  string
@@ -31,6 +38,9 @@ type jailSpec struct {
 }
 
 func newJailSpec(vmName string, cfg config.Config, source string) (jailSpec, error) {
+	if err := validateJailSource(source); err != nil {
+		return jailSpec{}, err
+	}
 	uid, gid, err := readRunUserIDs(cfg)
 	if err != nil {
 		return jailSpec{}, err
@@ -46,10 +56,34 @@ func newJailSpec(vmName string, cfg config.Config, source string) (jailSpec, err
 	}, nil
 }
 
-func (j jailSpec) args(withStdin bool, script string) []string {
-	secs := strconv.Itoa(int(j.timeout / time.Second))
+func validateJailSource(source string) error {
+	if !strings.HasPrefix(source, "/") || source == "/" || path.Clean(source) != source || strings.ContainsAny(source, ",\x00\n") {
+		return fmt.Errorf("bubble: error: refusing to read the sandbox copy at %q: not a clean absolute path without commas", source)
+	}
+	return nil
+}
+
+func (j jailSpec) timeoutSeconds() int {
+	secs := int((j.timeout + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return secs
+}
+
+func newJailName() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "bubble-jail-" + hex.EncodeToString(b), nil
+}
+
+func (j jailSpec) args(name string, withStdin bool, script string) []string {
 	args := []string{
 		"sudo", "nerdctl", "run", "--rm", "--pull", "never",
+		"--name", name,
+		"--label", jailLabelKey + "=" + j.label,
 		"--runtime", sandboxRuntime,
 		"--read-only",
 		"--network", "none",
@@ -57,7 +91,7 @@ func (j jailSpec) args(withStdin bool, script string) []string {
 		"--security-opt=" + sandboxSecurityOpt,
 		"--user", j.uid + ":" + j.gid,
 		"--label", exportLabelKey + "=" + j.label,
-		"--mount", "type=bind,src=" + j.source + ",dst=" + jailMountPoint + ",ro",
+		"--mount", "type=bind,src=" + j.source + ",dst=" + jailMountPoint + ",ro,bind-nonrecursive=true",
 		"--workdir", jailMountPoint,
 		"--env", "LC_ALL=C",
 		"--env", "TZ=UTC",
@@ -68,31 +102,41 @@ func (j jailSpec) args(withStdin bool, script string) []string {
 	return append(args,
 		"--entrypoint", "timeout",
 		j.image,
-		"-s", "KILL", secs, "sh", "-c", script,
+		"-s", "KILL", strconv.Itoa(j.timeoutSeconds()), "sh", "-c", script,
 	)
 }
 
 const jailSourceCheckScript = `set -u
-src=$1 uid=$2 gid=$3
+src=$1 uid=$2
 case "$src" in
   /*) ;;
   *) echo "bubble-jail: not absolute: $src"; exit 3 ;;
 esac
 if [ -L "$src" ] || [ ! -d "$src" ]; then echo "bubble-jail: not a real directory: $src"; exit 3; fi
 p=$src
-while :; do
-  p=$(dirname -- "$p")
-  if [ -L "$p" ]; then echo "bubble-jail: a parent is a symlink: $p"; exit 3; fi
-  owner=$(stat -c %u -- "$p") || exit 3
+while [ "$p" != / ]; do
+  p=$(dirname -- "$p") || exit 3
+  if [ -L "$p" ] || [ ! -d "$p" ]; then echo "bubble-jail: a parent is not a real directory: $p"; exit 3; fi
+  info=$(ls -ldn -- "$p") || { echo "bubble-jail: cannot inspect a parent: $p"; exit 3; }
+  set -f
+  set -- $info
+  set +f
+  perms=$1 owner=$3
   if [ "$owner" = "$uid" ]; then echo "bubble-jail: a parent belongs to the sandbox user: $p"; exit 3; fi
-  if setpriv --reuid="$uid" --regid="$gid" --clear-groups test -w "$p"; then echo "bubble-jail: a parent is writable by the sandbox user: $p"; exit 3; fi
-  [ "$p" = / ] && break
+  case "$perms" in
+    d????w*|d???????w*) echo "bubble-jail: a parent is writable by its group or by others: $p"; exit 3 ;;
+    d*) ;;
+    *) echo "bubble-jail: cannot read the mode of a parent: $p"; exit 3 ;;
+  esac
 done
 echo bubble-jail: ok
 `
 
 func checkJailSource(j jailSpec) error {
-	out, err := runShellExec(j.vmName, "sudo", "sh", "-c", jailSourceCheckScript, "jail-check", j.source, j.uid, j.gid)
+	if err := validateJailSource(j.source); err != nil {
+		return err
+	}
+	out, err := runShellExec(j.vmName, "sudo", "sh", "-c", jailSourceCheckScript, "jail-check", j.source, j.uid)
 	answer := strings.TrimSpace(string(out))
 	if err == nil && strings.HasSuffix(answer, "bubble-jail: ok") {
 		return nil
@@ -106,11 +150,22 @@ func checkJailSource(j jailSpec) error {
 	return subprocess.WrapExitError("Failed to check the sandbox copy before reading it", out, err)
 }
 
-var runJailCommand = func(vmName string, stdin []byte, consume func(io.Reader) error, args ...string) ([]byte, error) {
-	limit := jailStepTimeout + time.Minute
+var jailCommand = func(ctx context.Context, vmName string, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "limactl", append([]string{"shell", "--workdir", "/", vmName, "--"}, args...)...)
+}
+
+var errJailTimeout = errors.New("timed out")
+
+var runJailCommand = func(vmName string, timeout time.Duration, stdin []byte, consume func(io.Reader) error, args ...string) ([]byte, error) {
+	limit := timeout + jailHostGrace
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := boundedCommand(ctx, "limactl", append([]string{"shell", "--workdir", "/", vmName, "--"}, args...)...)
+	cmd := jailCommand(ctx, vmName, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = outputWaitDelay
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -123,27 +178,61 @@ var runJailCommand = func(vmName string, stdin []byte, consume func(io.Reader) e
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	stop := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stop()
 	consumeErr := consume(stdout)
 	if consumeErr != nil {
 		cancel()
-		_, _ = io.Copy(io.Discard, stdout)
 	}
-	waitErr := explainTimeout(ctx, limit, cmd.Wait())
+	_ = stdout.Close()
+	waitErr := cmd.Wait()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return stderr.buf.Bytes(), fmt.Errorf("%w after %s", errJailTimeout, limit)
+	}
+	if exitedByKill(waitErr) {
+		return stderr.buf.Bytes(), fmt.Errorf("%w after %s", errJailTimeout, timeout)
+	}
 	if consumeErr != nil {
 		return stderr.buf.Bytes(), consumeErr
 	}
 	return stderr.buf.Bytes(), waitErr
 }
 
+func exitedByKill(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 128+int(syscall.SIGKILL)
+}
+
 var errJailFailed = errors.New("the read in the sandbox copy failed")
+
+const jailRemoveScript = `ids=$(nerdctl ps -aq --filter "$1") || exit 1
+[ -z "$ids" ] || nerdctl rm -f $ids >/dev/null`
+
+func removeJails(vmName, filter string) error {
+	if out, err := runShellExec(vmName, "sudo", "sh", "-c", jailRemoveScript, "jail-rm", filter); err != nil {
+		return subprocess.WrapExitError("Failed to remove a leftover export reader in the sandbox VM", out, err)
+	}
+	return nil
+}
 
 func runJail(j jailSpec, stdin []byte, script string, consume func(io.Reader) error) error {
 	if err := checkJailSource(j); err != nil {
 		return err
 	}
-	stderr, err := runJailCommand(j.vmName, stdin, consume, j.args(stdin != nil, script)...)
+	if err := removeJails(j.vmName, "label="+jailLabelKey+"="+j.label); err != nil {
+		return err
+	}
+	name, err := newJailName()
+	if err != nil {
+		return err
+	}
+	stderr, err := runJailCommand(j.vmName, time.Duration(j.timeoutSeconds())*time.Second, stdin, consume, j.args(name, stdin != nil, script)...)
 	if err == nil {
 		return nil
+	}
+	_ = removeJails(j.vmName, "name="+name)
+	if errors.Is(err, errJailTimeout) {
+		return fmt.Errorf("bubble: error: %w: %w", errJailFailed, err)
 	}
 	var parseErr *listingError
 	if errors.As(err, &parseErr) {
