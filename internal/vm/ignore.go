@@ -10,6 +10,11 @@ import (
 type IgnoreMatcher struct {
 	excludes []string
 	includes []string
+	rules    []string
+}
+
+func (im IgnoreMatcher) rulesInOrder() []string {
+	return append([]string{}, im.rules...)
 }
 
 func (im IgnoreMatcher) toRsyncArgs() []string {
@@ -40,6 +45,7 @@ func readBubbleIgnore(projectDir string) (IgnoreMatcher, error) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
+		ignores.rules = append(ignores.rules, trimmed)
 		if strings.HasPrefix(trimmed, "!") {
 			ignores.includes = append(ignores.includes, trimmed[1:])
 		} else {

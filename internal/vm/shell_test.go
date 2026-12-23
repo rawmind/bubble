@@ -1019,7 +1019,7 @@ func TestReadBubbleignore_ParsesCommentsAndBlankLines(t *testing.T) {
 
 	lines, err := readBubbleIgnore(dir)
 	require.NoError(t, err)
-	require.Equal(t, IgnoreMatcher{excludes: []string{"foo/", "bar.log"}}, lines)
+	require.Equal(t, IgnoreMatcher{excludes: []string{"foo/", "bar.log"}, rules: []string{"foo/", "bar.log"}}, lines)
 }
 
 func TestBuildRsyncArgs_DefaultAndExtraExcludes(t *testing.T) {

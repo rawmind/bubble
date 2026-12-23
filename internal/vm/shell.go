@@ -19,6 +19,7 @@ import (
 	"golang.org/x/term"
 
 	"bubble/internal/config"
+	"bubble/internal/copyrecord"
 	"bubble/internal/logging"
 	"bubble/internal/subprocess"
 )
@@ -326,10 +327,23 @@ func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	if err != nil {
 		return err
 	}
-	return syncDir(vmName, cfg, projectDir, workspaceDest)
+	return syncDir(vmName, cfg, projectDir, workspaceDest, copyRecordKey(""))
 }
 
-func syncDir(vmName string, cfg config.Config, source, dest string) error {
+var recordedCopy = copyrecord.Run
+
+func copyRecordKey(addedName string) string {
+	if addedName == "" {
+		return "main"
+	}
+	return "repo-" + strings.TrimSuffix(config.PatchFileName(addedName), ".patch")
+}
+
+func copyRecordDir(cfg config.Config, key string) string {
+	return filepath.Join(cfg.SandboxDir, "base", key)
+}
+
+func syncDir(vmName string, cfg config.Config, source, dest, recordKey string) error {
 	ignoreMatcher, err := readBubbleIgnore(source)
 	if err != nil {
 		return err
@@ -351,11 +365,24 @@ func syncDir(vmName string, cfg config.Config, source, dest string) error {
 	rsyncArgs = append(rsyncArgs, built[:split]...)
 	rsyncArgs = append(rsyncArgs, "-e", "ssh -F "+stagedPath, "--rsync-path=sudo rsync")
 	rsyncArgs = append(rsyncArgs, built[split:]...)
-	if out, err := runRsyncPush(rsyncArgs...); err != nil {
-		return subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
+	push := func() ([]string, error) {
+		args := append(append([]string{}, rsyncArgs[:len(rsyncArgs)-2]...), copyrecord.PushFlags()...)
+		args = append(args, rsyncArgs[len(rsyncArgs)-2:]...)
+		out, err := runRsyncPush(args...)
+		sent, err := copyrecord.PushResult(out, err)
+		if err != nil {
+			return nil, subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
+		}
+		return sent, chownWorkspaceToRunUser(vmName, cfg, dest)
 	}
-
-	return chownWorkspaceToRunUser(vmName, cfg, dest)
+	job := copyrecord.Job{
+		Source:      source,
+		Dir:         copyRecordDir(cfg, recordKey),
+		Filters:     ignoreMatcher.toRsyncArgs(),
+		IgnoreRules: ignoreMatcher.rulesInOrder(),
+		Notices:     workspaceNoticeWriter,
+	}
+	return recordedCopy(job, push)
 }
 
 func repairRootOwnedWorkspaceFiles(vmName string, cfg config.Config, workspaceDest string) error {

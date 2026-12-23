@@ -520,7 +520,7 @@ func copyAddedRepoLocked(vmName string, cfg config.Config, repo config.Repo) err
 	}
 	fmt.Fprintf(workspaceNoticeWriter, "bubble: copying repo %s into the sandbox (%s)...\n", repo.Name, repo.Mode())
 	hostHEAD, headErr := hostGitHEAD(repo.Path)
-	if err := syncDir(vmName, cfg, repo.Path, dest); err != nil {
+	if err := syncDir(vmName, cfg, repo.Path, dest, copyRecordKey(repo.Name)); err != nil {
 		return err
 	}
 	finish := "printf '%s\\n' " + shellSingleQuote(repo.Path) + " > " + shellSingleQuote(marker+repoMarkerSource) +
