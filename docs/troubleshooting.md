@@ -34,9 +34,7 @@ bubble: error: limactl not found — install Lima with `brew install lima`
 brew install lima
 ```
 
-(`brew install lima` is a real, published dependency — install Lima itself with
-Homebrew. Note that bubble the tool is **not** on Homebrew yet; you build bubble from
-source per the README.)
+(`brew install rawmind/tap/bubble` installs Lima along with bubble.)
 
 ### Lima too old
 
@@ -68,9 +66,8 @@ xattr -d com.apple.quarantine ./bin/bubble
 ```
 
 > **Caution:** this removes the macOS quarantine flag, telling Gatekeeper to trust the
-> binary. Only run it on a binary you built yourself from this source tree. (A signed,
-> Homebrew-distributed binary is planned but not shipped yet — until then, this is the
-> expected first-run step.)
+> binary. Only run it on a binary you built yourself from this source tree. A bubble
+> installed with Homebrew is built on your Mac and is not quarantined.
 
 ## `bubble export` refuses: sandbox HEAD has diverged from host HEAD
 

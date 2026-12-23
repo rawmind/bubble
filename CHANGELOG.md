@@ -6,8 +6,11 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Added
 
+- Homebrew: `brew install rawmind/tap/bubble` builds bubble from source and installs Lima.
 - `--preset <name>` also finds presets by name in the current folder and in
   `~/.config/bubble/presets/`, in that order, before the built-ins. A file in the current folder
   may not replace a built-in or one of your presets there; select it by path to use it.
@@ -107,6 +110,22 @@ All notable changes to bubble are documented here. The format follows
   `bubble export -o <file>` (outside bubble's output directory). Export leaves out files git
   ignores and volume data; back up any you need.
 
+### Fixed
+
+- In the shared VM, `bubble compose up` refuses with a clear message when another project
+  already uses a `container_name` this stack sets, instead of failing partway with nerdctl's
+  error.
+- When `bubble reset` refuses because of a session for this directory, it names the container,
+  and says how to remove it if no session is open any more.
+- `bubble destroy` in a project that runs in the shared VM but still has an old per-project VM
+  removes only that VM. It used to delete the project's files too, including `changes.patch`
+  and the lock that keeps a `reset` away from an open session.
+- `bubble status` gives up after a minute when the VM stops answering partway through, instead
+  of waiting up to 8 minutes for each remaining check.
+- When the setup of a new VM fails, bubble stops within about a minute and shows the end of the
+  setup log, instead of waiting up to an hour for Lima to give up. A download that stalls during
+  setup now fails it instead of holding it open.
+
 ### Security
 
 - `bubble export` refuses a patch that copies or renames a file, and diffs with
@@ -148,19 +167,6 @@ First public release.
 
 ### Fixed
 
-- In the shared VM, `bubble compose up` refuses with a clear message when another project
-  already uses a `container_name` this stack sets, instead of failing partway with nerdctl's
-  error.
-- When `bubble reset` refuses because of a session for this directory, it names the container,
-  and says how to remove it if no session is open any more.
-- `bubble destroy` in a project that runs in the shared VM but still has an old per-project VM
-  removes only that VM. It used to delete the project's files too, including `changes.patch`
-  and the lock that keeps a `reset` away from an open session.
-- `bubble status` gives up after a minute when the VM stops answering partway through, instead
-  of waiting up to 8 minutes for each remaining check.
-- When the setup of a new VM fails, bubble stops within about a minute and shows the end of the
-  setup log, instead of waiting up to an hour for Lima to give up. A download that stalls during
-  setup now fails it instead of holding it open.
 - `bubble export -o` pointed at the default patch path deleted the patch it had just written
   and still reported success. The patch now stays, however the path is spelled, and a symlink
   planted at that path is replaced instead of written through.
@@ -212,5 +218,6 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/rawmind/bubble/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rawmind/bubble/releases/tag/v0.2.0
