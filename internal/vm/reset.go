@@ -74,7 +74,7 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 		return ErrResetNeedsConfirmation
 	}
 
-	err = withWorkspaceLock(cfg, func() error {
+	err = withWorkspaceLock(cfg, func(workspaceLock) error {
 		if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 			return err
 		}

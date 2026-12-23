@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -96,13 +97,27 @@ func acquireWorkspaceLock(sandboxDir string) (release func(), err error) {
 	}
 }
 
-func withWorkspaceLock(cfg config.Config, fn func() error) error {
+type workspaceLock struct {
+	sandboxDir string
+	held       *atomic.Bool
+}
+
+func (l workspaceLock) heldFor(sandboxDir string) bool {
+	return l.held != nil && l.held.Load() && l.sandboxDir != "" && l.sandboxDir == sandboxDir
+}
+
+func withWorkspaceLock(cfg config.Config, fn func(workspaceLock) error) error {
 	release, err := acquireWorkspaceLock(cfg.SandboxDir)
 	if err != nil {
 		return err
 	}
-	defer release()
-	return fn()
+	held := new(atomic.Bool)
+	held.Store(true)
+	defer func() {
+		held.Store(false)
+		release()
+	}()
+	return fn(workspaceLock{sandboxDir: cfg.SandboxDir, held: held})
 }
 
 func acquireSandboxLock(sandboxDir string) (release func(), err error) {

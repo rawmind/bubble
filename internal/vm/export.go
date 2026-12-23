@@ -351,7 +351,7 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	}
 
 	var results []exportResult
-	err = withWorkspaceLock(cfg, func() error {
+	err = withWorkspaceLock(cfg, func(workspaceLock) error {
 		if err := refuseUnfinishedExportTargets(vmName, cfg, targets); err != nil {
 			return err
 		}

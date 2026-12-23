@@ -567,7 +567,7 @@ func refuseUnfinishedWorkspace(vmName string, cfg config.Config) error {
 }
 
 func reimportWorkspace(vmName string, cfg config.Config, projectDir string) error {
-	return withWorkspaceLock(cfg, func() error {
+	return withWorkspaceLock(cfg, func(workspaceLock) error {
 		if err := refuseCopyOverLiveWork(vmName, cfg, syncRefusalPrefix); err != nil {
 			return err
 		}
@@ -657,7 +657,7 @@ func ensureWorkspacePopulated(vmName string, cfg config.Config, projectDir strin
 	}
 
 	if needsPopulate {
-		return withWorkspaceLock(cfg, func() error {
+		return withWorkspaceLock(cfg, func(workspaceLock) error {
 			return populateUnderWorkspaceLock(vmName, cfg, projectDir, workspaceDest)
 		})
 	}
