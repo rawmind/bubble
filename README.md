@@ -566,6 +566,39 @@ bubble shell --preset ./my-tool.yaml                    # a user preset, by cwd-
 Changing the selection changes the image: bubble notices on the next `bubble shell`
 and rebuilds.
 
+### Listing presets and tab completion
+
+`bubble presets ls` lists the presets `--preset <name>` can find: the built-ins, the
+`.yaml`/`.yml` files in `~/.config/bubble/presets/`, and the files in the current folder
+that parse as presets (other YAML, such as a compose file, is left out). Each row has a
+status:
+
+```
+NAME           FROM      STATUS  PATH
+claude-code    built-in  used    -
+cursor-agent   built-in  used    -
+terraform-aws  user      used    /Users/you/.config/bubble/presets/terraform-aws.yaml
+```
+
+- `used`: what `--preset <name>` selects.
+- `hidden`: another place with the same name comes first.
+- `refused`: a current-folder file that would replace a built-in or one of your presets;
+  select it by path to use it.
+- `blocked`: kept out of reach by a refused or invalid file with the same name.
+- `invalid`: the file does not load; the reason is listed below the table.
+
+`--preset` completes the names of your presets and the built-ins. Presets from the current
+folder are never offered by Tab, since a cloned repo could plant one; type the name or a
+path. Load bubble's completion once in your shell, for example in `~/.zshrc` after
+`compinit`:
+
+```
+autoload -Uz compinit && compinit
+source <(bubble completion zsh)
+```
+
+(`bubble completion bash|fish|powershell` for other shells.)
+
 ### The bare default and the upgrade break
 
 **With no `--preset`, a sandbox gets no credential mounts and no tool installs.** It is
