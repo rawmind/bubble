@@ -183,7 +183,9 @@ bubble shell --network mynet       # attach the container to a specific CNI netw
 bubble shell -f ./Dockerfile.dev   # build the sandbox image from a custom Dockerfile
 ```
 
-- `--preset <name|path>` selects the agent tooling installed into the image
+- `--preset <name|path>` selects the agent tooling installed into the image, by name
+  (looked up in the current folder, then `~/.config/bubble/presets/`, then the built-ins)
+  or by path
   (repeatable; order is install order). **With no `--preset` the sandbox is bare** —
   see [Tool presets](#tool-presets).
 - `--shared` runs the project inside the single global shared VM (`bubble-shared`)
@@ -537,17 +539,27 @@ sandbox image. Nothing is installed unless you ask for it.
 ```
 bubble shell --preset claude-code                      # a built-in, by name
 bubble shell --preset claude-code --preset cursor-agent # repeatable; order is install order
+bubble shell --preset terraform-aws                     # ./terraform-aws.yaml or ~/.config/bubble/presets/terraform-aws.yaml
 bubble shell --preset ./my-tool.yaml                    # a user preset, by cwd-relative path
 ```
 
 - `--preset` is **repeatable**, and the order you give is the order the installs are
   layered into the image.
-- A bare name (`claude-code`) selects a **built-in**. Anything path-shaped
-  (`./x.yaml`, `presets/x.yaml`, an absolute path) selects a **file**, resolved
-  relative to your current directory.
+- A name with no slash (`terraform-aws`, or `terraform-aws.yaml`) is looked up in this
+  order: in the current folder, then in `~/.config/bubble/presets/`, then among the
+  built-ins. A bare name matches `<name>.yaml` or `<name>.yml`; if a folder has both,
+  bubble asks you to name one by path. A file found this way must declare that name in
+  its `name:` field. This also applies to `x.yaml` typed without `./`.
+- A file in the current folder may **not** replace a built-in or one of your presets in
+  `~/.config/bubble/presets/`: a cloned repo could ship its own `claude-code.yaml` or
+  `tf.yml`. bubble refuses, and you select the file by path (`--preset ./tf.yml`) if you
+  mean it. A file in `~/.config/bubble/presets/` may replace a built-in, with a warning,
+  also when you run bubble from that folder.
+- Anything with a slash (`./x.yaml`, `presets/x.yaml`, an absolute path) selects exactly
+  that **file**, resolved relative to your current directory. Symlinks are followed.
 - Identity is the preset's own `name:` field, not the argument you typed. Selecting
   the same preset twice — or a local file that declares `name: claude-code` alongside
-  the built-in of that name — is an **error**, not a silent shadow.
+  the built-in of that name — is an **error**.
 - A `--preset` value may not contain a comma (`bubble status` round-trips the
   selection through a comma-joined marker line).
 
