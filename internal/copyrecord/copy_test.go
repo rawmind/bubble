@@ -1,4 +1,4 @@
-package vm
+package copyrecord
 
 import (
 	"bufio"
@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,8 +16,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/unicode/norm"
-
-	"bubble/internal/config"
 )
 
 func isolateHostGit(t *testing.T) string {
@@ -64,11 +61,10 @@ func newHostRepo(t *testing.T) string {
 
 type recordHarness struct {
 	t       *testing.T
-	cfg     config.Config
+	root    string
 	source  string
 	dest    string
 	notices *bytes.Buffer
-	hints   func(dest string) ([]listEntry, error)
 	pushes  int
 	onPush  func(n int)
 	after   func(n int)
@@ -76,41 +72,61 @@ type recordHarness struct {
 
 func newRecordHarness(t *testing.T, source string) *recordHarness {
 	t.Helper()
-	h := &recordHarness{t: t, cfg: config.Config{Name: "proj", SandboxDir: realDir(t)}, source: source, dest: realDir(t), notices: &bytes.Buffer{}}
-	origNotice, origHints := workspaceNoticeWriter, listCopyForHints
-	t.Cleanup(func() { workspaceNoticeWriter, listCopyForHints = origNotice, origHints })
-	workspaceNoticeWriter = h.notices
-	h.hints = func(string) ([]listEntry, error) { return nil, nil }
-	listCopyForHints = func(_ workspaceLock, _ string, _ config.Config, dest string) ([]listEntry, error) {
-		return h.hints(dest)
+	return &recordHarness{t: t, root: realDir(t), source: source, dest: realDir(t), notices: &bytes.Buffer{}}
+}
+
+func bubbleIgnore(t *testing.T, dir string) (filters, rules []string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, ".bubbleignore"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	return h
+	require.NoError(t, err)
+	var includes, excludes []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		rules = append(rules, line)
+		if rest, ok := strings.CutPrefix(line, "!"); ok {
+			includes = append(includes, "--include", rest)
+		} else {
+			excludes = append(excludes, "--exclude", line)
+		}
+	}
+	return append(includes, excludes...), rules
+}
+
+func (h *recordHarness) job(key string) Job {
+	h.t.Helper()
+	filters, rules := bubbleIgnore(h.t, h.source)
+	return Job{Source: h.source, Dir: h.dir(key), Filters: filters, IgnoreRules: rules, Notices: h.notices}
 }
 
 func (h *recordHarness) copy(key string) error {
 	h.t.Helper()
-	matcher, err := readBubbleIgnore(h.source)
-	require.NoError(h.t, err)
+	job := h.job(key)
 	push := func() ([]string, error) {
 		h.pushes++
 		if h.onPush != nil {
 			h.onPush(h.pushes)
 		}
-		args := append([]string{"-a", "--delete", "--delete-excluded", "--ignore-times", "--out-format=" + sentPrefix + "%n"}, matcher.toRsyncArgs()...)
+		args := append(append([]string{"-a", "--delete", "--delete-excluded"}, PushFlags()...), job.Filters...)
 		out, err := exec.Command("rsync", append(args, h.source+"/", h.dest+"/")...).CombinedOutput()
-		if err != nil && !onlyVanishedFiles(out, err) {
+		sent, err := PushResult(out, err)
+		if err != nil {
 			return nil, fmt.Errorf("push: %v: %s", err, out)
 		}
-		sent := sentNames(out)
 		if h.after != nil {
 			h.after(h.pushes)
 		}
 		return sent, nil
 	}
-	return runRecordedCopy(copyJob{vmName: "vm", cfg: h.cfg, lock: testLock(), source: h.source, dest: h.dest, key: key, matcher: matcher}, push)
+	return Run(job, push)
 }
 
-func (h *recordHarness) dir(key string) string { return copyRecordDir(h.cfg, key) }
+func (h *recordHarness) dir(key string) string { return filepath.Join(h.root, key) }
 
 func (h *recordHarness) meta(key string) copyRecordMeta {
 	h.t.Helper()
@@ -142,42 +158,6 @@ func (h *recordHarness) tree(key string) map[string]string {
 		got[name] = f[0] + " " + h.storeGit(key, "cat-file", "blob", f[2])
 	}
 	return got
-}
-
-func (h *recordHarness) visible(key string) []string {
-	h.t.Helper()
-	m := h.meta(key)
-	data, err := readZlibFile(filepath.Join(h.dir(key), fmt.Sprintf("visible.%d.z", m.Generation)))
-	require.NoError(h.t, err)
-	var out []string
-	for _, rec := range strings.Split(string(data), "\x00") {
-		if rec != "" {
-			out = append(out, rec)
-		}
-	}
-	return out
-}
-
-func (h *recordHarness) names(key, kind string) []string {
-	h.t.Helper()
-	m := h.meta(key)
-	data, err := readZlibFile(filepath.Join(h.dir(key), fmt.Sprintf("%s.%d.z", kind, m.Generation)))
-	require.NoError(h.t, err)
-	var out []string
-	for _, rec := range strings.Split(string(data), "\x00") {
-		if rec != "" {
-			out = append(out, rec)
-		}
-	}
-	return out
-}
-
-func TestCopyRecordKey(t *testing.T) {
-	require.Equal(t, "main", copyRecordKey(""))
-	require.Equal(t, "repo-api", copyRecordKey("api"))
-	require.Equal(t, "repo-org+api", copyRecordKey("org/api"))
-	cfg := config.Config{SandboxDir: "/sb"}
-	require.Equal(t, "/sb/base/repo-api", copyRecordDir(cfg, "repo-api"))
 }
 
 func TestUnescapeRsyncName(t *testing.T) {
@@ -212,10 +192,9 @@ func TestProbeCopyListsWhatRsyncCopies(t *testing.T) {
 	writeTestFile(t, dir, ".bubbleignore", "skip/\nlogs/*.log\n!logs/keep.log\n", 0o644)
 	require.NoError(t, os.Symlink("a.txt", filepath.Join(dir, "link")))
 	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o644))
-	matcher, err := readBubbleIgnore(dir)
-	require.NoError(t, err)
+	filters, _ := bubbleIgnore(t, dir)
 
-	res, err := probeCopy(dir, t.TempDir(), matcher)
+	res, err := probeCopy(dir, t.TempDir(), filters)
 	require.NoError(t, err)
 	byName := map[string]visibleEntry{}
 	var order []string
@@ -245,28 +224,28 @@ func TestProbeCopyRefusesWhatRsyncMustNotList(t *testing.T) {
 	dir := realDir(t)
 	for out, want := range map[string]string{"/etc/passwd\n": "absolute path", "a/../b\n": "empty, . or .. part", "a//b\n": "empty, . or .. part", "x/./y\n": "empty, . or .. part"} {
 		runRsyncList = func(...string) ([]byte, []byte, error) { return []byte(out), nil, nil }
-		_, err := probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+		_, err := probeCopy(dir, t.TempDir(), nil)
 		require.ErrorContains(t, err, want, "%q", out)
 	}
 	runRsyncList = func(...string) ([]byte, []byte, error) { return []byte("gone\n"), nil, nil }
-	res, err := probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+	res, err := probeCopy(dir, t.TempDir(), nil)
 	require.NoError(t, err, "a file that vanished after rsync listed it is a change, not a failure")
 	require.Equal(t, []string{"gone"}, res.vanished)
 	require.Empty(t, res.visible)
 
 	writeTestFile(t, dir, "a", "x", 0o644)
 	runRsyncList = func(...string) ([]byte, []byte, error) { return []byte("./\na\na\n./a\n"), nil, nil }
-	res, err = probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+	res, err = probeCopy(dir, t.TempDir(), nil)
 	require.NoError(t, err)
 	require.Len(t, res.visible, 1, "repeated names count once")
 
 	runRsyncList = func(...string) ([]byte, []byte, error) {
 		return nil, []byte("rsync: first\nrsync: link_stat failed\n"), errors.New("exit status 23")
 	}
-	_, err = probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+	_, err = probeCopy(dir, t.TempDir(), nil)
 	require.ErrorContains(t, err, "link_stat failed")
 	runRsyncList = func(...string) ([]byte, []byte, error) { return nil, nil, errors.New("exit status 1") }
-	_, err = probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+	_, err = probeCopy(dir, t.TempDir(), nil)
 	require.ErrorContains(t, err, "exit status 1")
 }
 
@@ -403,14 +382,10 @@ func TestRecordedCopyBuildsTheSnapshot(t *testing.T) {
 	require.NotContains(t, tree, "node_modules/pkg/index.js", "ignored files are copied but not in the snapshot")
 	require.NotContains(t, tree, "inner/in.txt", "files of a nested repo are not in the snapshot")
 	require.NoFileExists(t, marker, "no filter from the host repo runs while the snapshot is built")
-	require.Contains(t, h.names("main", "nested"), "inner")
 	require.FileExists(t, filepath.Join(h.dest, "node_modules/pkg/index.js"))
-
-	require.Contains(t, strings.Join(h.visible("main"), "\n"), " node_modules/pkg/index.js")
-	require.NotContains(t, strings.Join(h.visible("main"), "\n"), " .git/")
 }
 
-func TestRecordedCopyMetaAndGenerations(t *testing.T) {
+func TestRecordedCopyMeta(t *testing.T) {
 	dir := newHostRepo(t)
 	writeTestFile(t, dir, "a", "1", 0o644)
 	writeTestFile(t, dir, ".bubbleignore", "# c\nz/\n!z/keep\ny/\n", 0o644)
@@ -426,7 +401,6 @@ func TestRecordedCopyMetaAndGenerations(t *testing.T) {
 	require.NoError(t, h.copy("main"))
 	m := h.meta("main")
 	require.Equal(t, copyRecordVersion, m.Version)
-	require.Equal(t, 1, m.Generation)
 	require.True(t, m.Git)
 	require.Equal(t, "sha1", m.ObjectFormat)
 	require.Equal(t, gitIn(t, dir, "rev-parse", "HEAD"), m.HostCommit)
@@ -452,12 +426,7 @@ func TestRecordedCopyMetaAndGenerations(t *testing.T) {
 	writeTestFile(t, dir, "a", "22", 0o644)
 	require.NoError(t, h.copy("main"))
 	m2 := h.meta("main")
-	require.Equal(t, 2, m2.Generation)
 	require.NotEqual(t, m.Tree, m2.Tree)
-	for _, kind := range []string{"visible", "nested", "ctime"} {
-		require.NoFileExists(t, filepath.Join(h.dir("main"), kind+".1.z"), "old generations are removed")
-		require.FileExists(t, filepath.Join(h.dir("main"), kind+".2.z"))
-	}
 	leftovers, _ := filepath.Glob(filepath.Join(h.dir("main"), ".*.tmp-*"))
 	require.Empty(t, leftovers)
 }
@@ -495,8 +464,7 @@ func TestRecordedCopyRemovesTheRecordBeforeThePush(t *testing.T) {
 	require.NoError(t, h.copy("main"))
 	require.False(t, sawRecord, "no record exists while the push runs")
 
-	matcher, _ := readBubbleIgnore(dir)
-	err := runRecordedCopy(copyJob{vmName: "vm", cfg: h.cfg, lock: testLock(), source: dir, dest: h.dest, key: "main", matcher: matcher}, func() ([]string, error) { return nil, errors.New("push failed") })
+	err := Run(h.job("main"), func() ([]string, error) { return nil, errors.New("push failed") })
 	require.ErrorContains(t, err, "push failed")
 	require.NoFileExists(t, recordFile, "a failed push leaves no record")
 }
@@ -551,32 +519,6 @@ func TestRecordedCopyNoticesAFileRemovedDuringTheCopy(t *testing.T) {
 	require.NotContains(t, h.tree("main"), "b")
 }
 
-func TestRecordedCopyStoresCtimeHintsForCopiedPathsOnly(t *testing.T) {
-	dir := newHostRepo(t)
-	writeTestFile(t, dir, "a", "1", 0o644)
-	h := newRecordHarness(t, dir)
-	h.hints = func(dest string) ([]listEntry, error) {
-		require.Equal(t, h.dest, dest)
-		return []listEntry{
-			{kind: 'f', name: "a", ctime: fileTime{sec: 1700000000, nsec: 5}},
-			{kind: 'f', name: "made-in-vm", ctime: fileTime{sec: 1}},
-		}, nil
-	}
-	require.NoError(t, h.copy("main"))
-	require.Equal(t, []string{"1700000000.000000005 a"}, h.names("main", "ctime"))
-}
-
-func TestRecordedCopyWithoutHintsStillWritesTheRecord(t *testing.T) {
-	dir := newHostRepo(t)
-	writeTestFile(t, dir, "a", "1", 0o644)
-	h := newRecordHarness(t, dir)
-	h.hints = func(string) ([]listEntry, error) { return nil, errors.New("jail broke") }
-	require.NoError(t, h.copy("main"))
-	require.Contains(t, h.notices.String(), "could not read the change times of the copy (jail broke)")
-	require.Empty(t, h.names("main", "ctime"))
-	require.True(t, isHexID(h.meta("main").Tree))
-}
-
 func TestRecordedCopyReplacesAStoreOfAnotherFormat(t *testing.T) {
 	isolateHostGit(t)
 	dir := realDir(t)
@@ -605,16 +547,6 @@ func TestRecordedCopyReplacesWhateverStandsAtTheStore(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, info.IsDir())
 	require.Equal(t, "100644 1", h.tree("main")["a"])
-}
-
-func TestRecordedCopyKeepsReposApart(t *testing.T) {
-	dir := newHostRepo(t)
-	writeTestFile(t, dir, "a", "1", 0o644)
-	h := newRecordHarness(t, dir)
-	require.NoError(t, h.copy("main"))
-	require.NoError(t, h.copy(copyRecordKey("api")))
-	require.FileExists(t, filepath.Join(h.cfg.SandboxDir, "base", "main", copyRecordFile))
-	require.FileExists(t, filepath.Join(h.cfg.SandboxDir, "base", "repo-api", copyRecordFile))
 }
 
 func TestWriteBlobFlagsAFileThatChangedSinceTheProbe(t *testing.T) {
@@ -724,30 +656,15 @@ func TestCopyChangedErrorNamesUpToFive(t *testing.T) {
 	require.Contains(t, (&copyChangedError{names: []string{"a\nb", "\x1b[31m"}}).Error(), `"a\nb", "\x1b[31m"`, "names are quoted for the terminal")
 }
 
-func TestEncodeRecordFiles(t *testing.T) {
-	v := []visibleEntry{{kind: 'f', exec: true, size: 3, mtime: 9, name: "a b"}, {kind: 'd', name: "d"}}
-	require.Equal(t, "f 1 3 9 a b\x00d 0 0 0 d\x00", string(encodeVisible(v)))
+func TestEncodeNames(t *testing.T) {
 	require.Equal(t, "x\x00y\x00", string(encodeNames([]string{"x", "y"})))
-	z := zlibBytes([]byte("hello"))
-	p := filepath.Join(realDir(t), "z")
-	require.NoError(t, os.WriteFile(p, z, 0o600))
-	got, err := readZlibFile(p)
-	require.NoError(t, err)
-	require.Equal(t, "hello", string(got))
 }
 
-func TestReadCopyRecordMeta(t *testing.T) {
+func TestRemoveCopyRecordMeta(t *testing.T) {
 	dir := realDir(t)
-	_, err := readCopyRecordMeta(dir)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, copyRecordFile), []byte("{"), 0o600))
-	_, err = readCopyRecordMeta(dir)
-	require.Error(t, err)
-	data, _ := json.Marshal(copyRecordMeta{Version: 99})
-	require.NoError(t, os.WriteFile(filepath.Join(dir, copyRecordFile), data, 0o600))
-	_, err = readCopyRecordMeta(dir)
-	require.ErrorContains(t, err, "version 99")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, copyRecordFile), []byte("{}"), 0o600))
 	require.NoError(t, removeCopyRecordMeta(dir))
+	require.NoFileExists(t, filepath.Join(dir, copyRecordFile))
 	require.NoError(t, removeCopyRecordMeta(dir), "removing a missing record is fine")
 }
 
@@ -763,33 +680,6 @@ func TestHostGlobalExcludesFollowsCoreExcludesFile(t *testing.T) {
 	got, err = hostGlobalExcludes(dir)
 	require.NoError(t, err)
 	require.Empty(t, got, "no global excludes file means an empty copy")
-}
-
-func TestSyncDirHandsTheJobToTheRecordedCopy(t *testing.T) {
-	t.Setenv("HOME", realDir(t))
-	cfg := syncWorkspaceTestConfig(t)
-	origRec, origExec, origPush := recordedCopy, runShellExec, runRsyncPush
-	t.Cleanup(func() { recordedCopy, runShellExec, runRsyncPush = origRec, origExec, origPush })
-	runShellExec = func(string, ...string) ([]byte, error) { return nil, nil }
-	pushed := 0
-	runRsyncPush = func(...string) ([]byte, error) { pushed++; return nil, nil }
-	writeTestFile(t, filepath.Join(os.Getenv("HOME"), ".lima", "vm"), "ssh.config", "Host x\n", 0o644)
-	src := realDir(t)
-	writeTestFile(t, src, ".bubbleignore", "skip/\n", 0o644)
-	var got copyJob
-	recordedCopy = func(job copyJob, push func() ([]string, error)) error {
-		got = job
-		_, err := push()
-		return err
-	}
-	lock := testLock()
-	require.NoError(t, syncDir(lock, "vm", cfg, src, "/dest", copyRecordKey("api")))
-	require.Equal(t, "repo-api", got.key)
-	require.Equal(t, src, got.source)
-	require.Equal(t, "/dest", got.dest)
-	require.Equal(t, lock, got.lock)
-	require.Equal(t, []string{"skip/"}, got.matcher.rulesInOrder())
-	require.Equal(t, 1, pushed)
 }
 
 func TestWriteFileAtomic(t *testing.T) {
@@ -1048,31 +938,6 @@ func TestHostGlobalExcludesResolvesARelativePathAgainstTheRepo(t *testing.T) {
 	require.Equal(t, "rel\n", string(got))
 }
 
-func TestRecordedCopyGenerationKeepsCountingAfterAFailure(t *testing.T) {
-	dir := newHostRepo(t)
-	writeTestFile(t, dir, "a", "1", 0o644)
-	h := newRecordHarness(t, dir)
-	require.NoError(t, h.copy("main"))
-	matcher, _ := readBubbleIgnore(dir)
-	err := runRecordedCopy(copyJob{vmName: "vm", cfg: h.cfg, lock: testLock(), source: dir, dest: h.dest, key: "main", matcher: matcher}, func() ([]string, error) { return nil, errors.New("push failed") })
-	require.Error(t, err)
-	require.NoFileExists(t, filepath.Join(h.dir("main"), copyRecordFile))
-	require.NoError(t, h.copy("main"))
-	require.Equal(t, 2, h.meta("main").Generation, "a new record never reuses the number of an older one")
-}
-
-func TestNextCopyGeneration(t *testing.T) {
-	dir := realDir(t)
-	require.Equal(t, 1, nextCopyGeneration(dir))
-	for _, f := range []string{"visible.4.z", "ctime.7.z", "nested.x.z", "other.9", "visible.3.z.tmp"} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, f), nil, 0o600))
-	}
-	require.Equal(t, 8, nextCopyGeneration(dir))
-	data, _ := json.Marshal(copyRecordMeta{Version: copyRecordVersion, Generation: 12})
-	require.NoError(t, os.WriteFile(filepath.Join(dir, copyRecordFile), data, 0o600))
-	require.Equal(t, 13, nextCopyGeneration(dir))
-}
-
 func TestRecordedCopyRecreatesTheStoreSoItDoesNotGrow(t *testing.T) {
 	dir := newHostRepo(t)
 	writeTestFile(t, dir, "a", "1", 0o644)
@@ -1174,98 +1039,6 @@ func newHostRepoKeepingHome(t *testing.T) string {
 	return dir
 }
 
-func TestTheDefaultCopyStepIsTheRecordedCopy(t *testing.T) {
-	require.Equal(t, reflect.ValueOf(runRecordedCopy).Pointer(), reflect.ValueOf(defaultRecordedCopy).Pointer())
-}
-
-func TestSyncDirWritesARecordThroughTheRealStep(t *testing.T) {
-	dir := newHostRepo(t)
-	writeTestFile(t, dir, "a", "1", 0o644)
-	t.Setenv("HOME", realDir(t))
-	cfg := syncWorkspaceTestConfig(t)
-	dest := realDir(t)
-	origRec, origExec, origPush, origHints := recordedCopy, runShellExec, runRsyncPush, listCopyForHints
-	t.Cleanup(func() {
-		recordedCopy, runShellExec, runRsyncPush, listCopyForHints = origRec, origExec, origPush, origHints
-	})
-	recordedCopy = runRecordedCopy
-	runShellExec = func(string, ...string) ([]byte, error) { return nil, nil }
-	listCopyForHints = func(workspaceLock, string, config.Config, string) ([]listEntry, error) { return nil, nil }
-	var calls [][]string
-	var during, afterCall func(call int)
-	runRsyncPush = func(args ...string) ([]byte, error) {
-		calls = append(calls, args)
-		if during != nil {
-			during(len(calls))
-		}
-		var local []string
-		for i := 0; i < len(args); i++ {
-			switch {
-			case args[i] == "-e":
-				i++
-			case strings.HasPrefix(args[i], "--rsync-path="):
-			case args[i] == "lima-vm:"+dest+"/":
-				local = append(local, dest+"/")
-			default:
-				local = append(local, args[i])
-			}
-		}
-		out, err := exec.Command("rsync", local...).CombinedOutput()
-		if afterCall != nil {
-			afterCall(len(calls))
-		}
-		return out, err
-	}
-	writeTestFile(t, filepath.Join(os.Getenv("HOME"), ".lima", "vm"), "ssh.config", "Host x\n", 0o644)
-	require.NoError(t, syncDir(testLock(), "vm", cfg, dir, dest, copyRecordKey("")))
-	m, err := readCopyRecordMeta(copyRecordDir(cfg, "main"))
-	require.NoError(t, err)
-	require.True(t, isHexID(m.Tree))
-	require.FileExists(t, filepath.Join(dest, "a"))
-	require.Len(t, calls, 1)
-	require.Contains(t, calls[0], "--ignore-times", "every push compares every file")
-
-	info, _ := os.Lstat(filepath.Join(dir, "a"))
-	writeTestFile(t, dir, "a", "2", 0o644)
-	require.NoError(t, os.Chtimes(filepath.Join(dir, "a"), info.ModTime(), info.ModTime()))
-	calls = nil
-	require.NoError(t, syncDir(testLock(), "vm", cfg, dir, dest, copyRecordKey("")))
-	require.Len(t, calls, 1)
-	data, err := os.ReadFile(filepath.Join(dest, "a"))
-	require.NoError(t, err)
-	require.Equal(t, "2", string(data), "a same-size edit that kept its mtime still reaches the copy")
-
-	calls = nil
-	during = func(call int) {
-		if call == 1 {
-			writeTestFile(t, dir, "ghost", "boo", 0o644)
-		}
-	}
-	afterCall = func(call int) {
-		if call == 1 {
-			require.NoError(t, os.Remove(filepath.Join(dir, "ghost")))
-		}
-	}
-	require.NoError(t, syncDir(testLock(), "vm", cfg, dir, dest, copyRecordKey("")))
-	require.GreaterOrEqual(t, len(calls), 2, "syncDir reports what rsync sent, so a file the probe never saw makes bubble copy again")
-	require.NoFileExists(t, filepath.Join(dest, "ghost"))
-
-	calls, during, afterCall = nil, nil, nil
-	real := runRsyncPush
-	runRsyncPush = func(args ...string) ([]byte, error) {
-		out, err := real(args...)
-		require.NoError(t, err, string(out))
-		failed := exec.Command("sh", "-c", "exit 23").Run()
-		return append(out, []byte("rsync(1): error: node_modules/x: open (2) in /p: No such file or directory\n")...), failed
-	}
-	require.NoError(t, syncDir(testLock(), "vm", cfg, dir, dest, copyRecordKey("")), "a file that vanished during the push does not fail it")
-	runRsyncPush = func(args ...string) ([]byte, error) {
-		failed := exec.Command("sh", "-c", "exit 23").Run()
-		return []byte("rsync(1): error: a: Permission denied\n"), failed
-	}
-	require.ErrorContains(t, syncDir(testLock(), "vm", cfg, dir, dest, copyRecordKey("")), "Failed to sync project into sandbox")
-}
-
 func TestPostCopyCheck(t *testing.T) {
 	dir := newHostRepo(t)
 	writeTestFile(t, dir, ".gitignore", "ign/\n", 0o644)
@@ -1274,7 +1047,7 @@ func TestPostCopyCheck(t *testing.T) {
 	host, err := listHostFiles(dir)
 	require.NoError(t, err)
 	fresh := func() (probeResult, snapshotResult) {
-		p, err := probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+		p, err := probeCopy(dir, t.TempDir(), nil)
 		require.NoError(t, err)
 		snap := snapshotResult{}
 		for _, e := range snapshotPaths(p.visible, host, nil) {
@@ -1360,7 +1133,6 @@ func TestRecordedCopyTreatsAPushFailedByAHostChangeAsAChange(t *testing.T) {
 	writeTestFile(t, dir, "a", "1", 0o644)
 	writeTestFile(t, dir, "b", "1", 0o644)
 	h := newRecordHarness(t, dir)
-	matcher, _ := readBubbleIgnore(dir)
 	calls := 0
 	push := func() ([]string, error) {
 		calls++
@@ -1372,13 +1144,13 @@ func TestRecordedCopyTreatsAPushFailedByAHostChangeAsAChange(t *testing.T) {
 		require.NoError(t, err, string(out))
 		return sentNames(out), nil
 	}
-	require.NoError(t, runRecordedCopy(copyJob{vmName: "vm", cfg: h.cfg, lock: testLock(), source: dir, dest: h.dest, key: "main", matcher: matcher}, push))
+	require.NoError(t, Run(h.job("main"), push))
 	require.Equal(t, 2, calls)
 	h.requireRecordMatchesCopy("main")
 
 	calls = 0
 	failing := func() ([]string, error) { calls++; return nil, errors.New("network down") }
-	err := runRecordedCopy(copyJob{vmName: "vm", cfg: h.cfg, lock: testLock(), source: dir, dest: h.dest, key: "main", matcher: matcher}, failing)
+	err := Run(h.job("main"), failing)
 	require.ErrorContains(t, err, "network down", "a push that failed while the host stayed still is reported as it is")
 	require.Equal(t, 1, calls)
 }
@@ -1390,7 +1162,7 @@ func TestMissingPaths(t *testing.T) {
 	writeTestFile(t, dir, "ign", "1", 0o644)
 	host, err := listHostFiles(dir)
 	require.NoError(t, err)
-	p, err := probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+	p, err := probeCopy(dir, t.TempDir(), nil)
 	require.NoError(t, err)
 	require.Empty(t, missingPaths(dir, p, host))
 	require.NoError(t, os.Remove(filepath.Join(dir, "a")))
@@ -1430,7 +1202,6 @@ func TestRecordedCopyInAPlainFolderRetriesAPushThatFailedOnAVanishedFile(t *test
 	writeTestFile(t, dir, "a", "1", 0o644)
 	writeTestFile(t, dir, "b", "1", 0o644)
 	h := newRecordHarness(t, dir)
-	matcher, _ := readBubbleIgnore(dir)
 	calls := 0
 	push := func() ([]string, error) {
 		calls++
@@ -1442,7 +1213,7 @@ func TestRecordedCopyInAPlainFolderRetriesAPushThatFailedOnAVanishedFile(t *test
 		require.NoError(t, err, string(out))
 		return sentNames(out), nil
 	}
-	require.NoError(t, runRecordedCopy(copyJob{vmName: "vm", cfg: h.cfg, lock: testLock(), source: dir, dest: h.dest, key: "main", matcher: matcher}, push))
+	require.NoError(t, Run(h.job("main"), push))
 	require.Equal(t, 2, calls)
 	h.requireRecordMatchesCopy("main")
 }
@@ -1482,14 +1253,14 @@ func TestProbeToleratesFilesVanishingWhileItLists(t *testing.T) {
 		err := exec.Command("sh", "-c", "exit 23").Run()
 		return append(stdout, []byte("gone\n")...), []byte("rsync(1): error: gone: open (2) in /x: No such file or directory\n"), err
 	}
-	p, err := probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+	p, err := probeCopy(dir, t.TempDir(), nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"gone"}, p.vanished)
 	runRsyncList = func(args ...string) ([]byte, []byte, error) {
 		err := exec.Command("sh", "-c", "exit 23").Run()
 		return nil, []byte("rsync(1): error: a: Permission denied\n"), err
 	}
-	_, err = probeCopy(dir, t.TempDir(), IgnoreMatcher{})
+	_, err = probeCopy(dir, t.TempDir(), nil)
 	require.ErrorContains(t, err, "Permission denied")
 }
 
@@ -1513,14 +1284,82 @@ func TestRecordedCopyRefusesWhenRsyncSkippedASnapshotFile(t *testing.T) {
 	writeTestFile(t, dir, "a", "1", 0o644)
 	writeTestFile(t, dir, "b", "1", 0o644)
 	h := newRecordHarness(t, dir)
-	matcher, _ := readBubbleIgnore(dir)
 	push := func() ([]string, error) {
 		out, err := exec.Command("rsync", "-a", "--delete", "--ignore-times", "--exclude=/b", "--out-format="+sentPrefix+"%n", dir+"/", h.dest+"/").CombinedOutput()
 		require.NoError(t, err, string(out))
 		return sentNames(out), nil
 	}
-	err := runRecordedCopy(copyJob{vmName: "vm", cfg: h.cfg, lock: testLock(), source: dir, dest: h.dest, key: "main", matcher: matcher}, push)
+	err := Run(h.job("main"), push)
 	var changed *copyChangedError
 	require.ErrorAs(t, err, &changed, "a snapshot file rsync never sent may differ in the copy")
 	require.Equal(t, []string{"b"}, changed.names)
+}
+
+func readCopyRecordMeta(dir string) (copyRecordMeta, error) {
+	data, err := os.ReadFile(filepath.Join(dir, copyRecordFile))
+	if err != nil {
+		return copyRecordMeta{}, err
+	}
+	var m copyRecordMeta
+	if err := json.Unmarshal(data, &m); err != nil {
+		return copyRecordMeta{}, err
+	}
+	if m.Version != copyRecordVersion {
+		return copyRecordMeta{}, fmt.Errorf("copy record version %d", m.Version)
+	}
+	return m, nil
+}
+
+func TestPushFlagsAndPushResult(t *testing.T) {
+	require.Equal(t, []string{"--ignore-times", "--out-format=bubble-sent:%n"}, PushFlags())
+	flags := PushFlags()
+	flags[0] = "changed"
+	require.Equal(t, "--ignore-times", PushFlags()[0], "each call returns a fresh slice")
+
+	out := []byte("bubble-sent:a\nbubble-sent:dir/\nother line\nbubble-sent:./b\n")
+	sent, err := PushResult(out, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "b"}, sent)
+
+	vanished := exec.Command("sh", "-c", "exit 24").Run()
+	sent, err = PushResult(append(out, []byte("rsync: file has vanished: x: No such file or directory\nrsync error: some files vanished: No such file or directory\n")...), vanished)
+	require.NoError(t, err, "files that vanished during the push do not fail it")
+	require.Equal(t, []string{"a", "b"}, sent)
+
+	denied := exec.Command("sh", "-c", "exit 23").Run()
+	_, err = PushResult([]byte("rsync: open x: Permission denied\n"), denied)
+	require.ErrorIs(t, err, denied)
+}
+
+func TestRecordedCopyClearsFilesOfOlderRecordLayouts(t *testing.T) {
+	dir := newHostRepo(t)
+	writeTestFile(t, dir, "a", "1", 0o644)
+	h := newRecordHarness(t, dir)
+	for _, f := range []string{"visible.3.z", "nested.3.z", "ctime.3.z", "stat.2.z"} {
+		writeTestFile(t, h.dir("main"), f, "old", 0o600)
+	}
+	require.NoError(t, h.copy("main"))
+	for _, f := range []string{"visible.3.z", "nested.3.z", "ctime.3.z", "stat.2.z"} {
+		require.NoFileExists(t, filepath.Join(h.dir("main"), f))
+	}
+	require.Equal(t, 2, h.meta("main").Version)
+}
+
+func TestRecordedCopyWithoutANoticeWriterStillRetries(t *testing.T) {
+	dir := newHostRepo(t)
+	writeTestFile(t, dir, "a", "1", 0o644)
+	h := newRecordHarness(t, dir)
+	job := h.job("main")
+	job.Notices = nil
+	pushes := 0
+	push := func() ([]string, error) {
+		pushes++
+		if pushes == 1 {
+			writeTestFile(t, dir, "a", "22", 0o644)
+		}
+		out, err := exec.Command("rsync", append(append([]string{"-a", "--delete"}, PushFlags()...), dir+"/", h.dest+"/")...).CombinedOutput()
+		return PushResult(out, err)
+	}
+	require.NotPanics(t, func() { require.NoError(t, Run(job, push)) })
+	require.Equal(t, 2, pushes)
 }

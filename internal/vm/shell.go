@@ -19,6 +19,7 @@ import (
 	"golang.org/x/term"
 
 	"bubble/internal/config"
+	"bubble/internal/copyrecord"
 	"bubble/internal/logging"
 	"bubble/internal/subprocess"
 )
@@ -321,15 +322,28 @@ func stageSSHConfig(cfg config.Config, vmName string) (string, error) {
 	return staged, nil
 }
 
-func syncWorkspace(lock workspaceLock, vmName string, cfg config.Config, projectDir string) error {
+func syncWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	workspaceDest, err := workspaceDestFor(vmName, cfg)
 	if err != nil {
 		return err
 	}
-	return syncDir(lock, vmName, cfg, projectDir, workspaceDest, copyRecordKey(""))
+	return syncDir(vmName, cfg, projectDir, workspaceDest, copyRecordKey(""))
 }
 
-func syncDir(lock workspaceLock, vmName string, cfg config.Config, source, dest, recordKey string) error {
+var recordedCopy = copyrecord.Run
+
+func copyRecordKey(addedName string) string {
+	if addedName == "" {
+		return "main"
+	}
+	return "repo-" + strings.TrimSuffix(config.PatchFileName(addedName), ".patch")
+}
+
+func copyRecordDir(cfg config.Config, key string) string {
+	return filepath.Join(cfg.SandboxDir, "base", key)
+}
+
+func syncDir(vmName string, cfg config.Config, source, dest, recordKey string) error {
 	ignoreMatcher, err := readBubbleIgnore(source)
 	if err != nil {
 		return err
@@ -352,15 +366,22 @@ func syncDir(lock workspaceLock, vmName string, cfg config.Config, source, dest,
 	rsyncArgs = append(rsyncArgs, "-e", "ssh -F "+stagedPath, "--rsync-path=sudo rsync")
 	rsyncArgs = append(rsyncArgs, built[split:]...)
 	push := func() ([]string, error) {
-		args := append(append([]string{}, rsyncArgs[:len(rsyncArgs)-2]...), "--ignore-times", "--out-format="+sentPrefix+"%n")
+		args := append(append([]string{}, rsyncArgs[:len(rsyncArgs)-2]...), copyrecord.PushFlags()...)
 		args = append(args, rsyncArgs[len(rsyncArgs)-2:]...)
 		out, err := runRsyncPush(args...)
-		if err != nil && !onlyVanishedFiles(out, err) {
+		sent, err := copyrecord.PushResult(out, err)
+		if err != nil {
 			return nil, subprocess.WrapExitError("Failed to sync project into sandbox", out, err)
 		}
-		return sentNames(out), chownWorkspaceToRunUser(vmName, cfg, dest)
+		return sent, chownWorkspaceToRunUser(vmName, cfg, dest)
 	}
-	job := copyJob{vmName: vmName, cfg: cfg, lock: lock, source: source, dest: dest, key: recordKey, matcher: ignoreMatcher}
+	job := copyrecord.Job{
+		Source:      source,
+		Dir:         copyRecordDir(cfg, recordKey),
+		Filters:     ignoreMatcher.toRsyncArgs(),
+		IgnoreRules: ignoreMatcher.rulesInOrder(),
+		Notices:     workspaceNoticeWriter,
+	}
 	return recordedCopy(job, push)
 }
 
@@ -573,11 +594,11 @@ func refuseUnfinishedWorkspace(vmName string, cfg config.Config) error {
 }
 
 func reimportWorkspace(vmName string, cfg config.Config, projectDir string) error {
-	return withWorkspaceLock(cfg, func(lock workspaceLock) error {
+	return withWorkspaceLock(cfg, func(workspaceLock) error {
 		if err := refuseCopyOverLiveWork(vmName, cfg, syncRefusalPrefix); err != nil {
 			return err
 		}
-		return populateWorkspace(lock, vmName, cfg, projectDir)
+		return populateWorkspace(vmName, cfg, projectDir)
 	})
 }
 
@@ -592,7 +613,7 @@ func checkCopyPrerequisites(vmName string, cfg config.Config, projectDir string)
 	return err
 }
 
-func populateWorkspace(lock workspaceLock, vmName string, cfg config.Config, projectDir string) error {
+func populateWorkspace(vmName string, cfg config.Config, projectDir string) error {
 	if err := checkCopyPrerequisites(vmName, cfg, projectDir); err != nil {
 		return err
 	}
@@ -600,7 +621,7 @@ func populateWorkspace(lock workspaceLock, vmName string, cfg config.Config, pro
 		return err
 	}
 	hostHEAD, headErr := hostGitHEAD(projectDir)
-	if err := syncWorkspace(lock, vmName, cfg, projectDir); err != nil {
+	if err := syncWorkspace(vmName, cfg, projectDir); err != nil {
 		return err
 	}
 	if headErr == nil {
@@ -663,15 +684,15 @@ func ensureWorkspacePopulated(vmName string, cfg config.Config, projectDir strin
 	}
 
 	if needsPopulate {
-		return withWorkspaceLock(cfg, func(lock workspaceLock) error {
-			return populateUnderWorkspaceLock(lock, vmName, cfg, projectDir, workspaceDest)
+		return withWorkspaceLock(cfg, func(workspaceLock) error {
+			return populateUnderWorkspaceLock(vmName, cfg, projectDir, workspaceDest)
 		})
 	}
 	noteMovedHostCommit(workspaceNoticeWriter, vmName, cfg, projectDir)
 	return repairRootOwnedWorkspaceFiles(vmName, cfg, workspaceDest)
 }
 
-func populateUnderWorkspaceLock(lock workspaceLock, vmName string, cfg config.Config, projectDir, workspaceDest string) error {
+func populateUnderWorkspaceLock(vmName string, cfg config.Config, projectDir, workspaceDest string) error {
 	state, err := probeWorkspaceState(vmName, cfg, workspaceDest)
 	if err != nil {
 		return err
@@ -681,7 +702,7 @@ func populateUnderWorkspaceLock(lock workspaceLock, vmName string, cfg config.Co
 	}
 
 	if state == workspaceAbsent {
-		return populateWorkspace(lock, vmName, cfg, projectDir)
+		return populateWorkspace(vmName, cfg, projectDir)
 	}
 
 	marked, err := workspaceSyncSentinelPresent(vmName, cfg)
@@ -692,14 +713,14 @@ func populateUnderWorkspaceLock(lock workspaceLock, vmName string, cfg config.Co
 		return repairRootOwnedWorkspaceFiles(vmName, cfg, workspaceDest)
 	}
 	if state == workspaceEmpty {
-		return populateWorkspace(lock, vmName, cfg, projectDir)
+		return populateWorkspace(vmName, cfg, projectDir)
 	}
 
 	if err := guardAgainstLiveCatchUpClobber(vmName, cfg); err != nil {
 		return err
 	}
 	announceCatchUpPopulate(workspaceNoticeWriter)
-	return populateWorkspace(lock, vmName, cfg, projectDir)
+	return populateWorkspace(vmName, cfg, projectDir)
 }
 
 func WorkspaceState(vmName string, cfg config.Config) (string, error) {

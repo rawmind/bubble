@@ -492,12 +492,12 @@ func noteMovedRepoCommit(w io.Writer, repo config.Repo, state addedRepoState) {
 }
 
 func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
-	return withWorkspaceLock(cfg, func(lock workspaceLock) error {
-		return copyAddedRepoLocked(lock, vmName, cfg, repo)
+	return withWorkspaceLock(cfg, func(workspaceLock) error {
+		return copyAddedRepoLocked(vmName, cfg, repo)
 	})
 }
 
-func copyAddedRepoLocked(lock workspaceLock, vmName string, cfg config.Config, repo config.Repo) error {
+func copyAddedRepoLocked(vmName string, cfg config.Config, repo config.Repo) error {
 	if _, err := readBubbleIgnore(repo.Path); err != nil {
 		return err
 	}
@@ -520,7 +520,7 @@ func copyAddedRepoLocked(lock workspaceLock, vmName string, cfg config.Config, r
 	}
 	fmt.Fprintf(workspaceNoticeWriter, "bubble: copying repo %s into the sandbox (%s)...\n", repo.Name, repo.Mode())
 	hostHEAD, headErr := hostGitHEAD(repo.Path)
-	if err := syncDir(lock, vmName, cfg, repo.Path, dest, copyRecordKey(repo.Name)); err != nil {
+	if err := syncDir(vmName, cfg, repo.Path, dest, copyRecordKey(repo.Name)); err != nil {
 		return err
 	}
 	finish := "printf '%s\\n' " + shellSingleQuote(repo.Path) + " > " + shellSingleQuote(marker+repoMarkerSource) +

@@ -1,4 +1,4 @@
-package vm
+package copyrecord
 
 import (
 	"errors"
@@ -47,7 +47,6 @@ func (h *recordHarness) requireRecordMatchesCopy(key string) {
 	t.Helper()
 	listed := gitListedInCopy(t, h.dest)
 	want := map[string]string{}
-	wantStat := map[string]visibleEntry{}
 	err := filepath.WalkDir(h.dest, func(p string, d fs.DirEntry, err error) error {
 		require.NoError(t, err)
 		rel, _ := filepath.Rel(h.dest, p)
@@ -68,7 +67,6 @@ func (h *recordHarness) requireRecordMatchesCopy(key string) {
 		}
 		e, err := statVisible(h.dest, rel)
 		require.NoError(t, err)
-		wantStat[rel] = e
 		switch e.kind {
 		case 'l':
 			target, err := os.Readlink(p)
@@ -83,17 +81,6 @@ func (h *recordHarness) requireRecordMatchesCopy(key string) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, want, h.tree(key), "the snapshot holds exactly the files git lists in the copy, with the copy's content")
-
-	visible := map[string]string{}
-	for _, rec := range h.visible(key) {
-		f := strings.SplitN(rec, " ", 5)
-		visible[f[4]] = rec
-	}
-	for name, e := range wantStat {
-		got, ok := visible[name]
-		require.True(t, ok, "%q is in the copy and listed by git, so it is in the visible list", name)
-		require.Equal(t, strings.TrimSuffix(string(encodeVisible([]visibleEntry{e})), "\x00"), got, "the visible list describes %q as the copy has it", name)
-	}
 }
 
 type hostEdit struct {
@@ -439,4 +426,9 @@ func TestRecordedCopyAcceptsIgnoredFilesVanishingDuringThePush(t *testing.T) {
 	}
 	require.NoError(t, h.copy("main"), "an ignored build folder vanishing mid-copy is not a failure")
 	h.requireRecordMatchesCopy("main")
+}
+
+func statVisible(dir, name string) (visibleEntry, error) {
+	e, _, err := lstatEntry(dir, name)
+	return e, err
 }

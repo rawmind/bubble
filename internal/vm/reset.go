@@ -74,11 +74,11 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 		return ErrResetNeedsConfirmation
 	}
 
-	err = withWorkspaceLock(cfg, func(lock workspaceLock) error {
+	err = withWorkspaceLock(cfg, func(workspaceLock) error {
 		if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 			return err
 		}
-		return populateWorkspace(lock, vmName, cfg, projectDir)
+		return populateWorkspace(vmName, cfg, projectDir)
 	})
 	if err != nil || cfg.MainRepo == "" {
 		return err
