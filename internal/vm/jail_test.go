@@ -202,7 +202,7 @@ func TestJailSourceCheckScript(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(base, "safe"), filepath.Join(base, "link")))
 	out, err = runCheckScript(t, filepath.Join(base, "link", "copy"), "4294967000")
 	require.Error(t, err)
-	require.Contains(t, out, "a parent is not a real directory")
+	require.Contains(t, out, "a parent is a symlink")
 
 	require.NoError(t, os.Symlink(safe, filepath.Join(base, "safe", "copylink")))
 	out, err = runCheckScript(t, filepath.Join(base, "safe", "copylink"), "4294967000")
@@ -484,7 +484,7 @@ func requireCheckableTemp(t *testing.T, base string) {
 	if err == nil && out == "bubble-jail: ok" {
 		return
 	}
-	for _, reason := range []string{"a parent is writable by its group or by others: ", "a parent belongs to the sandbox user: ", "a parent is not a real directory: ", "a parent has an access control list: "} {
+	for _, reason := range []string{"a parent is writable by its group or by others: ", "a parent belongs to the sandbox user: ", "a parent is a symlink: ", "a parent has an access control list: "} {
 		if i := strings.Index(out, reason); i >= 0 {
 			bad := strings.Fields(out[i+len(reason):])[0]
 			if bad != base && strings.HasPrefix(base, bad) {
@@ -500,12 +500,13 @@ func fakeLS(t *testing.T, target, suffix, owner string) {
 	bin := t.TempDir()
 	script := `#!/bin/sh
 for last; do :; done
+if [ "$last" = "$FAKE_LS_TARGET" ] && [ -n "$FAKE_LS_FAIL" ]; then echo "ls: cannot access" >&2; exit 2; fi
 line=$(/bin/ls "$@") || exit $?
 if [ "$last" = "$FAKE_LS_TARGET" ]; then
   set -f
   set -- $line
   set +f
-  perms=$1$FAKE_LS_SUFFIX
+  perms=${FAKE_LS_PERMS:-$1}$FAKE_LS_SUFFIX
   owner=${FAKE_LS_OWNER:-$3}
   shift 3
   echo "$perms 1 $owner $*"
@@ -679,7 +680,7 @@ func TestJailSourceCheckScriptChecksAllParentsBeforeChangingAny(t *testing.T) {
 	require.NoError(t, os.Symlink(real, filepath.Join(home, "lnk")))
 	out, err := runCheckScriptHome(t, filepath.Join(home, "lnk", "ws", "copy"), "4294967000", home)
 	require.Error(t, err)
-	require.Contains(t, out, "not a real directory")
+	require.Contains(t, out, "a parent is a symlink")
 	info, err := os.Stat(ws)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o775), info.Mode().Perm(), "nothing is changed when a parent higher up is a symlink")
@@ -767,4 +768,35 @@ func TestJailRemoveScript(t *testing.T) {
 func detachedPipeHolder(pidFile, redirect string) string {
 	ready := pidFile + ".ready"
 	return "perl -MPOSIX -e 'POSIX::setsid() or die; open(my $f, \">\", $ARGV[0]) or die; close $f; sleep 30' " + ready + redirect + " & echo $! > " + pidFile + "; while [ ! -e " + ready + " ]; do sleep 0.01; done"
+}
+
+func TestJailSourceCheckScriptRefusesAnOddModeOrAFailedLs(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	requireCheckableTemp(t, base)
+	dir := filepath.Join(base, "p", "copy")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	fakeLS(t, filepath.Dir(dir), "", "")
+	t.Setenv("FAKE_LS_PERMS", "lrwxr-xr-x")
+	out, err := runCheckScript(t, dir, "4294967000")
+	require.Error(t, err)
+	require.Contains(t, out, "cannot read the mode of a parent")
+
+	t.Setenv("FAKE_LS_PERMS", "")
+	t.Setenv("FAKE_LS_FAIL", "1")
+	out, err = runCheckScript(t, dir, "4294967000")
+	require.Error(t, err)
+	require.Contains(t, out, "cannot inspect a parent")
+}
+
+func TestCheckJailSourceNeedsTheExactOkAnswer(t *testing.T) {
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	for _, answer := range []string{"", "ok", "token", "bubble-jail: okay", "bubble-jail: ok later"} {
+		runShellExec = func(string, ...string) ([]byte, error) { return []byte(answer), nil }
+		require.Error(t, checkJailSource(testJail()), "%q", answer)
+	}
+	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok\n"), nil }
+	require.NoError(t, checkJailSource(testJail()))
 }

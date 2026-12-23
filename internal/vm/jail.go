@@ -154,7 +154,7 @@ parents=
 p=$src
 while [ "$p" != / ]; do
   p=$(dirname -- "$p") || exit 3
-  if [ -L "$p" ] || [ ! -d "$p" ]; then echo "bubble-jail: a parent is not a real directory: $p"; exit 3; fi
+  if [ -L "$p" ]; then echo "bubble-jail: a parent is a symlink: $p"; exit 3; fi
   parents="$p
 $parents"
 done

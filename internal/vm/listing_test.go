@@ -185,3 +185,17 @@ func TestParseListingAllowsOneTopGitRecord(t *testing.T) {
 	_, err := parseListing(listing("g 0 0 0 0 .git", "g 0 0 0 0 .git", "end 0"), maxListEntries, maxListNameBytes)
 	require.ErrorContains(t, err, "top .git twice")
 }
+
+func TestParseListingRefusesDataAfterTheEndMarker(t *testing.T) {
+	_, err := parseListing(listing("f 644 1 1.0 1.0 a", "end 0", "f 644 1 1.0 1.0 b"), maxListEntries, maxListNameBytes)
+	require.ErrorContains(t, err, "data after its end marker")
+	_, err = parseListing(listing("end 0", "end 0"), maxListEntries, maxListNameBytes)
+	require.ErrorContains(t, err, "data after its end marker")
+}
+
+func TestParseListingRefusesControlNameLinksAfterABackslash(t *testing.T) {
+	for _, name := range []string{`dir\.gitmodules`, `a/b\.mailmap`, `x\GITMOD~1`} {
+		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
+		require.ErrorContains(t, err, "git control file", "%q", name)
+	}
+}
