@@ -180,6 +180,124 @@ func IsPathForm(arg string) bool {
 	return false
 }
 
+var WarningWriter io.Writer = os.Stderr
+
+var UserPresetDir = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "bubble", "presets")
+}
+
+func IsSearchForm(arg string) bool {
+	return !strings.ContainsAny(arg, "/"+string(os.PathSeparator)) && arg != "." && arg != ".."
+}
+
+func presetBaseName(arg string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(arg)) {
+	case ".yaml", ".yml":
+		return strings.TrimSuffix(arg, filepath.Ext(arg)), true
+	}
+	return arg, false
+}
+
+func presetSearchDirs(cwd string) []string {
+	dirs := []string{cwd}
+	user := UserPresetDir()
+	if user == "" {
+		return dirs
+	}
+	if a, err := os.Stat(cwd); err == nil {
+		if b, err := os.Stat(user); err == nil && os.SameFile(a, b) {
+			return dirs
+		}
+	}
+	return append(dirs, user)
+}
+
+func findInDir(dir, arg string) (string, error) {
+	base, explicit := presetBaseName(arg)
+	names := []string{base + ".yaml", base + ".yml"}
+	if explicit {
+		names = []string{arg}
+	}
+	var found []string
+	for _, name := range names {
+		candidate := filepath.Join(dir, name)
+		if _, err := os.Lstat(candidate); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return "", fmt.Errorf("bubble: error: cannot read preset %q: %w", candidate, err)
+		}
+		info, err := os.Stat(candidate)
+		if err != nil {
+			return "", fmt.Errorf("bubble: error: preset %q cannot be opened (a broken link?): %w", candidate, err)
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("bubble: error: preset %q is not a regular file", candidate)
+		}
+		found = append(found, candidate)
+	}
+	if len(found) > 1 {
+		return "", fmt.Errorf("bubble: error: both %q and %q exist; name the one you mean by path", found[0], found[1])
+	}
+	if len(found) == 0 {
+		return "", nil
+	}
+	return found[0], nil
+}
+
+func resolveSearchForm(cwd, raw, arg string) (Preset, error) {
+	base, _ := presetBaseName(arg)
+	builtin := slices.Contains(BuiltinNames(), base)
+	var places []string
+	for i, dir := range presetSearchDirs(cwd) {
+		found, err := findInDir(dir, arg)
+		if err != nil {
+			return Preset{}, err
+		}
+		if found == "" {
+			continue
+		}
+		if i == 0 && builtin {
+			return Preset{}, fmt.Errorf("bubble: error: %q in the current folder has the name of the built-in preset %q; a project folder may not replace a built-in, since a cloned repo could plant one. Select the file by path (--preset ./%s) if you mean it, or rename it", found, base, filepath.Base(found))
+		}
+		places = append(places, found)
+	}
+	if len(places) == 0 {
+		return loadBuiltinForArg(cwd, arg)
+	}
+	if len(places) > 1 || builtin {
+		skipped := make([]string, 0, len(places))
+		for _, s := range places[1:] {
+			skipped = append(skipped, strconv.Quote(s))
+		}
+		if builtin {
+			skipped = append(skipped, "the built-in "+strconv.Quote(base))
+		}
+		fmt.Fprintf(WarningWriter, "bubble: warning: preset %q is in more than one place; using %q, not %s\n", arg, places[0], strings.Join(skipped, ", "))
+	}
+	p, err := loadPresetFile(raw, places[0])
+	if err != nil {
+		return Preset{}, err
+	}
+	if p.Name != base {
+		return Preset{}, fmt.Errorf("bubble: error: preset file %q declares name %q; a preset selected by name must declare that name (%q)", places[0], p.Name, base)
+	}
+	return p, nil
+}
+
+func loadPresetFile(raw, resolved string) (Preset, error) {
+	if strings.Contains(resolved, ",") {
+		return Preset{}, fmt.Errorf("bubble: error: --preset value %q resolves to %q, which contains a comma; preset paths may not contain a comma", raw, resolved)
+	}
+	if bad := MarkerLineBreaker(resolved); bad != "" {
+		return Preset{}, fmt.Errorf("bubble: error: --preset value %q resolves to %q, which contains %s; it would forge a line boundary in the image-built marker", raw, resolved, bad)
+	}
+	return LoadFile(resolved)
+}
+
 func Resolve(cwd string, args []string) ([]Preset, error) {
 	if len(args) == 0 {
 		return nil, nil
@@ -205,20 +323,14 @@ func Resolve(cwd string, args []string) ([]Preset, error) {
 			p   Preset
 			err error
 		)
-		if IsPathForm(arg) {
+		if IsSearchForm(arg) {
+			p, err = resolveSearchForm(cwd, raw, arg)
+		} else {
 			resolved := arg
 			if !filepath.IsAbs(resolved) {
 				resolved = filepath.Join(cwd, resolved)
 			}
-			if strings.Contains(resolved, ",") {
-				return nil, fmt.Errorf("bubble: error: --preset value %q resolves to %q, which contains a comma; preset paths may not contain a comma", raw, resolved)
-			}
-			if bad := MarkerLineBreaker(resolved); bad != "" {
-				return nil, fmt.Errorf("bubble: error: --preset value %q resolves to %q, which contains %s; it would forge a line boundary in the image-built marker", raw, resolved, bad)
-			}
-			p, err = LoadFile(resolved)
-		} else {
-			p, err = loadBuiltinForArg(cwd, arg)
+			p, err = loadPresetFile(raw, resolved)
 		}
 		if err != nil {
 			return nil, err
@@ -277,7 +389,11 @@ func CheckMountPathConflicts(presets []Preset) error {
 
 func loadBuiltinForArg(cwd, name string) (Preset, error) {
 	if !slices.Contains(BuiltinNames(), name) {
-		err := fmt.Errorf("bubble: error: unknown preset %q (built-ins: %s)", name, strings.Join(BuiltinNames(), ", "))
+		where := "the current folder"
+		if dir := UserPresetDir(); dir != "" {
+			where += " or " + strconv.Quote(dir)
+		}
+		err := fmt.Errorf("bubble: error: unknown preset %q: no preset file of that name in %s, and no built-in (built-ins: %s)", name, where, strings.Join(BuiltinNames(), ", "))
 		if _, statErr := os.Stat(filepath.Join(cwd, name)); statErr == nil {
 			return Preset{}, fmt.Errorf("%w; a file named %q exists here — select a preset file by path, e.g. --preset ./%s", err, name, name)
 		}
