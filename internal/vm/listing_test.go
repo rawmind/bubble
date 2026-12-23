@@ -151,7 +151,11 @@ func TestParseListingRefusesSymlinksGitWillNotTrack(t *testing.T) {
 		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
 		require.ErrorContains(t, err, "git control file", "%q", name)
 	}
-	for _, name := range []string{"github~1", "gitlab~2", "gizmos~1"} {
+	for _, name := range []string{"gi7eb~12", "gi7e~123", "g~123456", "~1234567", "gitmod~4", "GI250A~9"} {
+		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
+		require.ErrorContains(t, err, "git control file", "%q is a fallback short name git also refuses", name)
+	}
+	for _, name := range []string{"github~1", "gitlab~2", "gizmos~1", "gitmod~5", "gi7eba~0", "gi7eb~1x", "gi7eb~123"} {
 		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
 		require.NoError(t, err, "%q is an ordinary link name", name)
 	}
@@ -165,9 +169,16 @@ func TestParseFindTimeIsStrict(t *testing.T) {
 		_, err := parseFindTime([]byte(in))
 		require.Error(t, err, "%q", in)
 	}
-	got, err := parseFindTime([]byte("-5.25"))
-	require.NoError(t, err)
-	require.Equal(t, fileTime{sec: -5, nsec: 250000000}, got)
+	for in, want := range map[string]fileTime{
+		"-5.25": {sec: -6, nsec: 750000000},
+		"-0.5":  {sec: -1, nsec: 500000000},
+		"-5":    {sec: -5},
+		"-5.0":  {sec: -5},
+	} {
+		got, err := parseFindTime([]byte(in))
+		require.NoError(t, err, in)
+		require.Equal(t, want, got, "%s keeps nsec in [0, 1e9) and the value exact", in)
+	}
 }
 
 func TestParseListingAllowsOneTopGitRecord(t *testing.T) {

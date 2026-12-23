@@ -41,6 +41,8 @@ type listingError struct{ msg string }
 
 func (e *listingError) Error() string { return "bubble: error: " + e.msg }
 
+var errListCutOff = &listingError{msg: "the sandbox file list was cut off before its end marker"}
+
 func listingFail(format string, args ...any) error {
 	return &listingError{msg: fmt.Sprintf(format, args...)}
 }
@@ -110,7 +112,7 @@ func parseListing(r io.Reader, limit, nameBytes int) ([]listEntry, error) {
 		return nil, listingFail("reading the sandbox file list failed: %v", err)
 	}
 	if !ended {
-		return nil, listingFail("the sandbox file list was cut off before its end marker")
+		return nil, errListCutOff
 	}
 	return entries, nil
 }
@@ -179,7 +181,8 @@ func parseFindTime(b []byte) (fileTime, error) {
 	if !findTimePattern.MatchString(s) {
 		return fileTime{}, fmt.Errorf("bad time")
 	}
-	secPart, frac, _ := strings.Cut(s, ".")
+	negative := strings.HasPrefix(s, "-")
+	secPart, frac, _ := strings.Cut(strings.TrimPrefix(s, "-"), ".")
 	sec, err := strconv.ParseInt(secPart, 10, 64)
 	if err != nil {
 		return fileTime{}, err
@@ -191,6 +194,13 @@ func parseFindTime(b []byte) (fileTime, error) {
 	nsec, err := strconv.ParseInt(frac, 10, 32)
 	if err != nil || nsec < 0 {
 		return fileTime{}, fmt.Errorf("bad fraction")
+	}
+	if negative {
+		sec = -sec
+		if nsec > 0 {
+			sec--
+			nsec = 1_000_000_000 - nsec
+		}
 	}
 	return fileTime{sec: sec, nsec: int32(nsec)}, nil
 }
@@ -248,15 +258,40 @@ func isDotGitLike(part string) bool {
 	return s == ".git" || s == "git~1"
 }
 
-var gitControlShortName = regexp.MustCompile(`^(gitmod|gi7eba|gitatt|gi7d29|gitign|gi250a|mailma|maba30)~[0-9]+$`)
+var gitControlFiles = []struct{ name, short, fallback string }{
+	{".gitmodules", "gitmod", "gi7eba"},
+	{".gitattributes", "gitatt", "gi7d29"},
+	{".gitignore", "gitign", "gi250a"},
+	{".mailmap", "mailma", "maba30"},
+}
 
 func isGitSpecialLinkName(part string) bool {
 	s := foldGitName(part)
-	switch s {
-	case ".gitmodules", ".gitattributes", ".gitignore", ".mailmap":
+	for _, f := range gitControlFiles {
+		if s == f.name || isNTFSShortName(s, f.short, f.fallback) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNTFSShortName(s, short, fallback string) bool {
+	if len(s) == len(short)+2 && strings.HasPrefix(s, short+"~") && s[len(short)+1] >= '1' && s[len(short)+1] <= '4' {
 		return true
 	}
-	return gitControlShortName.MatchString(s)
+	if len(s) != 8 {
+		return false
+	}
+	k := strings.IndexByte(s, '~')
+	if k < 0 || k > 6 || k+1 >= len(s) || s[:k] != fallback[:k] || s[k+1] < '1' || s[k+1] > '9' {
+		return false
+	}
+	for _, c := range s[k+2:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func isHFSIgnorable(r rune) bool {

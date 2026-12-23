@@ -10,11 +10,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"bubble/internal/config"
 )
 
 func testJail() jailSpec {
@@ -31,7 +34,11 @@ func testJail() jailSpec {
 	}
 }
 
-func testLock() workspaceLock { return workspaceLock{sandboxDir: "/sb"} }
+func testLock() workspaceLock {
+	held := new(atomic.Bool)
+	held.Store(true)
+	return workspaceLock{sandboxDir: "/sb", held: held}
+}
 
 func TestJailArgsConfineTheRead(t *testing.T) {
 	args := testJail().args("bubble-jail-1", false, "find .")
@@ -169,9 +176,7 @@ func runCheckScriptHome(t *testing.T, src, uid, home string) (string, error) {
 func TestJailSourceCheckScript(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	if out, _ := runCheckScript(t, base, "4294967000"); out != "bubble-jail: ok" {
-		t.Skipf("the temp folder's parents do not pass the check on this machine: %s", out)
-	}
+	requireCheckableTemp(t, base)
 	me := strconv.Itoa(os.Getuid())
 
 	safe := filepath.Join(base, "safe", "copy")
@@ -389,7 +394,12 @@ func TestRunJailCommandStopsOnAnInterrupt(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	fakeJailCommand(t, "sleep 30 & echo $! > "+pidFile+"; wait")
 	go func() {
-		time.Sleep(300 * time.Millisecond)
+		for i := 0; i < 500; i++ {
+			if raw, _ := os.ReadFile(pidFile); len(raw) > 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
 	}()
 	begin := time.Now()
@@ -409,17 +419,10 @@ func TestRootRunUserIsRefused(t *testing.T) {
 func TestJailSourceCheckScriptRefusesAnACL(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	if out, _ := runCheckScript(t, base, "4294967000"); out != "bubble-jail: ok" {
-		t.Skipf("the temp folder's parents do not pass the check on this machine: %s", out)
-	}
+	requireCheckableTemp(t, base)
 	dir := filepath.Join(base, "acl", "copy")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	if out, err := exec.Command("chmod", "+a", "everyone allow add_file", filepath.Dir(dir)).CombinedOutput(); err != nil {
-		t.Skipf("cannot set an ACL here: %s", out)
-	}
-	if info, _ := exec.Command("ls", "-ldn", filepath.Dir(dir)).Output(); !strings.Contains(strings.Fields(string(info))[0], "+") {
-		t.Skipf("ls does not mark the ACL here: %s", info)
-	}
+	fakeLS(t, filepath.Dir(dir), "+", "")
 	out, err := runCheckScript(t, dir, "4294967000")
 	require.Error(t, err)
 	require.Contains(t, out, "access control list")
@@ -428,9 +431,7 @@ func TestJailSourceCheckScriptRefusesAnACL(t *testing.T) {
 func TestJailSourceCheckTightensTheVMUsersOwnFolders(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	if out, _ := runCheckScript(t, base, "4294967000"); out != "bubble-jail: ok" {
-		t.Skipf("the temp folder's parents do not pass the check on this machine: %s", out)
-	}
+	requireCheckableTemp(t, base)
 	home := filepath.Join(base, "home")
 	workspace := filepath.Join(home, "workspace")
 	repos := filepath.Join(workspace, "proj.repos")
@@ -475,4 +476,295 @@ func TestCheckJailSourceRefusesAnUncleanGuestHome(t *testing.T) {
 		require.ErrorContains(t, checkJailSource(j), "home", "%q", home)
 	}
 	require.False(t, called)
+}
+
+func requireCheckableTemp(t *testing.T, base string) {
+	t.Helper()
+	out, err := runCheckScript(t, base, "4294967000")
+	if err == nil && out == "bubble-jail: ok" {
+		return
+	}
+	for _, reason := range []string{"a parent is writable by its group or by others: ", "a parent belongs to the sandbox user: ", "a parent is not a real directory: ", "a parent has an access control list: "} {
+		if i := strings.Index(out, reason); i >= 0 {
+			bad := strings.Fields(out[i+len(reason):])[0]
+			if bad != base && strings.HasPrefix(base, bad) {
+				t.Skipf("a parent of the temp folder does not pass the check on this machine: %s", out)
+			}
+		}
+	}
+	t.Fatalf("the check script failed on a plain temp folder: %v: %s", err, out)
+}
+
+func fakeLS(t *testing.T, target, suffix, owner string) {
+	t.Helper()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+for last; do :; done
+line=$(/bin/ls "$@") || exit $?
+if [ "$last" = "$FAKE_LS_TARGET" ]; then
+  set -f
+  set -- $line
+  set +f
+  perms=$1$FAKE_LS_SUFFIX
+  owner=${FAKE_LS_OWNER:-$3}
+  shift 3
+  echo "$perms 1 $owner $*"
+else
+  echo "$line"
+fi
+`
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "ls"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_LS_TARGET", target)
+	t.Setenv("FAKE_LS_SUFFIX", suffix)
+	t.Setenv("FAKE_LS_OWNER", owner)
+}
+
+func TestWorkspaceLockTokenIsValidOnlyWhileHeld(t *testing.T) {
+	cfg := config.Config{SandboxDir: t.TempDir()}
+	var kept workspaceLock
+	require.NoError(t, withWorkspaceLock(cfg, func(lock workspaceLock) error {
+		require.True(t, lock.heldFor(cfg.SandboxDir))
+		require.False(t, lock.heldFor("/other"))
+		kept = lock
+		return nil
+	}))
+	require.False(t, kept.heldFor(cfg.SandboxDir), "the token stops working once the lock is released")
+	require.False(t, workspaceLock{sandboxDir: cfg.SandboxDir}.heldFor(cfg.SandboxDir), "a token not made by withWorkspaceLock is refused")
+}
+
+func TestRunJailUsesTheTokenOfTheLockAlreadyHeld(t *testing.T) {
+	origShell, origJail := runShellExec, runJailCommand
+	t.Cleanup(func() { runShellExec, runJailCommand = origShell, origJail })
+	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
+	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
+		return nil, consume(strings.NewReader("end 0\x00"))
+	}
+	cfg := config.Config{SandboxDir: t.TempDir()}
+	j := testJail()
+	j.sandboxDir = cfg.SandboxDir
+	var kept workspaceLock
+	done := make(chan error, 1)
+	go func() {
+		done <- withWorkspaceLock(cfg, func(lock workspaceLock) error {
+			kept = lock
+			_, err := listCopy(lock, j)
+			return err
+		})
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err, "a caller inside the lock reads without locking again")
+	case <-time.After(10 * time.Second):
+		t.Fatal("reading inside the lock must not wait for the lock")
+	}
+	_, err := listCopy(kept, j)
+	require.ErrorContains(t, err, "workspace lock", "a released token is refused")
+}
+
+func TestRunJailPassesTheJailsOwnTimeLimit(t *testing.T) {
+	origShell, origJail := runShellExec, runJailCommand
+	t.Cleanup(func() { runShellExec, runJailCommand = origShell, origJail })
+	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
+	var got time.Duration
+	runJailCommand = func(_ string, timeout time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
+		got = timeout
+		return nil, consume(strings.NewReader("end 0\x00"))
+	}
+	j := testJail()
+	j.timeout = 1500 * time.Millisecond
+	_, err := listCopy(testLock(), j)
+	require.NoError(t, err)
+	require.Equal(t, 2*time.Second, got)
+}
+
+func TestNewJailSpecRefusesARootRunUser(t *testing.T) {
+	origOut := runShellOutput
+	t.Cleanup(func() { runShellOutput = origOut })
+	runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte("/home/u.guest\n"), nil, nil }
+	cfg := config.Config{Name: "proj", SandboxDir: t.TempDir()}
+	for ids, wantErr := range map[string]string{"0:0": "root", "00:0": "root", "1001:1001": "", "01001:01002": "", "x:1": "malformed"} {
+		require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte(ids+"\n"), 0o644))
+		j, err := newJailSpec("bubble-x", cfg, "/home/u.guest/workspace")
+		if wantErr != "" {
+			require.ErrorContains(t, err, wantErr, ids)
+			continue
+		}
+		require.NoError(t, err, ids)
+		require.Equal(t, "/home/u.guest", j.guestHome)
+		require.NotContains(t, j.uid, "0100", "IDs are canonical: %s", ids)
+	}
+}
+
+func TestCanonicalID(t *testing.T) {
+	for in, want := range map[string]string{"0": "0", "00": "0", "1001": "1001", "01001": "1001"} {
+		got, err := canonicalID(in)
+		require.NoError(t, err, in)
+		require.Equal(t, want, got, in)
+	}
+	for _, in := range []string{"", "-1", "x", "1.0", "4294967296"} {
+		_, err := canonicalID(in)
+		require.Error(t, err, in)
+	}
+}
+
+func TestRunJailCommandClosesThePipeAtTheLimit(t *testing.T) {
+	shortGrace(t)
+	orig := outputWaitDelay
+	t.Cleanup(func() { outputWaitDelay = orig })
+	outputWaitDelay = 10 * time.Second
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	fakeJailCommand(t, detachedPipeHolder(pidFile, " 2>/dev/null")+"; printf start; wait")
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	begin := time.Now()
+	_, err := runJailCommand("vm", 0, nil, func(r io.Reader) error { _, e := io.ReadAll(r); return e }, "x")
+	require.ErrorIs(t, err, errJailTimeout)
+	require.Less(t, time.Since(begin), 1800*time.Millisecond, "a pipe held by a process outside the group must not keep the read open")
+}
+
+func TestRunJailCommandCatchesAnInterruptDuringWait(t *testing.T) {
+	orig := outputWaitDelay
+	t.Cleanup(func() { outputWaitDelay = orig })
+	outputWaitDelay = 700 * time.Millisecond
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	fakeJailCommand(t, detachedPipeHolder(pidFile, "")+"; printf x; wait")
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	_, err := runJailCommand("vm", time.Minute, nil, func(r io.Reader) error {
+		_, _ = r.Read(make([]byte, 1))
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		}()
+		return errors.New("bad listing")
+	}, "x")
+	require.ErrorIs(t, err, errJailInterrupted, "a Ctrl-C that arrives while bubble waits for the reader is not dropped")
+}
+
+func TestRunJailPrefersTheConnectionErrorOverACutOffList(t *testing.T) {
+	origShell := runShellExec
+	t.Cleanup(func() { runShellExec = origShell })
+	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
+	fakeJailCommand(t, "printf 'f 644 1 1.0 1.0 a\\000'; echo 'ssh: connection lost' >&2; exit 255")
+	_, err := listCopy(testLock(), testJail())
+	require.ErrorIs(t, err, errJailFailed)
+	require.ErrorContains(t, err, "connection lost")
+	require.NotContains(t, err.Error(), "cut off")
+
+	fakeJailCommand(t, "printf 'f 644 1 1.0 1.0 a\\000'; exit 0")
+	_, err = listCopy(testLock(), testJail())
+	require.ErrorContains(t, err, "cut off", "a list that ends early with a clean exit is still a cut-off list")
+}
+
+func TestJailSourceCheckScriptChecksAllParentsBeforeChangingAny(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	requireCheckableTemp(t, base)
+	home := filepath.Join(base, "h")
+	real := filepath.Join(home, "real")
+	ws := filepath.Join(real, "ws")
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, "copy"), 0o755))
+	require.NoError(t, os.Chmod(ws, 0o775))
+	require.NoError(t, os.Symlink(real, filepath.Join(home, "lnk")))
+	out, err := runCheckScriptHome(t, filepath.Join(home, "lnk", "ws", "copy"), "4294967000", home)
+	require.Error(t, err)
+	require.Contains(t, out, "not a real directory")
+	info, err := os.Stat(ws)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o775), info.Mode().Perm(), "nothing is changed when a parent higher up is a symlink")
+}
+
+func TestJailSourceCheckScriptOnlyTightensInsideTheHome(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	requireCheckableTemp(t, base)
+	home := filepath.Join(base, "u")
+	require.NoError(t, os.MkdirAll(home, 0o755))
+	sibling := filepath.Join(base, "u2", "ws")
+	require.NoError(t, os.MkdirAll(filepath.Join(sibling, "copy"), 0o755))
+	require.NoError(t, os.Chmod(sibling, 0o775))
+	out, err := runCheckScriptHome(t, filepath.Join(sibling, "copy"), "4294967000", home)
+	require.Error(t, err)
+	require.Contains(t, out, "writable by its group or by others")
+	info, err := os.Stat(sibling)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o775), info.Mode().Perm(), "a folder beside the home that shares its prefix is not changed")
+}
+
+func TestJailSourceCheckScriptLeavesFoldersOfOtherOwnersAlone(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	requireCheckableTemp(t, base)
+	home := filepath.Join(base, "home")
+	ws := filepath.Join(home, "ws")
+	require.NoError(t, os.MkdirAll(filepath.Join(ws, "copy"), 0o755))
+	require.NoError(t, os.Chmod(ws, 0o775))
+	fakeLS(t, ws, "", "4242")
+	out, err := runCheckScriptHome(t, filepath.Join(ws, "copy"), "4294967000", home)
+	require.Error(t, err)
+	require.Contains(t, out, "writable by its group or by others")
+	info, err := os.Stat(ws)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o775), info.Mode().Perm(), "a folder the VM user does not own is only checked")
+}
+
+func runRemoveScript(t *testing.T, behaviour string) (string, error) {
+	t.Helper()
+	bin := t.TempDir()
+	state := t.TempDir()
+	fake := `#!/bin/sh
+state=` + state + `
+echo "$*" >> $state/calls
+case "$1" in
+  ps)
+    n=$(cat $state/ps 2>/dev/null || echo 0); echo $((n+1)) > $state/ps
+    case "$BEHAVIOUR" in
+      ps-fails) exit 1 ;;
+      none) exit 0 ;;
+      gone-later) [ "$n" -lt 2 ] && echo abc; exit 0 ;;
+      *) echo abc; exit 0 ;;
+    esac ;;
+  rm)
+    case "$BEHAVIOUR" in
+      rm-ok) exit 0 ;;
+      *) echo "rm: container is being removed" >&2; exit 1 ;;
+    esac ;;
+esac
+`
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "nerdctl"), []byte(fake), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	cmd := exec.Command("sh", "-c", jailRemoveScript, "jail-rm", "label=bubble.jail=proj")
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "BEHAVIOUR="+behaviour)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func TestJailRemoveScript(t *testing.T) {
+	_, err := runRemoveScript(t, "none")
+	require.NoError(t, err, "nothing to remove")
+	_, err = runRemoveScript(t, "rm-ok")
+	require.NoError(t, err)
+	_, err = runRemoveScript(t, "gone-later")
+	require.NoError(t, err, "a reader that removed itself while rm failed counts as removed")
+	out, err := runRemoveScript(t, "stuck")
+	require.Error(t, err, "a reader that stays is a failure")
+	require.Contains(t, out, "container is being removed", "the failure keeps nerdctl's own message")
+	_, err = runRemoveScript(t, "ps-fails")
+	require.Error(t, err)
+}
+
+func detachedPipeHolder(pidFile, redirect string) string {
+	ready := pidFile + ".ready"
+	return "perl -MPOSIX -e 'POSIX::setsid() or die; open(my $f, \">\", $ARGV[0]) or die; close $f; sleep 30' " + ready + redirect + " & echo $! > " + pidFile + "; while [ ! -e " + ready + " ]; do sleep 0.01; done"
 }

@@ -240,7 +240,7 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 	}
 	dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
 	var patch, out []byte
-	err = withWorkspaceLock(cfg, func() error {
+	err = withWorkspaceLock(cfg, func(workspaceLock) error {
 		var runErr error
 		patch, out, runErr = runExportContainer(vmName, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, false)...)
 		return runErr
@@ -492,7 +492,7 @@ func noteMovedRepoCommit(w io.Writer, repo config.Repo, state addedRepoState) {
 }
 
 func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
-	return withWorkspaceLock(cfg, func() error {
+	return withWorkspaceLock(cfg, func(workspaceLock) error {
 		return copyAddedRepoLocked(vmName, cfg, repo)
 	})
 }
@@ -541,7 +541,7 @@ func removeAddedRepoCopy(vmName string, cfg config.Config, name string) error {
 	}
 	dest, marker := addedRepoPaths(guestHome, vmName, cfg, name)
 	script := "rm -rf -- " + shellSingleQuote(dest) + " " + shellSingleQuote(marker)
-	return withWorkspaceLock(cfg, func() error {
+	return withWorkspaceLock(cfg, func(workspaceLock) error {
 		if out, err := runShellExec(vmName, "sudo", "sh", "-c", script); err != nil {
 			return subprocess.WrapExitError("Failed to remove the copy of repo "+name, out, err)
 		}

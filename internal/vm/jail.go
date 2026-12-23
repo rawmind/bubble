@@ -30,14 +30,6 @@ const jailStderrLimit = 64 << 10
 var jailStepTimeout = defaultSubprocessTimeout
 var jailHostGrace = time.Minute
 
-type workspaceLock struct{ sandboxDir string }
-
-func withHeldWorkspaceLock(cfg config.Config, fn func(workspaceLock) error) error {
-	return withWorkspaceLock(cfg, func() error {
-		return fn(workspaceLock{sandboxDir: cfg.SandboxDir})
-	})
-}
-
 type jailSpec struct {
 	sandboxDir string
 	guestHome  string
@@ -54,7 +46,15 @@ func newJailSpec(vmName string, cfg config.Config, source string) (jailSpec, err
 	if err := validateJailSource(source); err != nil {
 		return jailSpec{}, err
 	}
-	uid, gid, err := readRunUserIDs(cfg)
+	rawUID, rawGID, err := readRunUserIDs(cfg)
+	if err != nil {
+		return jailSpec{}, err
+	}
+	uid, err := canonicalID(rawUID)
+	if err != nil {
+		return jailSpec{}, err
+	}
+	gid, err := canonicalID(rawGID)
 	if err != nil {
 		return jailSpec{}, err
 	}
@@ -76,6 +76,14 @@ func newJailSpec(vmName string, cfg config.Config, source string) (jailSpec, err
 		source:     source,
 		timeout:    jailStepTimeout,
 	}, nil
+}
+
+func canonicalID(id string) (string, error) {
+	n, err := strconv.ParseUint(id, 10, 32)
+	if err != nil {
+		return "", fmt.Errorf("bubble: error: the cached sandbox user ID %q is not a number; run `bubble shell` to rebuild the image", id)
+	}
+	return strconv.FormatUint(n, 10), nil
 }
 
 func refuseRootRunUser(uid string) error {
@@ -142,25 +150,43 @@ case "$src" in
   *) echo "bubble-jail: not absolute: $src"; exit 3 ;;
 esac
 if [ -L "$src" ] || [ ! -d "$src" ]; then echo "bubble-jail: not a real directory: $src"; exit 3; fi
+parents=
 p=$src
 while [ "$p" != / ]; do
   p=$(dirname -- "$p") || exit 3
   if [ -L "$p" ] || [ ! -d "$p" ]; then echo "bubble-jail: a parent is not a real directory: $p"; exit 3; fi
-  info=$(ls -ldn -- "$p") || { echo "bubble-jail: cannot inspect a parent: $p"; exit 3; }
+  parents="$p
+$parents"
+done
+home_owner=
+if [ -d "$home" ] && [ ! -L "$home" ]; then
+  info=$(ls -ldn -- "$home") || { echo "bubble-jail: cannot inspect the VM user's home: $home"; exit 3; }
   set -f
   set -- $info
   set +f
+  home_owner=$3
+fi
+IFS='
+'
+set -f
+for p in $parents; do
+  info=$(ls -ldn -- "$p") || { echo "bubble-jail: cannot inspect a parent: $p"; exit 3; }
+  IFS=' '
+  set -- $info
+  IFS='
+'
   perms=$1 owner=$3
   case "$p" in
     "$home"|"$home"/*)
-      if [ "$owner" != "$uid" ] && [ "$owner" = "$(ls -ldn -- "$home" | awk '{print $3}')" ]; then
+      if [ -n "$home_owner" ] && [ "$owner" != "$uid" ] && [ "$owner" = "$home_owner" ]; then
         case "$perms" in
           d????w*|d???????w*)
             chmod go-w "$p" || { echo "bubble-jail: cannot remove group and other write from: $p"; exit 3; }
             info=$(ls -ldn -- "$p") || exit 3
-            set -f
+            IFS=' '
             set -- $info
-            set +f
+            IFS='
+'
             perms=$1 owner=$3
             ;;
         esac
@@ -226,14 +252,14 @@ var runJailCommand = func(vmName string, timeout time.Duration, stdin []byte, co
 	if err != nil {
 		return nil, err
 	}
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = stdout.Close() })
 	defer stop()
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Stop(signals)
 	var interrupted atomic.Bool
 	go func() {
 		select {
@@ -252,6 +278,11 @@ var runJailCommand = func(vmName string, timeout time.Duration, stdin []byte, co
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
 		waitErr = nil
 	}
+	select {
+	case <-signals:
+		interrupted.Store(true)
+	default:
+	}
 	if interrupted.Load() {
 		return stderr.buf.Bytes(), errJailInterrupted
 	}
@@ -262,6 +293,10 @@ var runJailCommand = func(vmName string, timeout time.Duration, stdin []byte, co
 		return stderr.buf.Bytes(), fmt.Errorf("%w (exit 137), most likely by its time limit of %s, or for lack of memory", errJailKilled, timeout)
 	}
 	if consumeErr != nil {
+		var exitErr *exec.ExitError
+		if errors.Is(consumeErr, errListCutOff) && errors.As(waitErr, &exitErr) {
+			return stderr.buf.Bytes(), waitErr
+		}
 		return stderr.buf.Bytes(), consumeErr
 	}
 	return stderr.buf.Bytes(), waitErr
@@ -276,9 +311,14 @@ var errJailFailed = errors.New("the read in the sandbox copy failed")
 
 const jailRemoveScript = `ids=$(nerdctl ps -aq --filter "$1") || exit 1
 [ -z "$ids" ] && exit 0
-nerdctl rm -f $ids >/dev/null 2>&1 && exit 0
-left=$(nerdctl ps -aq --filter "$1") || exit 1
-[ -z "$left" ]`
+err=$(nerdctl rm -f $ids 2>&1) && exit 0
+for wait in 1 1 1; do
+  left=$(nerdctl ps -aq --filter "$1") || exit 1
+  [ -z "$left" ] && exit 0
+  sleep "$wait"
+done
+printf '%s\n' "$err"
+exit 1`
 
 func removeJails(vmName, filter string) error {
 	if out, err := runShellExec(vmName, "sudo", "sh", "-c", jailRemoveScript, "jail-rm", filter); err != nil {
@@ -288,7 +328,7 @@ func removeJails(vmName, filter string) error {
 }
 
 func runJail(lock workspaceLock, j jailSpec, stdin []byte, script string, consume func(io.Reader) error) error {
-	if lock.sandboxDir == "" || lock.sandboxDir != j.sandboxDir {
+	if !lock.heldFor(j.sandboxDir) {
 		return fmt.Errorf("bubble: internal error: reading the sandbox copy needs this project's workspace lock")
 	}
 	if err := checkJailSource(j); err != nil {
