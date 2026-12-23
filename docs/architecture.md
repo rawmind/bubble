@@ -117,6 +117,9 @@ the work with `bubble export --apply` or `bubble export -o <file>` (outside the 
 directory), then run `bubble destroy` and `bubble shell`. `bubble destroy` deletes everything
 else in the VM, including files git ignores, compose volumes and the agent login.
 
+bubble records every copy as a git snapshot on the host, in
+`~/.config/bubble/sandboxes/<name>/base/`, so it knows exactly which files the sandbox started from.
+
 The copy is made once. After that the workspace is durable state, and re-entering resumes
 what the previous session left; `bubble reset` re-imports the host project. See the
 [README's persistent-workspace section](../README.md#the-persistent-workspace).

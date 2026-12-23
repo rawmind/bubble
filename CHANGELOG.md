@@ -8,6 +8,12 @@ All notable changes to bubble are documented here. The format follows
 
 ### Added
 
+- `--preset <name>` also finds presets by name in the current folder and in
+  `~/.config/bubble/presets/`, in that order, before the built-ins. A file in the current folder
+  may not replace a built-in or one of your presets there; select it by path to use it.
+- `bubble presets ls` lists the presets `--preset <name>` can find, and says for each one whether
+  `--preset` uses it or why not. Tab completes `--preset` names on `shell` and `run`, leaving out
+  presets in the current folder.
 - `bubble shell --with <path>[=<name>]` and `bubble run --with ...` copy other git repos into
   the workspace, read-only, at `~/bubble/<name>`. Each repo uses its own `.bubbleignore`. The
   list is kept on the host and used at every start. `bubble repo ls` and `bubble repo rm`
@@ -26,6 +32,11 @@ All notable changes to bubble are documented here. The format follows
 
 ### Changed
 
+- Every copy of the host project into the sandbox is recorded on the host as a git snapshot, in
+  `~/.config/bubble/sandboxes/<name>/base/`. bubble needs `git` on the host for this. If files
+  change on the host during the copy, bubble copies again; if they change again, it stops and
+  names them.
+- Preset files larger than 1 MiB are refused.
 - **The project is at `~/bubble/<name>` in the sandbox, not at `~/bubble`.** `<name>` is the
   host folder's name; `--as <name>` sets another. Shells and commands start there, and
   `$BUBBLE_DIR` points there. Scripts or agent instructions that use `~/bubble` as the project

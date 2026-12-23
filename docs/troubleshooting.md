@@ -167,6 +167,20 @@ compose stack or export for this project is still using the workspace.
 **Fix:** follow the end of the message: exit the session, run `bubble compose down`, or let
 the export finish. Then run the command again.
 
+## A copy stops: files on the host changed
+
+```
+bubble: error: files on the host changed while bubble copied them, twice in a row: "dist/app.js".
+Stop whatever is writing them and run the command again
+```
+
+**What it means:** something on the host, such as a build, a watcher or an editor, kept writing
+files in the project while bubble copied it in. bubble copies once more when that happens, and
+stops after the second time so that the sandbox does not start from a half-written project.
+
+**Fix:** stop the program that writes the named files, or add them to `.bubbleignore` if the
+sandbox does not need them. Then run the command again.
+
 ## Stale-bridge error on shared-VM compose
 
 After a previous `bubble compose down`, a leftover CNI bridge can block recreating the
