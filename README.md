@@ -1,18 +1,19 @@
 # bubble
 
-**Isolated AI agent sandboxes via Lima VM + gVisor.**
+**A sandbox on macOS for working with coding agents.**
 
-`bubble` is a macOS-only Go CLI that spins up isolated AI agent sandboxes using a
-Lima VM with gVisor (`runsc`) containers. It copies your current project into a
-durable sandbox workspace on first entry and drops you into a shell; later entries resume
-that workspace as you left it (see [The persistent workspace](#the-persistent-workspace)). You choose which agent tooling gets installed
-with `--preset` (see [Tool presets](#tool-presets)). Credentials live inside the VM
-(never synced from your host) and persist across sessions once you `claude login`
-inside a session — and **zero changes land on your host until you explicitly export
-a patch.**
+bubble runs a Lima VM with gVisor (`runsc`) containers. Run bubble, start the agent there
+and work as usual. Your machine stays out of its reach.
 
-One command — `bubble shell --preset claude-code` — gets you a fully isolated,
-credential-ready AI agent environment for any project on your machine.
+The first `bubble shell` copies your project into the bubble. Later shells pick up where you
+left off (see [The persistent workspace](#the-persistent-workspace)). `--preset` chooses which
+agent tools are installed (see [Tool presets](#tool-presets)). The agent's logins live in the
+VM, are never copied from your machine, and stay there between sessions. When you want the work on
+your machine, `bubble export` brings it back as a patch.
+
+```
+bubble shell --preset claude-code
+```
 
 > **Upgrading from a pre-preset bubble?** A bare `bubble shell` now builds a sandbox
 > with **no** agent tooling. Run `bubble shell --preset claude-code --preset
