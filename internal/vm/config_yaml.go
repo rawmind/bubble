@@ -48,8 +48,8 @@ func memoryMiBString(memGiB float64) string {
 	return fmt.Sprintf("%dMiB", memMiB)
 }
 
-const defaultDiskSize = "20GiB"
-const sharedDiskSize = "60GiB"
+const defaultDiskSize = "10GiB"
+const sharedDiskSize = "20GiB"
 
 func buildLimaConfig(cpus int, memGiB float64, provisionScript string, shared bool) ([]byte, error) {
 	memoryStr := memoryMiBString(memGiB)
