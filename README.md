@@ -160,8 +160,8 @@ From any project directory:
    bubble export --apply
    ```
 
-   `--apply` writes the agent's diff into your real working tree without committing.
-   Review it and commit yourself.
+   `--apply` writes the agent's changes into your real working tree without committing.
+   Review them and commit yourself.
 
 That's the full loop: **install → `bubble shell` → `claude login` → run agent →
 `bubble export`.**
@@ -203,9 +203,11 @@ bubble shell -f ./Dockerfile.dev   # build the sandbox image from a custom Docke
 
 ### `bubble export`
 
-Captures the agent's sandboxed changes as a patch you can review and apply on the
-host. Internally it runs `git diff --binary` inside the sandbox, relative to your
-host's `HEAD`. By default the patch is written to:
+Brings the agent's work back as a patch you can review and apply on the host. bubble
+builds the patch on your Mac: it compares what is in the sandbox now with the record of
+what it copied in, reads only the files that changed, and runs git on the host in a private
+store. No git runs in the sandbox, and nothing the agent wrote to its `.git` (config,
+hooks, filters, index) is used. By default the patch is written to:
 
 ```
 ~/.config/bubble/output/<slug>/changes.patch
@@ -214,58 +216,79 @@ host's `HEAD`. By default the patch is written to:
 With writable added repos there is one `<name>.patch` per repo instead; see
 [Exporting several repos](#exporting-several-repos).
 
-The patch file is written by bubble on the host with mode `0600` (the output directory
-is `0700`), and `--apply` applies exactly the bytes that were exported. A renamed or
-copied file appears as a deletion and a new file. bubble refuses a patch that still
-holds a copy or rename, because `git apply` would read the source of such a copy from
-the host, even from outside the repo; nothing is written then. The export also leaves
-the sandbox repo's staged changes as they were. VMs created by
-this version mount no bubble output directory, so the sandbox cannot write there.
-
-VMs created by older bubble versions still mount the output directory writable (the
-shared VM mounts the whole `output/` root), and `bubble shell` prints a warning when it
-finds one. Recreating the VM drops the mount, but **`bubble destroy` deletes the sandbox
-workspace and the default patch file**, so first land or save the work with
-`bubble export --apply` or `bubble export -o <file>` (outside the output directory),
-then run `bubble destroy` and `bubble shell`. For the shared VM,
-`bubble destroy --shared` deletes every bound project's sandbox workspace: export each
-project first, then run `bubble destroy --shared` and `bubble shell --shared`.
-
-Untracked files (never `git add`-ed) are captured **by default** as new-file
-additions. Common uses:
-
 ```
 bubble export                      # write the patch to the default path
-bubble export --apply              # apply directly to the host working tree
-bubble export --apply --merge      # apply with git apply --3way conflict markers
-bubble export --dry-run            # preview diffstat + untracked list; write nothing
-bubble export -o ./changes.patch   # write to a specific path
+bubble export --apply              # apply it to the host working tree
+bubble export --dry-run            # show what would change; write nothing
+bubble export -o ./changes.patch   # write to a path you choose
 bubble export --stdout             # stream the patch to stdout
-bubble export --no-untracked       # tracked-only export (exclude untracked files)
+bubble export --no-untracked       # leave out every file that was not copied in
 ```
 
-- `--apply` is **terminal**: it lands changes in your host working tree in one step,
-  keeps the index clean, and **never auto-commits** — you review and commit yourself.
-- `--merge` opts into `git apply --3way` (merge-where-possible with conflict markers)
-  and is only valid together with `--apply`.
-- `--dry-run` previews a diffstat plus the untracked-file list, writing and applying
-  nothing.
-- `-o, --output PATH` writes the patch to `PATH` (`-` streams to stdout); `--stdout`
-  is sugar for `-o -`, with human-facing output routed to stderr so stdout stays a
-  clean patch.
-- `--no-untracked` restores the tracked-only export.
+What the patch holds:
 
-**Requirements / guard:** `export` needs an existing sandbox — run `bubble shell`
-first if none exists. It also requires your host's `git rev-parse HEAD` to match the
-sandbox's. If they have diverged, check out the matching commit on the host, or
-run [`bubble reset`](#bubble-reset), which discards unexported sandbox changes.
+- Every file the agent changed, added or deleted in the sandbox work tree, against the
+  files as they were copied in. Commits, branches and stashes the agent made inside the
+  sandbox are not looked at: work that is checked out is in the patch, work on another
+  branch is not. A commit on the host since the copy does not block the export; bubble
+  notes it, and the patch is against the files as they were copied.
+- New files your host git would ignore are left out (host `.gitignore` files as the
+  sandbox now has them, `.git/info/exclude` and your global excludes). So are new files
+  `.bubbleignore` hides, nested `.git` folders, and sockets or other special files. Each
+  is counted or named on stderr.
+- If `.bubbleignore` changed since the copy, files either version hides stay out of the
+  patch, with a note naming the ones the agent touched.
+- A patch that adds, changes or deletes `.bubbleignore` itself gets a warning on every
+  export, because the next copy into the sandbox would follow the new rules. `--apply`
+  refuses such a patch: write it with `bubble export -o <file>`, review it, and apply it
+  with `git apply <file>` yourself.
+- A renamed file appears as a deletion and a new file. Symlinks are exported as links,
+  with their targets listed.
 
-**Mutually exclusive combinations** (each errors out):
+bubble refuses, and writes nothing, when the patch could touch a host file that was never
+copied in: a new file whose name, ignoring case, is a host file or folder that
+`.bubbleignore` hid, or two sandbox names that are the same file on the Mac. A new file
+the host already holds exactly as the patch adds it is fine, so you can export again after
+applying a patch by hand; if that file then changes on the host, `bubble run --sync` or
+`bubble reset` brings the sandbox back in line, and both discard unexported work. It also stops
+when files keep changing while it reads them; wait until the agent is idle. Single files
+over 256 MiB, or more than 1 GiB read in one export, are refused too.
+
+- `--apply` lands the changes in your host working tree in one step, keeps the index clean,
+  and **never commits**. It checks the whole patch first and changes nothing if it does not
+  apply. It stops before deleting a file git cannot bring back on the host (untracked, or
+  with changes that are not committed) and names those files; `--allow-delete` applies
+  anyway. After an apply, the next export starts from what was applied.
+- If `--apply` fails part way, bubble says per file whether the host holds the old or the
+  new version, and every export refuses until you settle it: finish by hand and run
+  `bubble export --pending=applied`, or undo it and run `bubble export --pending=dropped`.
+- `--dry-run` prints the diffstat, the new files and every note, and writes nothing.
+- `-o, --output PATH` writes the patch to `PATH` (`-` streams to stdout); `--stdout` is
+  `-o -`, with every `bubble:` line on stderr so stdout stays a clean patch.
+- `--merge` (a 3-way apply) is not available in this version yet.
+
+The patch file is written by bubble on the host with mode `0600` (the output directory is
+`0700`), and `--apply` applies exactly the bytes that were exported. VMs created by this
+version mount no bubble output directory. VMs created by older bubble versions still mount
+it writable, and `bubble shell` prints a warning when it finds one. Recreating the VM drops
+the mount, but **`bubble destroy` deletes the sandbox workspace and the default patch
+file**, so first land or save the work with `bubble export --apply` or
+`bubble export -o <file>` (outside the output directory), then run `bubble destroy` and
+`bubble shell`. For the shared VM, `bubble destroy --shared` deletes every bound project's
+sandbox workspace: export each project first.
+
+**Requirements:** `export` needs an existing sandbox and the record bubble keeps of what it
+copied in. A sandbox set up by bubble 0.3.x or older has no record, so export refuses
+there, and `bubble shell` warns about it. Export that work with the bubble version you
+used before, then run [`bubble reset`](#bubble-reset), which copies the project in again
+with a record and discards every sandbox change you have not exported.
+
+**Combinations that error out:**
 
 - `--dry-run` + `--apply`
-- `--apply` + `-o/--output` (apply is terminal)
-- `--apply` + `--stdout` (apply is terminal)
-- `--merge` without `--apply`
+- `--apply` + `-o/--output` or `--stdout`
+- `--allow-delete` without `--apply`
+- `--pending` with `--apply`, `--dry-run`, `-o` or `--stdout`
 - `-o/--output` + `--stdout`
 
 ### `bubble run`
@@ -503,18 +526,15 @@ In the sandbox this gives `~/bubble/app` (writable, where the shell starts),
 ### Exporting several repos
 
 With writable added repos, `bubble export` exports each writable repo, the main one
-included, on its own: in a separate container that mounts only that repo, relative to that
-repo's own host commit. It writes `<name>.patch` per repo to the output folder, with `/` in
-a name written as `+`, and lists every repo with what changed. Read-only repos are never
-exported.
+included, on its own, against that repo's own copy record. It writes `<name>.patch` per
+repo to the output folder, with `/` in a name written as `+`, and lists every repo with
+what changed. Read-only repos are never exported.
 
-- If any repo's host commit no longer fits, export names that repo and writes nothing.
-  `bubble export --repo <name>` exports one repo only.
+- `bubble export --repo <name>` exports one repo only.
 - `bubble export --apply` applies each patch to its repo's host folder, as stored in the
   repo list. It checks every patch first, and changes no host repo if any of them does
-  not apply. If a later step still fails, it says which repos were changed. With `--merge`
-  there is no check first, and each patch is applied in turn; the repo where it stops may
-  hold conflict markers.
+  not apply. If a later step still fails, it says which repos were changed and which were
+  not, and `--pending` settles the one that failed.
 - A full export removes the patches bubble wrote earlier for this workspace's repos, so
   the folder holds only this export's patches. `--repo` replaces only that repo's patch,
   and says when older patches of other repos are still there.

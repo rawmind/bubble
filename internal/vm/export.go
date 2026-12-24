@@ -2,7 +2,7 @@ package vm
 
 import (
 	"bytes"
-	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,28 +10,35 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"bubble/internal/config"
+	"bubble/internal/copyrecord"
 	"bubble/internal/readout"
 	"bubble/internal/subprocess"
 )
 
 var hostHEADPattern = regexp.MustCompile("^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 
-const headMismatchMarker = "bubble-export: HOST_HEAD_MISMATCH"
-
-const untrackedMarker = "bubble-export: UNTRACKED"
 const exportLabelKey = "bubble.export"
 const defaultOutputDirPerm = 0o700
 const patchFilePerm = 0o600
 const maxPatchBytes = 1 << 30
+const maxNamedPaths = 20
+
+const (
+	PendingApplied = "applied"
+	PendingDropped = "dropped"
+)
 
 type ExportOptions struct {
 	Apply       bool
 	DryRun      bool
 	Merge       bool
 	NoUntracked bool
+	AllowDelete bool
+	Pending     string
 	Output      string
 	Repo        string
 	InfoWriter  io.Writer
@@ -45,14 +52,40 @@ func validateHostHEAD(head string) error {
 }
 
 var runHostGitRevParse = func(projectDir string) ([]byte, error) {
-	return exec.Command("git", "-C", projectDir, "rev-parse", "HEAD").CombinedOutput()
+	cmd := exec.Command("git", "-C", projectDir, "rev-parse", "HEAD")
+	cmd.Env = copyrecord.HostGitEnv()
+	return cmd.CombinedOutput()
 }
 
 var runHostGitApply = func(projectDir string, patch []byte, args ...string) ([]byte, error) {
 	full := append([]string{"-C", projectDir, "apply"}, args...)
 	cmd := exec.Command("git", append(full, "-")...)
+	cmd.Env = copyrecord.HostGitEnv()
 	cmd.Stdin = bytes.NewReader(patch)
 	return cmd.CombinedOutput()
+}
+
+func hostApplyArgs(hostDir string, args ...string) ([]string, error) {
+	full := append([]string{"--whitespace=nowarn"}, args...)
+	out, err := copyrecord.HostGit(hostDir, nil, "rev-parse", "--show-prefix")
+	if err != nil {
+		if copyrecord.IsNotAGitRepo(err) {
+			return full, nil
+		}
+		return nil, fmt.Errorf("bubble: error: could not find where %s sits in its git repo: %w", readout.Inline(hostDir), err)
+	}
+	if prefix := strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "/"); prefix != "" {
+		full = append(full, "--directory="+prefix)
+	}
+	return full, nil
+}
+
+func applyOnHost(hostDir string, patch []byte, args ...string) ([]byte, error) {
+	full, err := hostApplyArgs(hostDir, args...)
+	if err != nil {
+		return nil, err
+	}
+	return runHostGitApply(hostDir, patch, full...)
 }
 
 func hostGitHEAD(projectDir string) (string, error) {
@@ -77,58 +110,6 @@ func checkHostGitAvailable() error {
 	return nil
 }
 
-func envFlag(enabled bool) string {
-	if enabled {
-		return "1"
-	}
-	return ""
-}
-
-func buildExportContainerArgs(vmWorkspacePath, mountPoint, hostHEAD, runUser, projectName, imageTag string, noUntracked, dryRun bool) []string {
-	script := "set -e\n" +
-		"if ! git merge-base --is-ancestor \"$HOST_HEAD\" HEAD; then\n" +
-		"  CONTAINER_HEAD=$(git rev-parse HEAD)\n" +
-		"  echo \"" + headMismatchMarker + ": container=$CONTAINER_HEAD host=$HOST_HEAD\" >&2\n" +
-		"  exit 17\n" +
-		"fi\n" +
-		"EXPORT_INDEX=$(mktemp \"$(git rev-parse --absolute-git-dir)/bubble-export-index.XXXXXX\")\n" +
-		"trap 'rm -f \"$EXPORT_INDEX\"' EXIT\n" +
-		"REAL_INDEX=$(git rev-parse --git-path index)\n" +
-		"if [ -f \"$REAL_INDEX\" ]; then cp \"$REAL_INDEX\" \"$EXPORT_INDEX\"; else rm -f \"$EXPORT_INDEX\"; fi\n" +
-		"if [ -z \"$NO_UNTRACKED\" ]; then\n" +
-		"  git ls-files -z --others --exclude-standard | GIT_INDEX_FILE=\"$EXPORT_INDEX\" xargs -0 -r git add -N\n" +
-		"fi\n" +
-		"if [ -n \"$DRY_RUN\" ]; then\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --stat \"$HOST_HEAD\" >&2\n" +
-		"else\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --binary \"$HOST_HEAD\"\n" +
-		"  GIT_INDEX_FILE=\"$EXPORT_INDEX\" git diff --no-ext-diff --no-textconv --no-renames --shortstat \"$HOST_HEAD\" >&2\n" +
-		"fi\n" +
-		"echo \"" + untrackedMarker + "\" >&2\n" +
-		"git ls-files --others --exclude-standard >&2\n"
-
-	return []string{
-		"sudo", "nerdctl", "run", "--rm",
-		"--runtime", sandboxRuntime,
-		"--security-opt=" + sandboxSecurityOpt,
-		"--user", runUser,
-		"--label", exportLabelKey + "=" + projectName,
-		"-e", "HOST_HEAD=" + hostHEAD,
-		"-e", "NO_UNTRACKED=" + envFlag(noUntracked),
-		"-e", "DRY_RUN=" + envFlag(dryRun),
-		"-e", "GIT_CONFIG_COUNT=2",
-		"-e", "GIT_CONFIG_KEY_0=core.fsmonitor",
-		"-e", "GIT_CONFIG_VALUE_0=false",
-		"-e", "GIT_CONFIG_KEY_1=core.hooksPath",
-		"-e", "GIT_CONFIG_VALUE_1=/dev/null",
-		"-e", "GIT_PAGER=cat",
-		"-v", vmWorkspacePath + ":" + mountPoint,
-		"-w", mountPoint,
-		imageTag,
-		"sh", "-c", script,
-	}
-}
-
 type cappedBuffer struct {
 	buf      bytes.Buffer
 	limit    int
@@ -143,21 +124,6 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return c.buf.Write(p)
 }
 
-var runExportContainer = func(name string, args ...string) ([]byte, []byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
-	defer cancel()
-	cmd := boundedCommand(ctx, "limactl", append([]string{"shell", name, "--"}, args...)...)
-	patch := &cappedBuffer{limit: maxPatchBytes}
-	var diag bytes.Buffer
-	cmd.Stdout = patch
-	cmd.Stderr = &diag
-	err := cmd.Run()
-	if patch.exceeded {
-		return nil, diag.Bytes(), fmt.Errorf("bubble: error: exported patch exceeds %d bytes; refusing to buffer it", maxPatchBytes)
-	}
-	return patch.buf.Bytes(), diag.Bytes(), explainTimeout(ctx, defaultSubprocessTimeout, err)
-}
-
 func writePatchFile(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".changes.patch-*")
 	if err != nil {
@@ -169,6 +135,11 @@ func writePatchFile(path string, data []byte) error {
 		os.Remove(tmpName)
 		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", path, err)
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", path, err)
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", path, err)
@@ -176,25 +147,6 @@ func writePatchFile(path string, data []byte) error {
 	if err := os.Rename(tmpName, path); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("bubble: error: failed to write patch to %s: %w", path, err)
-	}
-	return nil
-}
-
-func applyPatchToHost(projectDir string, patch []byte, merge bool) error {
-	if err := refuseCopiesAndRenames(patch); err != nil {
-		return fmt.Errorf("bubble: error: refusing to apply a patch that %v — host working tree left untouched", err)
-	}
-	if merge {
-		if out, err := runHostGitApply(projectDir, patch, "--3way"); err != nil {
-			return subprocess.WrapExitError("Failed to apply patch to host working tree", readout.Console(out), err)
-		}
-		return nil
-	}
-	if out, err := runHostGitApply(projectDir, patch, "--check"); err != nil {
-		return fmt.Errorf("bubble: error: cannot apply cleanly — host working tree left untouched: %s", readout.Field(strings.TrimSpace(string(out))))
-	}
-	if out, err := runHostGitApply(projectDir, patch); err != nil {
-		return subprocess.WrapExitError("Failed to apply patch to host working tree", readout.Console(out), err)
 	}
 	return nil
 }
@@ -248,20 +200,13 @@ type exportTarget struct {
 	added       bool
 	hostDir     string
 	defaultPath string
-	hostHEAD    string
 	vmPath      string
-	mountPoint  string
-}
-
-type exportResult struct {
-	target  exportTarget
-	patch   []byte
-	summary string
+	recordDir   string
 }
 
 func exportTargets(cfg config.Config, projectDir, only string) ([]exportTarget, bool, error) {
 	multi := len(cfg.WritableRepos()) > 1
-	main := exportTarget{name: cfg.MainRepo, hostDir: projectDir, defaultPath: cfg.PatchFilePath()}
+	main := exportTarget{name: cfg.MainRepo, hostDir: projectDir, defaultPath: cfg.PatchFilePath(), recordDir: copyRecordDir(cfg, copyRecordKey(""))}
 	if multi {
 		main.defaultPath = cfg.RepoPatchFilePath(cfg.MainRepo)
 	}
@@ -281,7 +226,7 @@ func exportTargets(cfg config.Config, projectDir, only string) ([]exportTarget, 
 			}
 			continue
 		}
-		targets = append(targets, exportTarget{name: repo.Name, added: true, hostDir: repo.Path, defaultPath: cfg.RepoPatchFilePath(repo.Name)})
+		targets = append(targets, exportTarget{name: repo.Name, added: true, hostDir: repo.Path, defaultPath: cfg.RepoPatchFilePath(repo.Name), recordDir: copyRecordDir(cfg, copyRecordKey(repo.Name))})
 	}
 	if !found {
 		return nil, multi, fmt.Errorf("bubble: error: no repo named %q in this workspace — `bubble repo ls` lists them", only)
@@ -289,9 +234,45 @@ func exportTargets(cfg config.Config, projectDir, only string) ([]exportTarget, 
 	return targets, multi, nil
 }
 
-func ExportChanges(vmName string, cfg config.Config, projectDir string, opts ExportOptions) error {
+func resolveTargetPaths(vmName string, cfg config.Config, targets []exportTarget) error {
+	guestHome, err := resolveGuestHome(vmName)
+	if err != nil {
+		return err
+	}
+	for i := range targets {
+		if targets[i].added {
+			targets[i].vmPath, _ = addedRepoPaths(guestHome, vmName, cfg, targets[i].name)
+		} else {
+			targets[i].vmPath = guestHome + "/" + workspaceRelPathFor(vmName, cfg)
+		}
+	}
+	return nil
+}
+
+func validateExportOptions(opts ExportOptions) error {
 	if opts.Merge && !opts.Apply {
 		return fmt.Errorf("bubble: error: --merge is only valid together with --apply")
+	}
+	if opts.Merge {
+		return fmt.Errorf("bubble: error: --merge is not available in this version of bubble yet. Use --apply, or write the patch with -o and apply it with `git apply --3way` yourself")
+	}
+	if opts.AllowDelete && !opts.Apply {
+		return fmt.Errorf("bubble: error: --allow-delete is only valid together with --apply")
+	}
+	switch opts.Pending {
+	case "", PendingApplied, PendingDropped:
+	default:
+		return fmt.Errorf("bubble: error: --pending takes %q or %q", PendingApplied, PendingDropped)
+	}
+	if opts.Pending != "" && (opts.Apply || opts.DryRun || opts.Output != "") {
+		return fmt.Errorf("bubble: error: --pending only settles the last apply; it cannot be combined with --apply, --dry-run, -o or --stdout")
+	}
+	return nil
+}
+
+func ExportChanges(vmName string, cfg config.Config, projectDir string, opts ExportOptions) error {
+	if err := validateExportOptions(opts); err != nil {
+		return err
 	}
 
 	infoW := opts.InfoWriter
@@ -306,6 +287,11 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	if err != nil {
 		return err
 	}
+	if opts.Pending != "" {
+		return withWorkspaceLock(cfg, func(workspaceLock) error {
+			return settlePending(targets, multi, opts.Pending, infoW)
+		})
+	}
 	if len(targets) == 1 && opts.Output != "" && opts.Output != "-" && isDefaultPatchPath(targets[0].defaultPath, opts.Output) {
 		opts.Output = ""
 	}
@@ -316,95 +302,69 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 	if err := checkHostGitAvailable(); err != nil {
 		return err
 	}
-
 	if err := ensureExistingVM(vmName, cfg); err != nil {
 		return err
 	}
-
 	if err := ensureShellImage(vmName, cfg); err != nil {
 		return err
 	}
-
-	for i := range targets {
-		head, err := hostGitHEAD(targets[i].hostDir)
-		if err != nil {
-			if multi {
-				return fmt.Errorf("repo %s: %w", targets[i].name, err)
-			}
-			return err
-		}
-		targets[i].hostHEAD = head
-	}
-
-	guestHome, err := resolveGuestHome(vmName)
-	if err != nil {
+	if err := resolveTargetPaths(vmName, cfg, targets); err != nil {
 		return err
 	}
-	for i := range targets {
-		if targets[i].added {
-			targets[i].vmPath, _ = addedRepoPaths(guestHome, vmName, cfg, targets[i].name)
-			targets[i].mountPoint = workspaceMountPoint(cfg, targets[i].name)
-		} else {
-			targets[i].vmPath = guestHome + "/" + workspaceRelPathFor(vmName, cfg)
-			targets[i].mountPoint = exportMountPoint(cfg)
-		}
-	}
 
-	var results []exportResult
-	err = withWorkspaceLock(cfg, func(workspaceLock) error {
+	return withWorkspaceLock(cfg, func(lock workspaceLock) error {
 		if err := refuseUnfinishedExportTargets(vmName, cfg, targets); err != nil {
 			return err
 		}
+		var results []*builtExport
+		defer func() {
+			for _, r := range results {
+				r.close()
+			}
+		}()
 		for _, t := range targets {
-			result, err := exportOne(vmName, cfg, t, opts, multi)
+			r, err := buildExportRetrying(lock, vmName, cfg, t, opts.NoUntracked, multi)
 			if err != nil {
+				if multi {
+					return fmt.Errorf("repo %s: %w", t.name, err)
+				}
 				return err
 			}
-			results = append(results, result)
+			results = append(results, r)
 		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-
-	if opts.DryRun {
-		if len(results) == 1 && !multi {
-			if results[0].summary != "" {
-				fmt.Fprintln(infoW, results[0].summary)
+		for _, r := range results {
+			r.printNotes(os.Stderr, multi)
+		}
+		if opts.DryRun {
+			printDryRun(infoW, results, multi)
+			return nil
+		}
+		if opts.Apply {
+			return applyExports(cfg, results, opts, infoW, multi)
+		}
+		for _, r := range results {
+			printUnrecoverable(os.Stderr, r, multi, false)
+		}
+		if len(results) == 1 {
+			if err := writeSingleExport(cfg, results[0], opts, infoW, multi); err != nil {
+				return err
+			}
+			if opts.Repo == "" {
+				written := []string{}
+				if opts.Output == "" || opts.Output == "-" {
+					written = append(written, results[0].target.defaultPath)
+				}
+				if opts.Output != "" && opts.Output != "-" {
+					written = append(written, opts.Output)
+				}
+				removeStalePatches(cfg, written)
+			} else {
+				noteOtherPatches(cfg, results[0].target.defaultPath, infoW)
 			}
 			return nil
 		}
-		for _, r := range results {
-			fmt.Fprintf(infoW, "bubble: info: repo %s:\n", r.target.name)
-			if r.summary == "" {
-				fmt.Fprintln(infoW, "  no changes")
-				continue
-			}
-			fmt.Fprintln(infoW, r.summary)
-		}
-		return nil
-	}
-
-	if len(results) == 1 {
-		if err := writeSingleExport(cfg, results[0], opts, infoW, multi); err != nil {
-			return err
-		}
-		if opts.Repo == "" {
-			written := []string{}
-			if opts.Output == "" || opts.Output == "-" || opts.Apply {
-				written = append(written, results[0].target.defaultPath)
-			}
-			if opts.Output != "" && opts.Output != "-" {
-				written = append(written, opts.Output)
-			}
-			removeStalePatches(cfg, written)
-		} else {
-			noteOtherPatches(cfg, results[0].target.defaultPath, infoW)
-		}
-		return nil
-	}
-	return writeMultiExport(cfg, results, opts, infoW)
+		return writeMultiExport(cfg, results, infoW)
+	})
 }
 
 func refuseUnfinishedExportTargets(vmName string, cfg config.Config, targets []exportTarget) error {
@@ -439,82 +399,153 @@ func refuseUnfinishedExportTargets(vmName string, cfg config.Config, targets []e
 	return nil
 }
 
-func exportOne(vmName string, cfg config.Config, t exportTarget, opts ExportOptions, multi bool) (exportResult, error) {
-	patch, out, err := runExportContainer(vmName, buildExportContainerArgs(t.vmPath, t.mountPoint, t.hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), opts.NoUntracked, opts.DryRun)...)
-	out = readout.Console(out)
-	if err != nil {
-		if strings.HasPrefix(err.Error(), "bubble: error:") {
-			return exportResult{}, err
-		}
-		if strings.Contains(string(out), headMismatchMarker) {
-			if !multi {
-				return exportResult{}, fmt.Errorf(
-					"bubble: error: sandbox HEAD has diverged from host HEAD (%s) — either the host has moved on since this sandbox was populated, or the sandbox's own history was rewritten in place by a rebase or an amend. Check out the matching commit on the host before retrying, or run `bubble reset` to re-import the host project onto the host's current HEAD (WARNING: reset discards everything in the sandbox workspace that is not in the host project, including commits and changes made only inside the sandbox — export what you can first if unsure): %s",
-					t.hostHEAD, strings.TrimSpace(string(out)),
-				)
-			}
-			reset := "run `bubble reset --repo " + t.name + "` to copy it in again (WARNING: that discards its changes made only inside the sandbox)"
-			if !t.added {
-				reset = "run `bubble reset` to copy it in again (WARNING: that copies every repo in again and discards the unexported changes in all of them, so export the other repos first)"
-			}
-			return exportResult{}, fmt.Errorf(
-				"bubble: error: repo %s: its sandbox HEAD has diverged from its host HEAD (%s) in %s — either that host repo has moved on since it was copied in, or the sandbox's own history was rewritten by a rebase or an amend. Nothing was written. Check out the matching commit in that host repo and retry, export the other repos with `bubble export --repo <name>`, or %s: %s",
-				t.name, t.hostHEAD, readout.Inline(t.hostDir), reset, strings.TrimSpace(string(out)),
-			)
-		}
-		context := "Failed to export changes"
-		if multi {
-			context = "Failed to export changes of repo " + t.name
-		}
-		return exportResult{}, subprocess.WrapExitError(context, out, err)
+func repoFlag(t exportTarget, multi bool) string {
+	if multi {
+		return " --repo " + t.name
 	}
-
-	statSegment, untrackedSegment := parseExportSummary(string(out))
-	var untracked []string
-	for _, line := range strings.Split(strings.TrimSpace(untrackedSegment), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			untracked = append(untracked, line)
-		}
-	}
-	if err := refuseCopiesAndRenames(patch); err != nil {
-		of := ""
-		if multi {
-			of = " of repo " + t.name
-		}
-		return exportResult{}, fmt.Errorf("bubble: error: the patch%s from the sandbox %v, which an export never does — git apply would read that file from the host, so nothing was written", of, err)
-	}
-	if opts.NoUntracked && len(untracked) > 0 {
-		where := ""
-		if multi {
-			where = " of repo " + t.name
-		}
-		fmt.Fprintf(os.Stderr, "bubble: warning: %d untracked file(s)%s were not included in the exported patch (never staged with git add): %s\n",
-			len(untracked), where, strings.Join(untracked, ", "))
-	}
-	summary := strings.TrimSpace(statSegment)
-	if !opts.DryRun && summary != "" {
-		summary = readout.Inline(lastLine(summary))
-	}
-	return exportResult{target: t, patch: patch, summary: summary}, nil
+	return ""
 }
 
-var patchCopySources = [][]byte{[]byte("copy from "), []byte("rename from ")}
+func noRecordError(t exportTarget) error {
+	reset := "`bubble reset`"
+	if t.added {
+		reset = "`bubble reset --repo " + t.name + "`"
+	}
+	return fmt.Errorf("bubble: error: bubble has no record of what was copied into this sandbox, so it cannot tell the agent's changes from yours. %s copies the project in again and writes that record, but it discards every change in the sandbox that is not on the host. If the sandbox holds work you want, export it first with the bubble version that copied it in", reset)
+}
 
-func refuseCopiesAndRenames(patch []byte) error {
-	for _, line := range bytes.Split(patch, []byte("\n")) {
-		for _, prefix := range patchCopySources {
-			if bytes.HasPrefix(line, prefix) {
-				return fmt.Errorf("names a file to copy or rename (%s)", readout.Inline(string(line)))
-			}
+func pendingError(t exportTarget, multi bool, m *copyrecord.Marker) error {
+	flag := repoFlag(t, multi)
+	return fmt.Errorf("bubble: error: the last apply of %s did not finish. The patch is %s. Either finish it by hand (or check it is fully applied) and run `bubble export%s --pending=applied`, or undo it with `git apply -R %s` where it applies, then run `bubble export%s --pending=dropped`",
+		readout.Inline(t.hostDir), readout.Inline(m.Patch), flag, readout.Inline(m.Patch), flag)
+}
+
+func settlePending(targets []exportTarget, multi bool, mode string, w io.Writer) error {
+	for _, t := range targets {
+		rec, err := copyrecord.Open(t.recordDir)
+		if errors.Is(err, copyrecord.ErrNoRecord) {
+			fmt.Fprintf(w, "bubble: info: %s has no copy record, so nothing is pending\n", readout.Inline(t.hostDir))
+			continue
 		}
+		if err != nil {
+			return err
+		}
+		m, err := rec.ReadMarker()
+		if err != nil {
+			return err
+		}
+		if m != nil && m.Tree == rec.Tree {
+			if err := rec.RemoveMarker(); err != nil {
+				return err
+			}
+			fmt.Fprintf(w, "bubble: info: the last apply of %s had finished and was recorded; nothing was pending\n", readout.Inline(t.hostDir))
+			continue
+		}
+		if m == nil {
+			fmt.Fprintf(w, "bubble: info: no unfinished apply for %s\n", readout.Inline(t.hostDir))
+			continue
+		}
+		if mode == PendingApplied {
+			ws, err := rec.Workspace()
+			if err != nil {
+				return err
+			}
+			_, cerr := ws.Git(nil, "cat-file", "-e", m.Tree+"^{tree}")
+			ws.Close()
+			if cerr != nil {
+				return fmt.Errorf("bubble: error: the copy record of %s lacks the tree of the unfinished apply, so bubble cannot mark it applied; `bubble export%s --pending=dropped` keeps the record as it was", readout.Inline(t.hostDir), repoFlag(t, multi))
+			}
+			if err := rec.Advance(m.Tree); err != nil {
+				return err
+			}
+			if err := rec.RemoveMarker(); err != nil {
+				return err
+			}
+			fmt.Fprintf(w, "bubble: info: %s: the last apply is marked as applied; the next export starts from it\n", readout.Inline(t.hostDir))
+			continue
+		}
+		rec.DropPendingListing()
+		if err := rec.RemoveMarker(); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "bubble: info: %s: the last apply is marked as dropped; the next export starts from the copy as it was\n", readout.Inline(t.hostDir))
 	}
 	return nil
 }
 
-func writeSingleExport(cfg config.Config, r exportResult, opts ExportOptions, infoW io.Writer, multi bool) error {
+func buildExportRetrying(lock workspaceLock, vmName string, cfg config.Config, t exportTarget, noUntracked, multi bool) (*builtExport, error) {
+	for attempt := 0; ; attempt++ {
+		r, err := buildExport(lock, vmName, cfg, t, noUntracked, multi)
+		if err == nil {
+			return r, nil
+		}
+		if !errors.Is(err, errTreeMoved) {
+			return nil, err
+		}
+		if attempt == 1 {
+			return nil, fmt.Errorf("bubble: error: the files in the sandbox kept changing while bubble read them, twice in a row, so nothing was written. Wait until the agent is idle, then export again")
+		}
+		slog.Debug("the sandbox changed during the export; reading it again", "repo", t.name)
+	}
+}
+
+func printDryRun(w io.Writer, results []*builtExport, multi bool) {
+	for _, r := range results {
+		if multi {
+			fmt.Fprintf(w, "bubble: info: repo %s:\n", r.target.name)
+		}
+		if len(r.patch) == 0 {
+			fmt.Fprintln(w, "  no changes")
+			continue
+		}
+		fmt.Fprintln(w, readout.Field(r.stat))
+		if len(r.added) > 0 {
+			fmt.Fprintf(w, "bubble: info: new files: %s\n", quoteNames(r.added))
+		}
+		printUnrecoverable(w, r, multi, false)
+	}
+}
+
+func quoteNames(names []string) string {
+	shown := names
+	more := ""
+	if len(shown) > maxNamedPaths {
+		more = fmt.Sprintf(" and %d more", len(shown)-maxNamedPaths)
+		shown = shown[:maxNamedPaths]
+	}
+	quoted := make([]string, len(shown))
+	for i, n := range shown {
+		quoted[i] = strconv.Quote(n)
+	}
+	return strings.Join(quoted, ", ") + more
+}
+
+func printUnrecoverable(w io.Writer, r *builtExport, multi, refusing bool) {
+	if len(r.unrecoverable) == 0 {
+		return
+	}
+	of := ""
+	if multi {
+		of = " of repo " + r.target.name
+	}
+	verb := "warning: the patch" + of + " deletes"
+	if refusing {
+		verb = "error: the patch" + of + " would delete"
+	}
+	fmt.Fprintf(w, "bubble: %s files that git cannot bring back on the host:\n", verb)
+	for i, u := range r.unrecoverable {
+		if i == maxNamedPaths {
+			fmt.Fprintf(w, "  and %d more\n", len(r.unrecoverable)-maxNamedPaths)
+			break
+		}
+		fmt.Fprintf(w, "  %s (%s)\n", strconv.Quote(u.Name), u.State)
+	}
+}
+
+func writeSingleExport(cfg config.Config, r *builtExport, opts ExportOptions, infoW io.Writer, multi bool) error {
 	defaultPath := r.target.defaultPath
 	patch := r.patch
-	if opts.Output == "" || opts.Output == "-" || opts.Apply {
+	if opts.Output == "" || opts.Output == "-" {
 		if err := ensureExportOutputDir(cfg); err != nil {
 			return err
 		}
@@ -527,20 +558,6 @@ func writeSingleExport(cfg config.Config, r exportResult, opts ExportOptions, in
 	if multi {
 		of = " of repo " + r.target.name
 	}
-
-	if opts.Apply {
-		if empty {
-			fmt.Fprintf(infoW, "bubble: info: no changes%s found to export — nothing was applied\n", of)
-			return nil
-		}
-		if err := applyPatchToHost(r.target.hostDir, patch, opts.Merge); err != nil {
-			return err
-		}
-		fmt.Fprintf(infoW, "bubble: info: changes%s applied to the host working tree (unstaged, not committed)\n", of)
-		printExportSummary(infoW, r.summary)
-		return nil
-	}
-
 	switch opts.Output {
 	case "-":
 		if _, writeErr := os.Stdout.Write(patch); writeErr != nil {
@@ -567,11 +584,11 @@ func writeSingleExport(cfg config.Config, r exportResult, opts ExportOptions, in
 			fmt.Fprintf(infoW, "bubble: info: changes%s exported to %s\n", of, opts.Output)
 		}
 	}
-	printExportSummary(infoW, r.summary)
+	printExportSummary(infoW, r.summary())
 	return nil
 }
 
-func writeMultiExport(cfg config.Config, results []exportResult, opts ExportOptions, infoW io.Writer) error {
+func writeMultiExport(cfg config.Config, results []*builtExport, infoW io.Writer) error {
 	if err := ensureExportOutputDir(cfg); err != nil {
 		return err
 	}
@@ -583,36 +600,14 @@ func writeMultiExport(cfg config.Config, results []exportResult, opts ExportOpti
 		written = append(written, r.target.defaultPath)
 	}
 	removeStalePatches(cfg, written)
-
-	if opts.Apply {
-		if err := applyPatchesToHost(results, opts.Merge); err != nil {
-			return err
-		}
-		if !anyPatch(results) {
-			fmt.Fprintf(infoW, "bubble: info: no changes found to export — nothing was applied; the empty patches are in %s\n", cfg.OutputDir())
-			printMultiSummary(infoW, cfg, results)
-			return nil
-		}
-		fmt.Fprintf(infoW, "bubble: info: changes applied to the host working trees (unstaged, not committed); the patches are also in %s\n", cfg.OutputDir())
-	} else {
-		fmt.Fprintf(infoW, "bubble: info: one patch per writable repo exported to %s\n", cfg.OutputDir())
-	}
+	fmt.Fprintf(infoW, "bubble: info: one patch per writable repo exported to %s\n", cfg.OutputDir())
 	printMultiSummary(infoW, cfg, results)
 	return nil
 }
 
-func anyPatch(results []exportResult) bool {
+func printMultiSummary(w io.Writer, cfg config.Config, results []*builtExport) {
 	for _, r := range results {
-		if len(r.patch) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func printMultiSummary(w io.Writer, cfg config.Config, results []exportResult) {
-	for _, r := range results {
-		summary := r.summary
+		summary := r.summary()
 		if len(r.patch) == 0 {
 			summary = "no changes"
 		}
@@ -623,50 +618,6 @@ func printMultiSummary(w io.Writer, cfg config.Config, results []exportResult) {
 			fmt.Fprintf(w, "bubble: info:   %s: read-only, not exported\n", repo.Name)
 		}
 	}
-}
-
-func applyPatchesToHost(results []exportResult, merge bool) error {
-	var pending []exportResult
-	for _, r := range results {
-		if err := refuseCopiesAndRenames(r.patch); err != nil {
-			return fmt.Errorf("bubble: error: refusing to apply the patch of repo %s, which %v — no host repo was changed", r.target.name, err)
-		}
-		if len(r.patch) > 0 {
-			pending = append(pending, r)
-		}
-	}
-	if !merge {
-		var refusals []string
-		for _, r := range pending {
-			if out, err := runHostGitApply(r.target.hostDir, r.patch, "--check"); err != nil {
-				refusals = append(refusals, fmt.Sprintf("repo %s: %s", r.target.name, readout.Field(strings.TrimSpace(string(out)))))
-			}
-		}
-		if len(refusals) > 0 {
-			return fmt.Errorf("bubble: error: cannot apply cleanly — no host repo was changed:\n%s", strings.Join(refusals, "\n"))
-		}
-	}
-	var applied []string
-	for i, r := range pending {
-		args := []string{}
-		if merge {
-			args = append(args, "--3way")
-		}
-		if out, err := runHostGitApply(r.target.hostDir, r.patch, args...); err != nil {
-			var rest []string
-			for _, left := range pending[i+1:] {
-				rest = append(rest, left.target.name)
-			}
-			failed := "it was not changed"
-			if merge {
-				failed = "it may now hold conflict markers or partly applied changes"
-			}
-			return fmt.Errorf("bubble: error: applying the patch of repo %s to %s failed, and %s: %s\nbubble: changed on the host before it: %s; not applied: %s. Each patch is also in the export folder, to apply by hand",
-				r.target.name, readout.Inline(r.target.hostDir), failed, readout.Field(strings.TrimSpace(string(out))), listOrNone(applied), listOrNone(rest))
-		}
-		applied = append(applied, r.target.name)
-	}
-	return nil
 }
 
 func listOrNone(names []string) string {
@@ -764,23 +715,9 @@ func writePatchToOutput(defaultPath, destPath string, data []byte) error {
 	return nil
 }
 
-func parseExportSummary(raw string) (statSegment, untrackedSegment string) {
-	if idx := strings.Index(raw, untrackedMarker); idx >= 0 {
-		return raw[:idx], raw[idx+len(untrackedMarker):]
-	}
-	return "", raw
-}
-
 func printExportSummary(w io.Writer, shortstat string) {
 	if shortstat == "" {
 		return
 	}
 	fmt.Fprintf(w, "bubble: info: %s\n", shortstat)
-}
-
-func exportMountPoint(cfg config.Config) string {
-	if config.ValidRepoName(cfg.MainRepo) == nil {
-		return workspaceMountPoint(cfg, cfg.MainRepo)
-	}
-	return "/home/" + cfg.ContainerdUser + "/bubble"
 }

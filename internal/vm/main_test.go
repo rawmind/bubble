@@ -1,16 +1,30 @@
 package vm
 
 import (
+	"io"
 	"os"
+	"sync/atomic"
 	"testing"
 
+	"bubble/internal/config"
 	"bubble/internal/copyrecord"
 )
 
 var defaultRecordedCopy = recordedCopy
 
+var defaultSaveCopyListing = saveCopyListing
+
 func TestMain(m *testing.M) {
 	defaultRecordedCopy = recordedCopy
+	defaultSaveCopyListing = saveCopyListing
 	recordedCopy = func(_ copyrecord.Job, push func() ([]string, error)) error { _, err := push(); return err }
+	saveCopyListing = func(workspaceLock, string, config.Config, string, string) {}
+	warnMissingCopyRecords = func(io.Writer, config.Config) {}
 	os.Exit(m.Run())
+}
+
+func lockFor(cfg config.Config) workspaceLock {
+	held := new(atomic.Bool)
+	held.Store(true)
+	return workspaceLock{sandboxDir: cfg.SandboxDir, held: held}
 }

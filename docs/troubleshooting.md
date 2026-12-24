@@ -69,38 +69,82 @@ xattr -d com.apple.quarantine ./bin/bubble
 > binary. Only run it on a binary you built yourself from this source tree. A bubble
 > installed with Homebrew is built on your Mac and is not quarantined.
 
-## `bubble export` refuses: sandbox HEAD has diverged from host HEAD
-
-`bubble export` compares the sandbox's git `HEAD` against your host's
-`git rev-parse HEAD`. If the host has moved on since the sandbox was populated (you
-committed, rebased, or checked out a different commit on the host after entering the
-sandbox), export refuses rather than produce a patch against the wrong base. The exact
-message (`internal/vm/export.go`) is:
+## `bubble export` refuses: no record of what was copied
 
 ```
-bubble: error: sandbox HEAD has diverged from host HEAD (<host-head>) — either the host has
-moved on since this sandbox was populated, or the sandbox's own history was rewritten in
-place by a rebase or an amend. Check out the matching commit on the host before retrying,
-or run `bubble reset` to re-import the host project onto the host's current HEAD (WARNING: reset discards
-everything in the sandbox workspace that is not in the host project, including commits and
-changes made only inside the sandbox — export what you can first if unsure): ...
+bubble: error: bubble has no record of what was copied into this sandbox, so it cannot tell
+the agent's changes from yours ...
 ```
 
-**What it means:** your host's current commit no longer matches the commit the sandbox
-was built against, so the diff bubble would compute is not meaningful.
+**What it means:** the sandbox was set up by bubble 0.3.x or older, which kept no copy
+record, or the record was removed. bubble never rebuilds a record from the host as it is
+now, because that would mix your host changes into the agent's.
 
-**Fix — two options, as the message states:**
+**Fix:** if the sandbox holds work you want, export it with the bubble version you used
+before and apply or keep the patch. Then run `bubble reset`, which copies the project in
+again with a record (`bubble reset --repo <name>` for a writable added repo). **Reset
+discards every sandbox change you have not exported.**
 
-1. **Check out the matching commit on the host**, then retry `bubble export`; or
-2. **Run `bubble reset`** to re-import the host project.
+Related guard: `export` also needs an existing sandbox. If none exists yet, it tells you to
+run `bubble shell` first.
 
-> **Warning (from the message itself):** `bubble reset` **discards any
-> commits or changes made only inside the sandbox.** If you might have unexported work
-> in the sandbox, export what you can *first* (option 1 above, or export against the
-> old base) before you reset.
+## `bubble export` refuses: the last apply did not finish
 
-Related guard: `export` also requires an existing sandbox — if none exists yet, it tells
-you to run `bubble shell` first.
+An `--apply` that failed part way, or was cut short, leaves a marker. Every export refuses
+until you settle it, because bubble cannot know which files on the host hold the new
+version. The failure message lists, per file, whether the host holds the old or the new
+version.
+
+**Fix:** finish the apply by hand (the patch path is in the message) and run
+`bubble export --pending=applied`, or undo what it changed (`git apply -R <patch>` where it
+applies) and run `bubble export --pending=dropped`. With several repos, add
+`--repo <name>`. A `bubble reset` also clears the marker, and says where the patch was.
+
+## `bubble export --apply` stops: files git cannot bring back
+
+```
+bubble: error: nothing was applied, because the patch deletes files that git cannot bring
+back on the host ...
+```
+
+The patch deletes files that are untracked on the host, or that have changes you have not
+committed, so git could not restore them. Each one is named with its state.
+
+**Fix:** write the patch with `bubble export -o <file>` and review it, commit or move the
+files you want to keep, or run `bubble export --apply --allow-delete` to apply anyway.
+
+## `bubble export` stops: files kept changing
+
+bubble reads the sandbox while the agent may still be writing. If the files it lists change
+before it has read them, it reads everything once more; if they change again, it stops
+and writes nothing. Wait until the agent is idle, then export again.
+
+## `bubble export` refuses: the patch cannot be applied safely
+
+The patch would add a file where the host has a file or folder that was never copied in.
+The message names the path. There are three causes, with different fixes:
+
+- **You applied an earlier patch by hand, then the file changed on the host, or the agent
+  added more files to a folder that patch created.** A new file that the host holds exactly
+  as the patch adds it is fine, and export goes on. One that differs, or a new file in a
+  folder the copy never took, is refused. So is a file of that name you made on the host
+  yourself. Bring the two in line with `bubble run --sync` or `bubble reset`. **Both copy
+  the host in again and discard every sandbox change that is not on the host**, so first
+  make sure the host has everything you want from the sandbox. `bubble export --apply`
+  avoids this: after it, the next export starts from what was applied.
+- **The name is one `.bubbleignore` hides, or differs from a host file only in letter
+  case.** Rename or remove it in the sandbox, then export again.
+- **The sandbox holds two names that are the same file on the Mac** (`README.md` and
+  `readme.md`). Rename or remove one of them in the sandbox, then export again.
+
+## `bubble export --apply` refuses: the patch changes `.bubbleignore`
+
+`.bubbleignore` decides which host files are copied into the sandbox. A patch from the
+sandbox that adds, changes or deletes it could uncover files you hid, on the next copy.
+Every export warns about such a patch, and `--apply` does not apply it.
+
+**Fix:** write the patch with `bubble export -o <file>`, read what it does to
+`.bubbleignore`, and apply it yourself with `git apply <file>`.
 
 ## `bubble compose up` refuses: the compose file differs
 

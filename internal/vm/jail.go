@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -351,6 +352,7 @@ func runJail(lock workspaceLock, j jailSpec, stdin []byte, script string, consum
 	}
 	var parseErr *listingError
 	if errors.As(err, &parseErr) {
+		slog.Debug("reading the sandbox copy failed", "err", err, "stderr", string(stderr))
 		return err
 	}
 	detail := strings.TrimSpace(readout.Inline(string(stderr)))

@@ -1342,7 +1342,7 @@ func TestRecordedCopyClearsFilesOfOlderRecordLayouts(t *testing.T) {
 	for _, f := range []string{"visible.3.z", "nested.3.z", "ctime.3.z", "stat.2.z"} {
 		require.NoFileExists(t, filepath.Join(h.dir("main"), f))
 	}
-	require.Equal(t, 2, h.meta("main").Version)
+	require.Equal(t, copyRecordVersion, h.meta("main").Version)
 }
 
 func TestRecordedCopyWithoutANoticeWriterStillRetries(t *testing.T) {

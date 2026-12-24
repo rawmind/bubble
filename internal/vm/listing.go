@@ -163,9 +163,6 @@ func parseListRecord(rec []byte) (listEntry, error) {
 	if err := validateExportName(check); err != nil {
 		return listEntry{}, err
 	}
-	if e.kind == 'l' && isGitSpecialLinkName(lastPart(e.name)) {
-		return listEntry{}, listingFail("the sandbox has a symlink named like a git control file (.gitmodules, .gitattributes, .gitignore, .mailmap), which bubble does not export as a link: %q", e.name)
-	}
 	return e, nil
 }
 

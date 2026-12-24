@@ -220,57 +220,6 @@ func checkRepoModeChanges(vmName string, cfg config.Config, recopy bool) error {
 	return nil
 }
 
-var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo config.Repo, refusal, remedy string) error {
-	only := cfg
-	only.AddedRepos = []config.Repo{repo}
-	states, err := probeAddedRepos(vmName, only)
-	if err != nil {
-		return err
-	}
-	if addedRepoNeedsCopy(repo, states[repo.Name]) {
-		return nil
-	}
-	hostHEAD, err := hostGitHEAD(repo.Path)
-	if err != nil {
-		return fmt.Errorf("%s: could not read the host commit of %s to compare: %v — %s", refusal, readout.Inline(repo.Path), err, remedy)
-	}
-	guestHome, err := resolveGuestHome(vmName)
-	if err != nil {
-		return err
-	}
-	dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
-	var patch, out []byte
-	err = withWorkspaceLock(cfg, func(workspaceLock) error {
-		var runErr error
-		patch, out, runErr = runExportContainer(vmName, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, false)...)
-		return runErr
-	})
-	if err != nil {
-		if strings.Contains(string(out), headMismatchMarker) {
-			return fmt.Errorf("%s: its history no longer contains the host commit %.12s — %s", refusal, hostHEAD, remedy)
-		}
-		detail := strings.TrimSpace(string(out))
-		if detail == "" {
-			detail = err.Error()
-		}
-		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(detail)), remedy)
-	}
-	if len(patch) == 0 {
-		return nil
-	}
-	if refuseCopiesAndRenames(patch) == nil {
-		if _, err := runHostGitApply(repo.Path, patch, "--reverse", "--check"); err == nil {
-			return nil
-		}
-	}
-	stat, _ := parseExportSummary(string(readout.Console(out)))
-	summary := strings.TrimSpace(stat)
-	if summary == "" {
-		summary = "untracked files"
-	}
-	return fmt.Errorf("%s (%s) — %s", refusal, readout.Inline(lastLine(summary)), remedy)
-}
-
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
@@ -492,12 +441,12 @@ func noteMovedRepoCommit(w io.Writer, repo config.Repo, state addedRepoState) {
 }
 
 func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
-	return withWorkspaceLock(cfg, func(workspaceLock) error {
-		return copyAddedRepoLocked(vmName, cfg, repo)
+	return withWorkspaceLock(cfg, func(lock workspaceLock) error {
+		return copyAddedRepoLocked(lock, vmName, cfg, repo)
 	})
 }
 
-func copyAddedRepoLocked(vmName string, cfg config.Config, repo config.Repo) error {
+func copyAddedRepoLocked(lock workspaceLock, vmName string, cfg config.Config, repo config.Repo) error {
 	if _, err := readBubbleIgnore(repo.Path); err != nil {
 		return err
 	}
@@ -520,7 +469,7 @@ func copyAddedRepoLocked(vmName string, cfg config.Config, repo config.Repo) err
 	}
 	fmt.Fprintf(workspaceNoticeWriter, "bubble: copying repo %s into the sandbox (%s)...\n", repo.Name, repo.Mode())
 	hostHEAD, headErr := hostGitHEAD(repo.Path)
-	if err := syncDir(vmName, cfg, repo.Path, dest, copyRecordKey(repo.Name)); err != nil {
+	if err := syncDir(lock, vmName, cfg, repo.Path, dest, copyRecordKey(repo.Name)); err != nil {
 		return err
 	}
 	finish := "printf '%s\\n' " + shellSingleQuote(repo.Path) + " > " + shellSingleQuote(marker+repoMarkerSource) +
