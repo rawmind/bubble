@@ -25,6 +25,9 @@ have not exported. `bubble shell` warns on a sandbox that still needs this.
   the agent committed in the sandbox is left out too.
 - The first copy of a repo takes a little longer and keeps a record on the host, in
   `~/.config/bubble/sandboxes/<name>/base/`.
+- A new VM's disk can grow to at most 20 GiB for the shared VM (was 60) and 10 GiB for a
+  project VM (was 20). An existing VM keeps its size. If a VM runs out of space, run
+  `limactl stop <vm>`, then `limactl edit <vm> --disk <GiB>`; a disk can grow but not shrink.
 
 ### Added
 
