@@ -6,6 +6,12 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A new VM's disk can grow to at most 20 GiB for the shared VM (was 60) and 10 GiB for a
+  project VM (was 20). An existing VM keeps its size. If a VM runs out of space, run
+  `limactl stop <vm>`, then `limactl edit <vm> --disk <GiB>`; a disk can grow but not shrink.
+
 ## [0.3.1] - 2026-12-24
 
 ### Changed

@@ -17,7 +17,7 @@ func TestBuildLimaConfig_RoundTripsExpectedFields(t *testing.T) {
 	var cfg limaConfig
 	require.NoError(t, yaml.Unmarshal(out, &cfg))
 
-	require.Equal(t, "20GiB", cfg.Disk, "default mode must keep the 20GiB per-project disk")
+	require.Equal(t, "10GiB", cfg.Disk, "a project VM must get the 10GiB per-project disk")
 
 	require.Equal(t, []string{"template:_images/ubuntu"}, cfg.Base,
 		"must never be template:default — it silently drags in an implicit read-only \"~\" mount via template:_default/mounts, exposing the whole host home directory to the VM (Lima issues #873, #2437)")
@@ -58,7 +58,7 @@ func TestBuildLimaConfigSharedHasNoMounts(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(out, &cfg))
 
 	require.Empty(t, cfg.Mounts, "shared mode mounts no host directory")
-	require.Equal(t, sharedDiskSize, cfg.Disk, "shared VM must use the larger shared disk")
+	require.Equal(t, "20GiB", cfg.Disk, "shared VM must use the larger shared disk")
 }
 
 func TestProvisionScript_TargetsCorrectedCNIPath(t *testing.T) {
