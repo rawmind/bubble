@@ -6,6 +6,14 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-24
+
+### Changed
+
+- A new VM gets 30% of the host's memory instead of 90%, so the rest of the Mac keeps room to
+  work. CPUs stay at 90%. An existing VM keeps its size; to shrink it, run `limactl stop <vm>`,
+  then `limactl edit <vm> --memory <GiB>`.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added
@@ -218,6 +226,7 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/rawmind/bubble/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/rawmind/bubble/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rawmind/bubble/releases/tag/v0.2.0

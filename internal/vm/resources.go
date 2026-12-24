@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-const hostShare = 0.9
+const (
+	hostCPUShare    = 0.9
+	hostMemoryShare = 0.3
+)
 
 var hostCPUs = runtime.NumCPU
 
@@ -31,7 +34,7 @@ func hostMemoryBytes() (uint64, error) {
 }
 
 func sandboxResources() (cpus int, memGiB float64, err error) {
-	cpus = int(float64(hostCPUs()) * hostShare)
+	cpus = int(float64(hostCPUs()) * hostCPUShare)
 	if cpus < 1 {
 		cpus = 1
 	}
@@ -40,7 +43,7 @@ func sandboxResources() (cpus int, memGiB float64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	memGiB = float64(memBytes) * hostShare / (1024 * 1024 * 1024)
+	memGiB = float64(memBytes) * hostMemoryShare / (1024 * 1024 * 1024)
 
 	return cpus, memGiB, nil
 }

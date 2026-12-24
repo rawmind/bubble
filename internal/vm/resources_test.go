@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSandboxResources_NinetyPercentOfHost(t *testing.T) {
+func TestSandboxResources_MostCPUsAndAThirdOfMemory(t *testing.T) {
 	origCPUs, origMem := hostCPUs, runSysctlMemsize
 	t.Cleanup(func() { hostCPUs, runSysctlMemsize = origCPUs, origMem })
 
@@ -16,7 +16,7 @@ func TestSandboxResources_NinetyPercentOfHost(t *testing.T) {
 	cpus, memGiB, err := sandboxResources()
 	require.NoError(t, err)
 	require.Equal(t, 9, cpus, "int(10*0.9) truncated toward zero must be 9")
-	require.InDelta(t, 28.8, memGiB, 0.0001, "32 GiB * 0.9 must be 28.8 GiB")
+	require.InDelta(t, 9.6, memGiB, 0.0001, "32 GiB * 0.3 must be 9.6 GiB")
 }
 
 func TestHostMemoryBytes_NonNumericOutputReturnsError(t *testing.T) {
