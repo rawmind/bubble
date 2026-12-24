@@ -325,3 +325,15 @@ func TestExportReportsATarFailureAsAFailure(t *testing.T) {
 	require.NotContains(t, err.Error(), "kept changing")
 	require.Equal(t, lists+1, h.count(listScript), "a tar failure is not retried as movement")
 }
+
+func TestExportAppliesAPathTurnedBetweenFileAndFolder(t *testing.T) {
+	h := basicHarness(t)
+	require.NoError(t, os.Remove(filepath.Join(h.sandbox, "README.md")))
+	h.write(h.sandbox, "README.md/x.txt", "x\n")
+	require.NoError(t, os.RemoveAll(filepath.Join(h.sandbox, "src")))
+	h.write(h.sandbox, "src", "now a file\n")
+	_, stderr, err := h.export(ExportOptions{Apply: true})
+	require.NoError(t, err, stderr)
+	require.Equal(t, "x\n", readFile(t, filepath.Join(h.host, "README.md/x.txt")))
+	require.Equal(t, "now a file\n", readFile(t, filepath.Join(h.host, "src")))
+}

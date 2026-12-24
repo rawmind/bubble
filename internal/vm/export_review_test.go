@@ -102,14 +102,13 @@ func TestExportLeavesOutANewGitignoreGitIgnores(t *testing.T) {
 	require.Contains(t, patch, "src/.gitignore", "a new .gitignore that is not ignored is exported and its rules apply")
 }
 
-func TestExportOfAFolderReplacedByASymlinkNamesThePath(t *testing.T) {
+func TestExportOfAFolderReplacedByASymlinkExportsTheSymlink(t *testing.T) {
 	h := basicHarness(t)
 	require.NoError(t, os.Rename(filepath.Join(h.sandbox, "src"), filepath.Join(h.sandbox, "real")))
 	require.NoError(t, os.Symlink("real", filepath.Join(h.sandbox, "src")))
-	_, _, err := h.export(ExportOptions{})
-	require.Error(t, err)
-	require.NotContains(t, err.Error(), "kept changing", "the second look must not follow the symlinked folder")
-	require.ErrorContains(t, err, `"src"`)
+	patch := h.patch(ExportOptions{})
+	require.Contains(t, patch, "diff --git a/src b/src\nnew file mode 120000", "the second look must not follow the symlinked folder")
+	require.Contains(t, patch, "+++ b/real/a.go")
 }
 
 func TestExportStopsAtACopiedFileThatTurnsIntoAGitControlSymlink(t *testing.T) {

@@ -419,3 +419,33 @@ func TestHostCheckTakesAnAddedFileTheHostAlreadyHoldsAsLanded(t *testing.T) {
 	require.NoError(t, os.Symlink(outside, filepath.Join(f.host, "docs")))
 	require.ErrorContains(t, check.Check(add("docs/new.md")), "not a folder", "a symlinked folder is refused before any file in it is read")
 }
+
+func TestHostCheckTakesAPathThePatchTurnsBetweenFileAndFolder(t *testing.T) {
+	f := newFixture(t, map[string]string{"README.md": "r\n", "src/a.go": "a\n", "src/b/c.go": "c\n", "keep.txt": "k\n"})
+	check := HostCheck{
+		RepoDir:    f.host,
+		Format:     f.rec.ObjectFormat,
+		CopiedDirs: map[string]struct{}{"src": {}, "src/b": {}},
+		T0:         f.t0(),
+	}
+	require.NoError(t, check.Check([]Change{{'D', "README.md"}, {'A', "README.md/x.txt"}}), "a file the patch deletes may become a folder")
+	require.Error(t, check.Check([]Change{{'A', "keep.txt/x"}}), "a file the patch keeps is still in the way")
+
+	put(t, f.host, "README.md", "changed on the host\n")
+	require.ErrorContains(t, check.Check([]Change{{'D', "README.md"}, {'A', "README.md/x.txt"}}), "not a folder", "a host file that is not the copied one is not replaced")
+
+	whole := []Change{{'D', "src/a.go"}, {'D', "src/b/c.go"}, {'A', "src"}}
+	require.NoError(t, check.Check(whole), "a folder the patch empties may become a file")
+	require.ErrorContains(t, check.Check([]Change{{'D', "src/a.go"}, {'A', "src"}}), `"src/b/c.go"`, "a folder the patch leaves files in is still in the way")
+
+	put(t, f.host, "src/b/untracked.go", "u\n")
+	require.ErrorContains(t, check.Check(whole), `"src/b/untracked.go"`, "a host file that was never copied is never deleted")
+	require.NoError(t, os.Remove(filepath.Join(f.host, "src/b/untracked.go")))
+
+	require.NoError(t, os.Symlink("/etc", filepath.Join(f.host, "src/b/link")))
+	require.ErrorContains(t, check.Check(whole), `"src/b/link"`, "a symlink inside is not followed and still counts")
+	require.NoError(t, os.Remove(filepath.Join(f.host, "src/b/link")))
+
+	put(t, f.host, "other/x", "x\n")
+	require.Error(t, check.Check([]Change{{'A', "other"}}), "a folder that was not copied is never replaced")
+}

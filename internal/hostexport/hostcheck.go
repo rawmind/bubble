@@ -112,8 +112,48 @@ func (h HostCheck) alreadyOnHost(name string) bool {
 	return HostState(h.RepoDir, h.Format, name, nil, &after) == "new"
 }
 
+func (h HostCheck) replacedOnHost(name string, deleted map[string]bool) bool {
+	before, ok := h.T0[name]
+	if !ok || !deleted[name] || h.Format == "" {
+		return false
+	}
+	return HostState(h.RepoDir, h.Format, name, &before, nil) == "old"
+}
+
+func (h HostCheck) folderLeftOnHost(name string, deleted map[string]bool) (string, error) {
+	if !HasExactName(h.RepoDir, name) {
+		return "", fmt.Errorf("not the same name")
+	}
+	left := ""
+	err := filepath.WalkDir(filepath.Join(h.RepoDir, name), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(h.RepoDir, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if !deleted[rel] {
+			left = rel
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return left, err
+}
+
 func (h HostCheck) Check(changes []Change) error {
 	repoDir := h.RepoDir
+	deleted := map[string]bool{}
+	for _, c := range changes {
+		if c.Status == 'D' {
+			deleted[c.Name] = true
+		}
+	}
 	for _, c := range changes {
 		if c.Status != 'A' {
 			if _, ok := h.T0[c.Name]; !ok {
@@ -132,6 +172,9 @@ func (h HostCheck) Check(changes []Change) error {
 				return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("could not be checked on the host: %v", err)}
 			}
 			if !info.IsDir() {
+				if h.replacedOnHost(dir, deleted) {
+					break
+				}
 				return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("goes through %s, which on the host is not a folder (a file or a symlink stands there)", strconv.Quote(dir))}
 			}
 			if c.Status == 'A' && uncopied == "" {
@@ -146,12 +189,26 @@ func (h HostCheck) Check(changes []Change) error {
 		if len(repoDir)+1+len(c.Name) > maxHostPathBytes {
 			return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("would be longer than %d bytes with the host folder in front", maxHostPathBytes)}
 		}
-		_, err := os.Lstat(filepath.Join(repoDir, c.Name))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		info, err := os.Lstat(filepath.Join(repoDir, c.Name))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("could not be checked on the host: %v", err)}
+		}
+		if errors.Is(err, syscall.ENOTDIR) {
+			err = fs.ErrNotExist
 		}
 		if err == nil && h.alreadyOnHost(c.Name) {
 			continue
+		}
+		if err == nil && info.IsDir() && uncopied == "" {
+			if _, copied := h.CopiedDirs[c.Name]; copied {
+				left, werr := h.folderLeftOnHost(c.Name, deleted)
+				if werr == nil && left == "" {
+					continue
+				}
+				if werr == nil {
+					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds %s, which the patch does not delete. %s", strconv.Quote(left), addConflictRemedy)}
+				}
+			}
 		}
 		if uncopied != "" {
 			return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("would be added inside %s, a folder on the host that was not copied into the sandbox. %s", strconv.Quote(uncopied), addConflictRemedy)}
@@ -309,9 +366,13 @@ func BlobID(format string, data []byte) string {
 }
 
 func HostMark(repoDir, format, name string) string {
-	mode, id, err := hashHostFile(filepath.Join(repoDir, name), format)
+	path := filepath.Join(repoDir, name)
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		return MarkMissing
+	}
+	mode, id, err := hashHostFile(path, format)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return MarkMissing
 	case err != nil:
 		return MarkUnreadable
