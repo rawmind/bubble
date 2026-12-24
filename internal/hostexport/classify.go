@@ -34,7 +34,11 @@ func (e Entry) GitMode() string {
 	}
 }
 
-func (e Entry) exportable() bool { return e.Kind == 'f' || e.Kind == 'l' }
+const KindUnreadable byte = 'u'
+
+func (e Entry) exportable() bool {
+	return e.Kind == 'f' || e.Kind == 'l' || e.Kind == KindUnreadable
+}
 
 func (e Entry) special() bool { return strings.IndexByte("pscb", e.Kind) >= 0 }
 

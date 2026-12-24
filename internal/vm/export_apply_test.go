@@ -1,8 +1,10 @@
 package vm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -315,7 +317,7 @@ func TestShellWarnsWhenASandboxHasNoCopyRecord(t *testing.T) {
 	require.Contains(t, w.String(), "export it with the bubble version you used before")
 }
 
-func TestExportReportsATarFailureAsAFailure(t *testing.T) {
+func TestExportReportsATarFailureAfterEveryFileCameThrough(t *testing.T) {
 	h := basicHarness(t)
 	h.write(h.sandbox, "src/a.go", "package changed\n")
 	h.tarExit = 2
@@ -336,4 +338,58 @@ func TestExportAppliesAPathTurnedBetweenFileAndFolder(t *testing.T) {
 	require.NoError(t, err, stderr)
 	require.Equal(t, "x\n", readFile(t, filepath.Join(h.host, "README.md/x.txt")))
 	require.Equal(t, "now a file\n", readFile(t, filepath.Join(h.host, "src")))
+}
+
+func TestApplyToSeveralReposChecksThemAllFirst(t *testing.T) {
+	h := basicHarness(t)
+	apiHost, apiSandbox := h.addRepo("api")
+	h.write(apiHost, "main.go", "package main\n")
+	runGit(t, apiHost, "add", "-A")
+	runGit(t, apiHost, "commit", "-q", "-m", "c")
+	h.copyInto(apiHost, apiSandbox, copyRecordKey("api"), h.vmPath("api"))
+	mainTree, apiTree := recordTree(t, h, "main"), recordTree(t, h, copyRecordKey("api"))
+	h.write(apiSandbox, "main.go", "package changed\n")
+	h.write(h.sandbox, "src/a.go", "package changed\n")
+
+	h.write(apiHost, "main.go", "package host\n")
+	_, _, err := h.export(ExportOptions{Apply: true})
+	require.ErrorContains(t, err, "no host repo was changed")
+	require.ErrorContains(t, err, "repo api: ")
+	require.Equal(t, "package a\n", readFile(t, filepath.Join(h.host, "src/a.go")), "one repo that cannot take its patch holds back the others")
+	h.write(apiHost, "main.go", "package main\n")
+
+	inner := runHostGitApply
+	runHostGitApply = func(dir string, patch []byte, args ...string) ([]byte, error) {
+		if dir == apiHost && !slices.Contains(args, "--check") {
+			return []byte("error: simulated failure"), errors.New("exit status 1")
+		}
+		return inner(dir, patch, args...)
+	}
+	_, _, err = h.export(ExportOptions{Apply: true})
+	runHostGitApply = inner
+	require.ErrorContains(t, err, "Applied before it: "+h.cfg.MainRepo+"; not applied: none")
+	require.ErrorContains(t, err, "bubble export --repo api --pending=dropped")
+	require.Equal(t, "package changed\n", readFile(t, filepath.Join(h.host, "src/a.go")))
+	require.NotEqual(t, mainTree, recordTree(t, h, "main"))
+	require.Equal(t, apiTree, recordTree(t, h, copyRecordKey("api")))
+
+	_, _, err = h.export(ExportOptions{Repo: "api", Pending: PendingDropped})
+	require.NoError(t, err)
+	_, _, err = h.export(ExportOptions{Apply: true})
+	require.NoError(t, err)
+	require.Equal(t, "package changed\n", readFile(t, filepath.Join(apiHost, "main.go")))
+}
+
+func TestExportOfSeveralReposRefusesWhatItCannotDo(t *testing.T) {
+	h := basicHarness(t)
+	h.addRepo("api")
+	h.cfg.AddedRepos = append(h.cfg.AddedRepos, config.Repo{Name: "docs", Path: t.TempDir()})
+	for _, output := range []string{"-", filepath.Join(t.TempDir(), "x.patch")} {
+		_, _, err := h.export(ExportOptions{Output: output})
+		require.ErrorContains(t, err, "need --repo <name>")
+	}
+	_, _, err := h.export(ExportOptions{Repo: "docs"})
+	require.ErrorContains(t, err, "read-only")
+	_, _, err = h.export(ExportOptions{Repo: "nope"})
+	require.ErrorContains(t, err, `no repo named "nope"`)
 }

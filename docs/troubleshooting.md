@@ -88,6 +88,16 @@ discards every sandbox change you have not exported.**
 Related guard: `export` also needs an existing sandbox. If none exists yet, it tells you to
 run `bubble shell` first.
 
+## `bubble export` refuses: the copy record is there, but bubble could not check it
+
+bubble uses the git on your Mac to read its copy record. If that git stops working, for
+example because a macOS update removed the Command Line Tools, every export stops. The
+record and the work in the sandbox are untouched.
+
+**Fix:** run `git --version` on the Mac. If it fails, repair git (`xcode-select --install`
+for Apple's git), then export again. **Do not run `bubble reset`**: it discards the work in
+the sandbox and does not repair git.
+
 ## `bubble export` refuses: the last apply did not finish
 
 An `--apply` that failed part way, or was cut short, leaves a marker. Every export refuses
@@ -117,12 +127,24 @@ files you want to keep, or run `bubble export --apply --allow-delete` to apply a
 
 bubble reads the sandbox while the agent may still be writing. If the files it lists change
 before it has read them, it reads everything once more; if they change again, it stops
-and writes nothing. Wait until the agent is idle, then export again.
+and writes nothing. Wait until the agent is idle, then export again. The message names the
+last file that moved. If nothing is writing that file, check that the sandbox user can read
+it.
+
+## `bubble export` stops: the sandbox user cannot read a file
+
+A new or changed file has permissions that keep the sandbox user from reading it, or root
+owns it. bubble names such files and writes nothing, so that the patch never silently
+leaves out work.
+
+**Fix:** in the sandbox, run `chmod u+r <file>`, delete the file, or add it to `.gitignore`,
+then export again. If root owns it, starting `bubble shell` gives it back to the sandbox
+user.
 
 ## `bubble export` refuses: the patch cannot be applied safely
 
 The patch would add a file where the host has a file or folder that was never copied in.
-The message names the path. There are three causes, with different fixes:
+The message names the path. There are four causes, with different fixes:
 
 - **You applied an earlier patch by hand, then the file changed on the host, or the agent
   added more files to a folder that patch created.** A new file that the host holds exactly
@@ -136,6 +158,9 @@ The message names the path. There are three causes, with different fixes:
   case.** Rename or remove it in the sandbox, then export again.
 - **The sandbox holds two names that are the same file on the Mac** (`README.md` and
   `readme.md`). Rename or remove one of them in the sandbox, then export again.
+- **The agent replaced a folder with a file or a symlink, and that folder on the host still
+  holds an empty folder.** Git cannot delete it as part of a patch. Delete the empty folder
+  the message names, then export again.
 
 ## `bubble export --apply` refuses: the patch changes `.bubbleignore`
 

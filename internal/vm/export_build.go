@@ -104,6 +104,7 @@ func buildExport(lock workspaceLock, vmName string, cfg config.Config, t exportT
 	if err != nil {
 		return nil, err
 	}
+	rec.SweepWorkspaces()
 	ws, err := rec.Workspace()
 	if err != nil {
 		return nil, err
@@ -176,7 +177,7 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 			changes[name] = nil
 			specialGone = append(specialGone, name)
 		default:
-			return treeMoved("a deleted file is back", "name", name, "kind", string(letters[i]))
+			return treeMoved(name, "a deleted file is back", "kind", string(letters[i]))
 		}
 	}
 
@@ -187,6 +188,9 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 		} else {
 			newOthers = append(newOthers, e)
 		}
+	}
+	if err := refuseUnreadable(plan.Pull, newGitignores); err != nil {
+		return err
 	}
 	budget := &pullBudget{known: r.t0Sizes, format: rec.ObjectFormat, copiedLinks: map[string]string{}}
 	for name, e := range t0 {
@@ -262,6 +266,7 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	}
 	var copiedIgnored []string
 	var second []string
+	var unreadable []hostexport.Entry
 	ignoredNew := 0
 	for _, e := range newOthers {
 		if ignored[e.Name] {
@@ -273,6 +278,9 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 			continue
 		}
 		second = append(second, e.Name)
+		if e.Kind == hostexport.KindUnreadable {
+			unreadable = append(unreadable, e)
+		}
 	}
 	var unignored []string
 	ignoredChanged := 0
@@ -282,6 +290,9 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 		} else {
 			unignored = append(unignored, e.Name)
 		}
+	}
+	if err := refuseUnreadable(unreadable); err != nil {
+		return err
 	}
 	secondPulled, secondIDs, err := r.pull(lock, j, second, budget)
 	if err != nil {
@@ -539,7 +550,7 @@ func (r *builtExport) describe(plan hostexport.Plan, ignoredNew, ignoredChanged 
 		r.notes = append(r.notes, msg+". After this export, `bubble run --sync` brings the sandbox in line with the new rules; it copies the host over the sandbox, so it discards whatever the sandbox has that the host does not")
 	}
 	if len(symlinks) > 0 {
-		r.notes = append(r.notes, "the patch adds or changes symlinks: "+strings.Join(symlinks, ", "))
+		r.notes = append(r.notes, "the patch adds or changes symlinks: "+joinCapped(symlinks))
 	}
 	if r.rec.HostCommit != "" && len(r.patch) > 0 {
 		if head, err := hostGitHEAD(r.target.hostDir); err == nil && head != r.rec.HostCommit {

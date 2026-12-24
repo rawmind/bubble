@@ -36,6 +36,7 @@ type exportHarness struct {
 	failList     bool
 	tarStream    func(names []string) []byte
 	probeStubbed bool
+	gnuPath      string
 }
 
 const harnessGuestHome = "/home/lima"
@@ -184,6 +185,19 @@ func (h *exportHarness) jail(_ string, _ time.Duration, stdin []byte, consume fu
 		return nil, fmt.Errorf("no sandbox folder for %q", args)
 	}
 	var out bytes.Buffer
+	if h.gnuPath != "" {
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Dir = root
+		cmd.Env = []string{"PATH=" + h.gnuPath + ":/usr/bin:/bin", "LC_ALL=C", "TZ=UTC"}
+		cmd.Stdin = bytes.NewReader(stdin)
+		var stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &stderr
+		err := cmd.Run()
+		if cerr := consume(&out); cerr != nil {
+			return stderr.Bytes(), cerr
+		}
+		return stderr.Bytes(), err
+	}
 	switch script {
 	case listScript:
 		if h.failList {
@@ -248,7 +262,11 @@ func harnessList(root string, out *bytes.Buffer) {
 			return err
 		}
 		m, c := statTimes(info)
-		fmt.Fprintf(out, "%c %o %d %s %s %s\x00", kindOf(info.Mode()), uint32(info.Mode().Perm()), info.Size(), m, c, rel)
+		kind := kindOf(info.Mode())
+		if kind == 'f' && syscall.Access(p, 4) != nil {
+			kind = 'u'
+		}
+		fmt.Fprintf(out, "%c %o %d %s %s %s\x00", kind, uint32(info.Mode().Perm()), info.Size(), m, c, rel)
 		return nil
 	})
 	out.WriteString("end 0\x00")
@@ -314,7 +332,11 @@ func (h *exportHarness) harnessTar(root string, stdin []byte, out *bytes.Buffer)
 		hdr := &tar.Header{Name: name, Mode: int64(info.Mode().Perm()), ModTime: info.ModTime()}
 		switch {
 		case info.Mode().IsRegular():
-			data, _ := os.ReadFile(p)
+			data, err := os.ReadFile(p)
+			if err != nil {
+				exit = 2
+				continue
+			}
 			hdr.Typeflag, hdr.Size = tar.TypeReg, int64(len(data))
 			_ = tw.WriteHeader(hdr)
 			_, _ = tw.Write(data)

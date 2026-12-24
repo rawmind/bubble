@@ -98,6 +98,22 @@ func HasExactName(repoDir, name string) bool {
 	return true
 }
 
+func hostLstat(repoDir, name string) (fs.FileInfo, error) {
+	path := repoDir
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if err != nil || i == len(parts)-1 {
+			return info, err
+		}
+		if !info.IsDir() {
+			break
+		}
+	}
+	return nil, &fs.PathError{Op: "lstat", Path: filepath.Join(repoDir, name), Err: fs.ErrNotExist}
+}
+
 func (h HostCheck) alreadyOnHost(name string) bool {
 	after, ok := h.T1[name]
 	if !ok || h.Format == "" {
@@ -120,30 +136,42 @@ func (h HostCheck) replacedOnHost(name string, deleted map[string]bool) bool {
 	return HostState(h.RepoDir, h.Format, name, &before, nil) == "old"
 }
 
-func (h HostCheck) folderLeftOnHost(name string, deleted map[string]bool) (string, error) {
+func (h HostCheck) folderLeftOnHost(name string, deleted map[string]bool) (left string, isFolder bool, err error) {
 	if !HasExactName(h.RepoDir, name) {
-		return "", fmt.Errorf("not the same name")
+		return "", false, fmt.Errorf("not the same name")
 	}
-	left := ""
-	err := filepath.WalkDir(filepath.Join(h.RepoDir, name), func(path string, d fs.DirEntry, err error) error {
+	var folders []string
+	emptied := map[string]bool{name: true}
+	err = filepath.WalkDir(filepath.Join(h.RepoDir, name), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
-		}
-		if d.IsDir() {
-			return nil
 		}
 		rel, err := filepath.Rel(h.RepoDir, path)
 		if err != nil {
 			return err
 		}
-		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			folders = append(folders, rel)
+			return nil
+		}
 		if !deleted[rel] {
 			left = rel
 			return fs.SkipAll
 		}
+		for dir := filepath.Dir(rel); !emptied[dir]; dir = filepath.Dir(dir) {
+			emptied[dir] = true
+		}
 		return nil
 	})
-	return left, err
+	if err != nil || left != "" {
+		return left, false, err
+	}
+	for _, dir := range folders {
+		if !emptied[dir] {
+			return dir, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 func (h HostCheck) Check(changes []Change) error {
@@ -189,21 +217,21 @@ func (h HostCheck) Check(changes []Change) error {
 		if len(repoDir)+1+len(c.Name) > maxHostPathBytes {
 			return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("would be longer than %d bytes with the host folder in front", maxHostPathBytes)}
 		}
-		info, err := os.Lstat(filepath.Join(repoDir, c.Name))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		info, err := hostLstat(repoDir, c.Name)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("could not be checked on the host: %v", err)}
-		}
-		if errors.Is(err, syscall.ENOTDIR) {
-			err = fs.ErrNotExist
 		}
 		if err == nil && h.alreadyOnHost(c.Name) {
 			continue
 		}
 		if err == nil && info.IsDir() && uncopied == "" {
 			if _, copied := h.CopiedDirs[c.Name]; copied {
-				left, werr := h.folderLeftOnHost(c.Name, deleted)
+				left, isFolder, werr := h.folderLeftOnHost(c.Name, deleted)
 				if werr == nil && left == "" {
 					continue
+				}
+				if werr == nil && isFolder {
+					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds the empty folder %s, which a patch cannot delete. Delete that empty folder on the host, then export again", strconv.Quote(left))}
 				}
 				if werr == nil {
 					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds %s, which the patch does not delete. %s", strconv.Quote(left), addConflictRemedy)}
@@ -237,7 +265,7 @@ func DeletionGuard(repoDir, format string, isGit bool, deleted []string) ([]Unre
 	}
 	var sorted []string
 	for _, d := range deleted {
-		if _, err := os.Lstat(filepath.Join(repoDir, d)); err == nil {
+		if _, err := hostLstat(repoDir, d); err == nil {
 			sorted = append(sorted, d)
 		}
 	}
@@ -274,7 +302,7 @@ func DeletionGuard(repoDir, format string, isGit bool, deleted []string) ([]Unre
 			out = append(out, Unrecoverable{Name: d, State: StateUncommitted})
 			continue
 		}
-		mode, id, err := hashHostFile(filepath.Join(repoDir, d), format)
+		mode, id, err := hashHostFile(repoDir, d, format)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -319,8 +347,9 @@ func newHash(format string) hash.Hash {
 	return sha1.New()
 }
 
-func hashHostFile(path, format string) (string, string, error) {
-	info, err := os.Lstat(path)
+func hashHostFile(repoDir, name, format string) (string, string, error) {
+	path := filepath.Join(repoDir, name)
+	info, err := hostLstat(repoDir, name)
 	if err != nil {
 		return "", "", err
 	}
@@ -366,13 +395,12 @@ func BlobID(format string, data []byte) string {
 }
 
 func HostMark(repoDir, format, name string) string {
-	path := filepath.Join(repoDir, name)
-	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+	if info, err := hostLstat(repoDir, name); err == nil && info.IsDir() {
 		return MarkMissing
 	}
-	mode, id, err := hashHostFile(path, format)
+	mode, id, err := hashHostFile(repoDir, name, format)
 	switch {
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+	case errors.Is(err, fs.ErrNotExist):
 		return MarkMissing
 	case err != nil:
 		return MarkUnreadable

@@ -487,6 +487,7 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
 		return err
 	}
+	warnMissingCopyRecords(workspaceNoticeWriter, cfg)
 
 	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
 	if err != nil {

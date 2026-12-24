@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bubble/internal/config"
+	"bubble/internal/copyrecord"
 	"bubble/internal/readout"
 	"bubble/internal/subprocess"
 )
@@ -447,6 +448,9 @@ func copyAddedRepo(vmName string, cfg config.Config, repo config.Repo) error {
 }
 
 func copyAddedRepoLocked(lock workspaceLock, vmName string, cfg config.Config, repo config.Repo) error {
+	if err := copyrecord.CheckGit(); err != nil {
+		return err
+	}
 	if _, err := readBubbleIgnore(repo.Path); err != nil {
 		return err
 	}

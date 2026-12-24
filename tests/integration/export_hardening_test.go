@@ -65,6 +65,15 @@ func TestIntegration_ExportRunsNoSandboxGitCode(t *testing.T) {
 	_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "sh", "-c", "test ! -e FSMONITOR_RAN && test ! -e FILTER_RAN && test ! -e leaked.txt")
 	require.Equal(t, 0, code, "export must run neither the sandbox's core.fsmonitor hook nor its clean filter: the patch is built on the host from file contents: %s", stderr)
 
+	_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "sh", "-c", "echo x > locked.txt && chmod 000 locked.txt")
+	require.Equal(t, 0, code, "%s", stderr)
+	out, err = runBubble(t, bin, proj, "export", "--dry-run")
+	require.Error(t, err, "a file the sandbox user cannot read must stop the export: %s", out)
+	require.Contains(t, out, `"locked.txt"`)
+	require.NotContains(t, out, "kept changing")
+	_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "rm", "-f", "locked.txt")
+	require.Equal(t, 0, code, "%s", stderr)
+
 	info, err := os.Lstat(cfg.PatchFilePath())
 	require.NoError(t, err)
 	require.True(t, info.Mode().IsRegular(), "the default patch must be a regular file written by the host, never a symlink")

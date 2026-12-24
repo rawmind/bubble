@@ -590,22 +590,27 @@ func noteMovedHostCommit(w io.Writer, vmName string, cfg config.Config, projectD
 var warnMissingCopyRecords = defaultWarnMissingCopyRecords
 
 func defaultWarnMissingCopyRecords(w io.Writer, cfg config.Config) {
-	var missing []string
-	check := func(label, key string) {
-		if _, err := copyrecord.Open(copyRecordDir(cfg, key)); errors.Is(err, copyrecord.ErrNoRecord) {
+	var missing, resets []string
+	check := func(label, key, reset string) {
+		_, err := copyrecord.Open(copyRecordDir(cfg, key))
+		switch {
+		case errors.Is(err, copyrecord.ErrNoRecord):
 			missing = append(missing, label)
+			resets = append(resets, reset)
+		case err != nil:
+			fmt.Fprintf(w, "bubble: warning: `bubble export` will not work for %s yet: %s\n", label, strings.TrimPrefix(err.Error(), "bubble: error: "))
 		}
 	}
-	check("the project", copyRecordKey(""))
+	check("the project", copyRecordKey(""), "`bubble reset`")
 	for _, repo := range cfg.AddedRepos {
 		if repo.Writable {
-			check("repo "+readout.Inline(repo.Name), copyRecordKey(repo.Name))
+			check("repo "+readout.Inline(repo.Name), copyRecordKey(repo.Name), "`bubble reset --repo "+readout.Inline(repo.Name)+"`")
 		}
 	}
 	if len(missing) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "bubble: warning: this sandbox has no record of what was copied in for %s, so `bubble export` will refuse. It was probably set up by an older bubble. To keep the work in it, export it with the bubble version you used before and apply the patch; then `bubble reset` copies the project in again with a record. Reset discards every sandbox change you have not exported.\n", strings.Join(missing, ", "))
+	fmt.Fprintf(w, "bubble: warning: this sandbox has no record of what was copied in for %s, so `bubble export` will refuse. It was probably set up by an older bubble. To keep the work in it, export it with the bubble version you used before and apply the patch; then %s copies it in again with a record. Reset discards every sandbox change you have not exported.\n", strings.Join(missing, ", "), strings.Join(resets, " or "))
 }
 
 func refuseUnfinishedWorkspace(vmName string, cfg config.Config) error {
@@ -629,6 +634,9 @@ func reimportWorkspace(vmName string, cfg config.Config, projectDir string) erro
 }
 
 func checkCopyPrerequisites(vmName string, cfg config.Config, projectDir string) error {
+	if err := copyrecord.CheckGit(); err != nil {
+		return err
+	}
 	if _, err := readBubbleIgnore(projectDir); err != nil {
 		return err
 	}
@@ -715,7 +723,6 @@ func ensureWorkspacePopulated(vmName string, cfg config.Config, projectDir strin
 		})
 	}
 	noteMovedHostCommit(workspaceNoticeWriter, vmName, cfg, projectDir)
-	warnMissingCopyRecords(workspaceNoticeWriter, cfg)
 	return repairRootOwnedWorkspaceFiles(vmName, cfg, workspaceDest)
 }
 
@@ -897,6 +904,7 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 	if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
 		return err
 	}
+	warnMissingCopyRecords(workspaceNoticeWriter, cfg)
 
 	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)
 	if err != nil {
@@ -966,7 +974,9 @@ func prepareRunWorkspace(vmName string, cfg config.Config, projectDir string, mo
 		if err := ensureWorkspacePopulated(vmName, cfg, projectDir); err != nil {
 			return cfg, err
 		}
-		err = prepareReposExclusive(vmName, cfg)
+		if err = prepareReposExclusive(vmName, cfg); err == nil {
+			warnMissingCopyRecords(workspaceNoticeWriter, cfg)
+		}
 	}
 	if err == nil {
 		announceRepos(workspaceNoticeWriter, cfg)

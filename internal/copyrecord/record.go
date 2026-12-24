@@ -94,15 +94,53 @@ func Open(dir string) (*Record, error) {
 			}
 		}
 	}
-	ws, err := r.Workspace()
+	found, err := r.hasTree()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("bubble: error: the copy record is there, but bubble could not check it: %s. The work in the sandbox is untouched. Check that git works on this Mac (`git --version`), then try again; do not run `bubble reset`, which would discard that work", strings.TrimPrefix(err.Error(), "bubble: error: "))
 	}
-	defer ws.Close()
-	if _, err := ws.Git(nil, "cat-file", "-e", meta.Tree+"^{tree}"); err != nil {
+	if !found {
 		return nil, ErrNoRecord
 	}
 	return r, nil
+}
+
+func (r *Record) hasTree() (bool, error) {
+	if _, err := os.ReadDir(filepath.Join(r.storeDir(), "objects")); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	ws, err := r.workspaceIn(os.TempDir())
+	if err != nil {
+		return false, err
+	}
+	defer ws.Close()
+	out, err := ws.Git(strings.NewReader(r.Tree+"\n"), "cat-file", "--batch-check=%(objecttype)")
+	if err != nil {
+		return false, err
+	}
+	switch answer := strings.TrimSpace(string(out)); answer {
+	case "tree":
+		return true, nil
+	case r.Tree + " missing":
+		return false, nil
+	default:
+		return false, fmt.Errorf("git gave an answer bubble cannot read: %s", readout.Inline(answer))
+	}
+}
+
+func CheckGit() error {
+	gitPath, err := resolveHostGit()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	out, err := boundedCommand(ctx, gitPath, "--version").CombinedOutput()
+	if err = explainTimeout(ctx, commandTimeout, err); err != nil {
+		return fmt.Errorf("bubble: error: git does not work on this Mac, so nothing was copied and the sandbox was left as it is: %v: %s", err, readout.Inline(lastLine(strings.TrimSpace(string(out)))))
+	}
+	return nil
 }
 
 func (r *Record) EmptyTree() string {
@@ -119,8 +157,12 @@ type Workspace struct {
 	tmp string
 }
 
-func (r *Record) Workspace() (*Workspace, error) {
-	tmp, err := os.MkdirTemp(r.Dir, workspacePrefix)
+func (r *Record) Workspace() (*Workspace, error) { return r.workspaceIn(r.Dir) }
+
+func (r *Record) SweepWorkspaces() { sweepWorkspaces(r.Dir) }
+
+func (r *Record) workspaceIn(parent string) (*Workspace, error) {
+	tmp, err := os.MkdirTemp(parent, workspacePrefix)
 	if err != nil {
 		return nil, fmt.Errorf("bubble: error: could not create a temp folder in the copy record: %w", err)
 	}
@@ -342,6 +384,10 @@ func clearExportState(dir string, notices io.Writer) {
 	for _, name := range []string{markerFile, listingFile, pendingListingFile} {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
+	sweepWorkspaces(dir)
+}
+
+func sweepWorkspaces(dir string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return

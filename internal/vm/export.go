@@ -483,7 +483,11 @@ func buildExportRetrying(lock workspaceLock, vmName string, cfg config.Config, t
 			return nil, err
 		}
 		if attempt == 1 {
-			return nil, fmt.Errorf("bubble: error: the files in the sandbox kept changing while bubble read them, twice in a row, so nothing was written. Wait until the agent is idle, then export again")
+			last := ""
+			if moved, ok := errors.AsType[*treeMovedError](err); ok && moved.name != "" {
+				last = fmt.Sprintf(" The last one was %s; if nothing is writing it, check that the sandbox user can read it.", strconv.Quote(moved.name))
+			}
+			return nil, fmt.Errorf("bubble: error: the files in the sandbox kept changing while bubble read them, twice in a row, so nothing was written.%s Wait until the agent is idle, then export again", last)
 		}
 		slog.Debug("the sandbox changed during the export; reading it again", "repo", t.name)
 	}
@@ -507,17 +511,18 @@ func printDryRun(w io.Writer, results []*builtExport, multi bool) {
 }
 
 func quoteNames(names []string) string {
-	shown := names
-	more := ""
-	if len(shown) > maxNamedPaths {
-		more = fmt.Sprintf(" and %d more", len(shown)-maxNamedPaths)
-		shown = shown[:maxNamedPaths]
-	}
-	quoted := make([]string, len(shown))
-	for i, n := range shown {
+	quoted := make([]string, len(names))
+	for i, n := range names {
 		quoted[i] = strconv.Quote(n)
 	}
-	return strings.Join(quoted, ", ") + more
+	return joinCapped(quoted)
+}
+
+func joinCapped(items []string) string {
+	if len(items) <= maxNamedPaths {
+		return strings.Join(items, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(items[:maxNamedPaths], ", "), len(items)-maxNamedPaths)
 }
 
 func printUnrecoverable(w io.Writer, r *builtExport, multi, refusing bool) {
