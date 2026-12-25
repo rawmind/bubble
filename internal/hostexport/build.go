@@ -3,6 +3,7 @@ package hostexport
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 var importTimeout = 30 * time.Minute
 
 type Importer struct {
+	ws     *copyrecord.Workspace
 	cmd    *exec.Cmd
 	cancel context.CancelFunc
 	ctx    context.Context
@@ -37,9 +39,22 @@ type Importer struct {
 	failed error
 }
 
+func gitFailure(ctx context.Context, command string, err error, stderr string) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("bubble: error: git %s did not finish within %s, so bubble stopped waiting", command, importTimeout)
+	}
+	detail := ""
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.HasPrefix(line, "fatal: ") || (detail == "" && line != "") {
+			detail = ": " + readout.Inline(line)
+		}
+	}
+	return fmt.Errorf("bubble: error: git %s failed: %w%s", command, err, detail)
+}
+
 func StartImport(ws *copyrecord.Workspace) (*Importer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
-	im := &Importer{ctx: ctx, cancel: cancel, marks: ws.Path(fmt.Sprintf("marks-%d", time.Now().UnixNano()))}
+	im := &Importer{ws: ws, ctx: ctx, cancel: cancel, marks: ws.Path(fmt.Sprintf("marks-%d", time.Now().UnixNano()))}
 	im.cmd = ws.Command(ctx, "index", "fast-import", "--quiet", "--done", "--export-marks="+im.marks)
 	im.cmd.Stderr = &im.stderr
 	stdin, err := im.cmd.StdinPipe()
@@ -73,6 +88,9 @@ func (im *Importer) Add(r io.Reader, size int64) (int, error) {
 		_, err = im.w.WriteString("\n")
 	}
 	if err != nil {
+		if errors.Is(im.ctx.Err(), context.DeadlineExceeded) {
+			err = gitFailure(im.ctx, "fast-import", err, "")
+		}
 		im.failed = err
 		return 0, err
 	}
@@ -87,7 +105,7 @@ func (im *Importer) Abort() {
 func (im *Importer) Finish() (map[int]string, error) {
 	if im.failed != nil {
 		im.Abort()
-		return nil, fmt.Errorf("bubble: error: could not pass the files to git fast-import: %w", im.failed)
+		return nil, gitFailure(im.ctx, "fast-import", im.failed, im.stderr.String())
 	}
 	defer im.cancel()
 	_, writeErr := im.w.WriteString("done\n")
@@ -99,8 +117,9 @@ func (im *Importer) Finish() (map[int]string, error) {
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
 		waitErr = nil
 	}
-	if writeErr != nil || waitErr != nil {
-		return nil, fmt.Errorf("bubble: error: git fast-import failed: %v %v: %s", writeErr, waitErr, readout.Inline(strings.TrimSpace(im.stderr.String())))
+	if err := cmp.Or(waitErr, writeErr); err != nil {
+		im.ws.RemoveCrashReport(im.cmd.Process.Pid)
+		return nil, gitFailure(im.ctx, "fast-import", err, im.stderr.String())
 	}
 	data, err := os.ReadFile(im.marks)
 	if err != nil && !(im.n == 0 && errors.Is(err, os.ErrNotExist)) {
@@ -413,6 +432,11 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 	if len(candidates) == 0 {
 		return ignored, nil
 	}
+	if f, err := os.Open(src.ExcludesFile); err == nil {
+		f.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("bubble: error: could not read the saved git ignore rules: %w", err)
+	}
 	const index = "ignore-index"
 	_ = os.Remove(ws.Path(index))
 	tree := ws.Path("ignore-tree")
@@ -456,15 +480,19 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && stderr.Len() == 0 {
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return ignored, nil
 		}
-		return nil, fmt.Errorf("bubble: error: git check-ignore failed: %v: %s", err, readout.Inline(strings.TrimSpace(stderr.String())))
+		return nil, gitFailure(ctx, "check-ignore", err, stderr.String())
 	}
 	exact := make(map[string]string, len(src.Gitignores))
 	for name := range src.Gitignores {
 		full := path.Join(src.Prefix, name)
 		exact[aliasKey(full)] = full
+	}
+	folders := map[string]string{}
+	for dir := range ParentDirs(maps.Keys(src.Gitignores)) {
+		folders[aliasKey(dir)] = dir
 	}
 	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	if len(fields)%4 != 0 {
@@ -479,6 +507,9 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 		if own, ok := exact[aliasKey(source)]; ok && own != source {
 			root := src.Prefix + "/"
 			return nil, &AliasError{A: path.Dir(strings.TrimPrefix(own, root)), B: path.Dir(strings.TrimPrefix(source, root))}
+		}
+		if dir, ok := folders[aliasKey(c)]; ok && strings.HasSuffix(pattern, "/") {
+			return nil, &AliasError{A: dir, B: c}
 		}
 		if !strings.HasPrefix(pattern, "!") {
 			ignored[c] = true

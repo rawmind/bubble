@@ -186,6 +186,10 @@ func (w *Workspace) Path(name string) string { return filepath.Join(w.tmp, name)
 
 func (w *Workspace) WorkTree() string { return filepath.Join(w.tmp, "work") }
 
+func (w *Workspace) RemoveCrashReport(pid int) {
+	_ = os.Remove(filepath.Join(w.rec.storeDir(), fmt.Sprintf("fast_import_crash_%d", pid)))
+}
+
 func (w *Workspace) env(index string) []string {
 	return append(w.rec.storeEnv(filepath.Join(w.tmp, "home")),
 		"GIT_INDEX_FILE="+filepath.Join(w.tmp, index),
