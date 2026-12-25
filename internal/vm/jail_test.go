@@ -163,6 +163,18 @@ func TestRunJailReportsListingAndCommandFailures(t *testing.T) {
 	require.False(t, called, "nothing is read when the source check fails")
 }
 
+func TestAReadErrorOfTheExportIsPassedOnUnchanged(t *testing.T) {
+	origShell, origJail := runShellExec, runJailCommand
+	t.Cleanup(func() { runShellExec, runJailCommand = origShell, origJail })
+	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
+	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
+		return nil, consume(strings.NewReader(""))
+	}
+	want := fmt.Errorf("while reading: %w", &export.ListingError{})
+	err := readerFor(testLock(), testJail())(nil, "find .", func(io.Reader) error { return want })
+	require.Same(t, want, err)
+}
+
 func TestJailSourceMustBeACleanAbsolutePath(t *testing.T) {
 	for _, src := range []string{"/home/u.guest/workspace", "/a"} {
 		require.NoError(t, validateJailSource(src), src)
