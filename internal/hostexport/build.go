@@ -3,6 +3,7 @@ package hostexport
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 var importTimeout = 30 * time.Minute
 
 type Importer struct {
+	ws     *copyrecord.Workspace
 	cmd    *exec.Cmd
 	cancel context.CancelFunc
 	ctx    context.Context
@@ -37,9 +39,62 @@ type Importer struct {
 	failed error
 }
 
+func gitFailure(ctx context.Context, command string, err error, stderr string) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("bubble: error: git %s did not finish within %s, so bubble stopped waiting", command, importTimeout)
+	}
+	detail := ""
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.HasPrefix(line, "fatal: ") || (detail == "" && line != "") {
+			detail = ": " + strings.ToValidUTF8(readout.Inline(line[:min(len(line), maxFatalLine)]), "")
+		}
+	}
+	return fmt.Errorf("bubble: error: git %s failed: %w%s", command, err, detail)
+}
+
+const maxFatalLine = 300
+
+type fatalLine struct {
+	line  []byte
+	fatal string
+}
+
+func (f *fatalLine) Write(p []byte) (int, error) {
+	for rest := p; len(rest) > 0; {
+		part, after, ended := bytes.Cut(rest, []byte("\n"))
+		f.line = append(f.line, part[:min(len(part), maxFatalLine-len(f.line))]...)
+		if ended {
+			f.fatal = f.String()
+			f.line = f.line[:0]
+		}
+		rest = after
+	}
+	return len(p), nil
+}
+
+func (f *fatalLine) String() string {
+	if bytes.HasPrefix(f.line, []byte("fatal: ")) {
+		return string(f.line)
+	}
+	return f.fatal
+}
+
+type sourceReader struct {
+	io.Reader
+	err error
+}
+
+func (s *sourceReader) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		s.err = err
+	}
+	return n, err
+}
+
 func StartImport(ws *copyrecord.Workspace) (*Importer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
-	im := &Importer{ctx: ctx, cancel: cancel, marks: ws.Path(fmt.Sprintf("marks-%d", time.Now().UnixNano()))}
+	im := &Importer{ws: ws, ctx: ctx, cancel: cancel, marks: ws.Path(fmt.Sprintf("marks-%d", time.Now().UnixNano()))}
 	im.cmd = ws.Command(ctx, "index", "fast-import", "--quiet", "--done", "--export-marks="+im.marks)
 	im.cmd.Stderr = &im.stderr
 	stdin, err := im.cmd.StdinPipe()
@@ -62,10 +117,13 @@ func (im *Importer) Add(r io.Reader, size int64) (int, error) {
 	}
 	im.n++
 	if _, err := fmt.Fprintf(im.w, "blob\nmark :%d\ndata %d\n", im.n, size); err != nil {
-		im.failed = err
-		return 0, err
+		return 0, im.fail(err)
 	}
-	n, err := io.Copy(im.w, io.LimitReader(r, size))
+	source := &sourceReader{Reader: r}
+	n, err := io.Copy(im.w, io.LimitReader(source, size))
+	if source.err != nil {
+		return 0, im.failRead(source.err)
+	}
 	if err == nil && n != size {
 		err = io.ErrUnexpectedEOF
 	}
@@ -73,21 +131,41 @@ func (im *Importer) Add(r io.Reader, size int64) (int, error) {
 		_, err = im.w.WriteString("\n")
 	}
 	if err != nil {
-		im.failed = err
-		return 0, err
+		return 0, im.fail(err)
 	}
 	return im.n, nil
 }
 
+func (im *Importer) fail(err error) error {
+	if errors.Is(err, syscall.EPIPE) || errors.Is(im.ctx.Err(), context.DeadlineExceeded) {
+		_ = im.stdin.Close()
+		waitErr := im.wait()
+		im.failed = gitFailure(im.ctx, "fast-import", cmp.Or(waitErr, err), im.stderr.String())
+		return im.failed
+	}
+	return im.failRead(err)
+}
+
+func (im *Importer) failRead(err error) error {
+	im.failed = fmt.Errorf("bubble: error: could not pass the files to git fast-import: %w", err)
+	return err
+}
+
+func (im *Importer) wait() error {
+	err := im.cmd.Wait()
+	im.ws.RemoveCrashReport(im.cmd.Process.Pid)
+	return err
+}
+
 func (im *Importer) Abort() {
 	im.cancel()
-	_ = im.cmd.Wait()
+	_ = im.wait()
 }
 
 func (im *Importer) Finish() (map[int]string, error) {
 	if im.failed != nil {
 		im.Abort()
-		return nil, fmt.Errorf("bubble: error: could not pass the files to git fast-import: %w", im.failed)
+		return nil, im.failed
 	}
 	defer im.cancel()
 	_, writeErr := im.w.WriteString("done\n")
@@ -95,12 +173,12 @@ func (im *Importer) Finish() (map[int]string, error) {
 		writeErr = im.w.Flush()
 	}
 	_ = im.stdin.Close()
-	waitErr := im.cmd.Wait()
+	waitErr := im.wait()
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
 		waitErr = nil
 	}
-	if writeErr != nil || waitErr != nil {
-		return nil, fmt.Errorf("bubble: error: git fast-import failed: %v %v: %s", writeErr, waitErr, readout.Inline(strings.TrimSpace(im.stderr.String())))
+	if err := cmp.Or(waitErr, writeErr); err != nil {
+		return nil, gitFailure(im.ctx, "fast-import", err, im.stderr.String())
 	}
 	data, err := os.ReadFile(im.marks)
 	if err != nil && !(im.n == 0 && errors.Is(err, os.ErrNotExist)) {
@@ -409,12 +487,15 @@ func layOutIgnoreTree(ws *copyrecord.Workspace, tree string, src IgnoreSource) e
 }
 
 func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []string) (map[string]bool, error) {
-	ignored := map[string]bool{}
 	if len(candidates) == 0 {
-		return ignored, nil
+		return map[string]bool{}, nil
 	}
-	const index = "ignore-index"
-	_ = os.Remove(ws.Path(index))
+	if f, err := os.Open(src.ExcludesFile); err == nil {
+		f.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("bubble: error: could not read the saved git ignore rules: %w", err)
+	}
+	_ = os.Remove(ws.Path(ignoreIndex))
 	tree := ws.Path("ignore-tree")
 	if err := os.RemoveAll(tree); err != nil {
 		return nil, err
@@ -425,64 +506,116 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 	if err := layOutIgnoreTree(ws, tree, src); err != nil {
 		return nil, err
 	}
-	worktree := []string{"--work-tree=" + tree, "-c", "core.bare=false", "-c", "core.excludesFile=" + src.ExcludesFile}
-	var stdin bytes.Buffer
-	sent := make(map[string]string, len(candidates))
+	ignored, err := checkIgnore(ws, tree, src, candidates)
+	if err != nil {
+		return nil, err
+	}
+	return ignored, refuseTwinFolders(ws, tree, src, candidates, ignored)
+}
+
+type twin struct {
+	name   string
+	folder string
+	ask    string
+}
+
+func refuseTwinFolders(ws *copyrecord.Workspace, tree string, src IgnoreSource, candidates []string, ignored map[string]bool) error {
+	folders := map[string][]string{}
+	for _, dir := range slices.Sorted(maps.Keys(ParentDirs(maps.Keys(src.Gitignores)))) {
+		k := aliasKey(dir)
+		folders[k] = append(folders[k], dir)
+	}
+	var twins []twin
+	ask := map[string]bool{}
 	for _, c := range candidates {
-		full := c
+		for end := 0; end < len(c); {
+			if next := strings.IndexByte(c[end+1:], '/'); next < 0 {
+				end = len(c)
+			} else {
+				end += 1 + next
+			}
+			name := c[:end]
+			same, ok := folders[aliasKey(name)]
+			if !ok {
+				break
+			}
+			other := slices.IndexFunc(same, func(dir string) bool { return dir != name })
+			if other < 0 {
+				continue
+			}
+			t := twin{name: name, folder: same[other], ask: name}
+			if name == c {
+				t.ask = path.Dir(name)
+			} else if err := os.MkdirAll(filepath.Join(tree, filepath.FromSlash(src.Prefix), filepath.FromSlash(name)), 0o700); err != nil {
+				return fmt.Errorf("bubble: error: could not lay out a folder for the ignore check: %s", readout.Inline(err.Error()))
+			}
+			if name != c || ignored[c] {
+				twins = append(twins, t)
+				ask[t.ask] = true
+			}
+			break
+		}
+	}
+	delete(ask, ".")
+	outside, err := checkIgnore(ws, tree, src, slices.Sorted(maps.Keys(ask)))
+	if err != nil {
+		return err
+	}
+	for _, t := range twins {
+		if !outside[t.ask] {
+			return &AliasError{A: t.folder, B: t.name}
+		}
+	}
+	return nil
+}
+
+const ignoreIndex = "ignore-index"
+
+func checkIgnore(ws *copyrecord.Workspace, tree string, src IgnoreSource, names []string) (map[string]bool, error) {
+	ignored := map[string]bool{}
+	if len(names) == 0 {
+		return ignored, nil
+	}
+	var stdin bytes.Buffer
+	sent := make(map[string]string, len(names))
+	oddNames := false
+	for _, name := range names {
+		full := name
 		if src.Prefix != "" {
-			full = src.Prefix + "/" + c
+			full = src.Prefix + "/" + name
 		}
 		if strings.HasPrefix(full, ":") {
 			full = "./" + full
 		}
-		sent[full] = c
+		oddNames = oddNames || strings.Contains(full, "\n")
+		sent[full] = name
 		stdin.WriteString(full)
 		stdin.WriteByte(0)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
 	defer cancel()
-	cmd := ws.Command(ctx, index, append(worktree, "check-ignore", "-v", "-z", "--stdin", "--no-index")...)
-	env := cmd.Env[:0]
-	for _, kv := range cmd.Env {
-		if !strings.HasPrefix(kv, "GIT_LITERAL_PATHSPECS=") {
-			env = append(env, kv)
-		}
-	}
-	cmd.Env = env
+	cmd := ws.Command(ctx, ignoreIndex, "--work-tree="+tree, "-c", "core.bare=false", "-c", "core.excludesFile="+src.ExcludesFile, "check-ignore", "-z", "--stdin", "--no-index")
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_LITERAL_PATHSPECS=") })
 	cmd.Stdin = &stdin
-	var stderr bytes.Buffer
+	var stderr fatalLine
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && stderr.Len() == 0 {
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return ignored, nil
 		}
-		return nil, fmt.Errorf("bubble: error: git check-ignore failed: %v: %s", err, readout.Inline(strings.TrimSpace(stderr.String())))
+		if oddNames {
+			stderr = fatalLine{}
+		}
+		return nil, gitFailure(ctx, "check-ignore", err, stderr.String())
 	}
-	exact := make(map[string]string, len(src.Gitignores))
-	for name := range src.Gitignores {
-		full := path.Join(src.Prefix, name)
-		exact[aliasKey(full)] = full
-	}
-	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
-	if len(fields)%4 != 0 {
-		return nil, fmt.Errorf("bubble: error: git check-ignore gave output bubble cannot read")
-	}
-	for ; len(fields) > 0; fields = fields[4:] {
-		source, pattern, name := fields[0], fields[2], fields[3]
-		c, ok := sent[name]
+	for _, full := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		name, ok := sent[full]
 		if !ok {
-			return nil, fmt.Errorf("bubble: error: git check-ignore named a path bubble did not ask about: %s", readout.Inline(strconv.Quote(name)))
+			return nil, fmt.Errorf("bubble: error: git check-ignore named a path bubble did not ask about: %s", readout.Inline(strconv.Quote(full)))
 		}
-		if own, ok := exact[aliasKey(source)]; ok && own != source {
-			root := src.Prefix + "/"
-			return nil, &AliasError{A: path.Dir(strings.TrimPrefix(own, root)), B: path.Dir(strings.TrimPrefix(source, root))}
-		}
-		if !strings.HasPrefix(pattern, "!") {
-			ignored[c] = true
-		}
+		ignored[name] = true
 	}
 	return ignored, nil
 }

@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -44,7 +47,7 @@ type fixture struct {
 	ws   *copyrecord.Workspace
 }
 
-func newFixture(t *testing.T, files map[string]string) *fixture {
+func newFixture(t *testing.T, files map[string]string, initArgs ...string) *fixture {
 	t.Helper()
 	home := realDir(t)
 	t.Setenv("HOME", home)
@@ -52,7 +55,7 @@ func newFixture(t *testing.T, files map[string]string) *fixture {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	host := realDir(t)
-	git(t, host, "init", "-q")
+	git(t, host, append([]string{"init", "-q"}, initArgs...)...)
 	for name, content := range files {
 		put(t, host, name, content)
 	}
@@ -271,28 +274,23 @@ func TestIgnoredPathsReadsGitignoresAboveTheProjectFolder(t *testing.T) {
 
 func TestIgnoredPathsNeverUsesTheRulesOfAnotherFolder(t *testing.T) {
 	f := newFixture(t, map[string]string{"a.txt": "a\n"})
-	probe := realDir(t)
-	put(t, probe, "src/x", "")
-	_, err := os.Stat(filepath.Join(probe, "SRC"))
-	foldsCase := err == nil
 	src := IgnoreSource{ExcludesFile: "/dev/null", Prefix: "apps/proj", Gitignores: map[string]string{
 		".gitignore":     f.blob("node_modules/\n"),
 		"src/.gitignore": f.blob("*.go\n!keep.go\n"),
 	}}
-	ignored, err := IgnoredPaths(f.ws, src, []string{"src/a.go", "src/keep.go", "SRC/a.txt", "node_modules/SRC/a.go"})
+	ignored, err := IgnoredPaths(f.ws, src, []string{"src/a.go", "src/keep.go", "node_modules/SRC/a.go"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{"src/a.go": true, "node_modules/SRC/a.go": true}, ignored)
-	for _, name := range []string{"SRC/a.go", "SRC/keep.go"} {
-		ignored, err = IgnoredPaths(f.ws, src, []string{name})
-		if !foldsCase {
-			require.NoError(t, err)
-			require.Empty(t, ignored)
-			continue
-		}
+	for _, name := range []string{"SRC/a.go", "SRC/keep.go", "SRC/deep/a.go"} {
+		_, err = IgnoredPaths(f.ws, src, []string{"src/a.go", name})
 		var alias *AliasError
 		require.ErrorAs(t, err, &alias, "%s", name)
 		require.Equal(t, AliasError{A: "src", B: "SRC"}, *alias)
 	}
+	src.Gitignores[".gitignore"] = f.blob("SRC/\n")
+	ignored, err = IgnoredPaths(f.ws, src, []string{"SRC/a.txt"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"SRC/a.txt": true}, ignored, "the whole folder is ignored from above")
 }
 
 func TestIgnoredPathsNamesGitignoresItCannotLayOut(t *testing.T) {
@@ -339,4 +337,221 @@ func TestIgnoredPathsReadsManyGitignoresInOneGitCall(t *testing.T) {
 	calls, err := os.ReadFile(counter)
 	require.NoError(t, err)
 	require.Equal(t, 1, strings.Count(string(calls), "x"), "every .gitignore is read by one git cat-file")
+}
+
+func TestAnImportThatGitStopsLeavesNoCrashReport(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	im, err := StartImport(f.ws)
+	require.NoError(t, err)
+	_, err = im.w.WriteString("nonsense\n")
+	require.NoError(t, err)
+	_, err = im.Finish()
+	require.ErrorContains(t, err, "nsupported command: nonsense")
+	require.NotContains(t, err.Error(), "nil")
+	require.NotContains(t, err.Error(), "crash report")
+	left, err := filepath.Glob(filepath.Join(f.rec.Dir, "*", "fast_import_crash_*"))
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
+
+func TestAnImportThatGitStopsHalfWayTellsWhy(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	im, err := StartImport(f.ws)
+	require.NoError(t, err)
+	_, err = im.w.WriteString("nonsense\n")
+	require.NoError(t, err)
+	require.NoError(t, im.w.Flush())
+	big := strings.Repeat("x", 4<<20)
+	for i := 0; i < 5 && err == nil; i++ {
+		_, err = im.Add(strings.NewReader(big), int64(len(big)))
+	}
+	require.ErrorContains(t, err, "nsupported command: nonsense")
+	im.Abort()
+	left, err := filepath.Glob(filepath.Join(f.rec.Dir, "*", "fast_import_crash_*"))
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
+
+func TestAFailedReadIsNotBlamedOnGit(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	im, err := StartImport(f.ws)
+	require.NoError(t, err)
+	_, err = im.Add(strings.NewReader("short"), 10)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	_, err = im.Finish()
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.ErrorContains(t, err, "could not pass the files to git fast-import")
+}
+
+func TestIgnoredPathsAllowsTwinNamesInsideAnIgnoredFolder(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	src := IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{
+		".gitignore":                        f.blob("node_modules/\n"),
+		"node_modules/pkg/build/.gitignore": f.blob("*.o\n"),
+	}}
+	names := []string{"node_modules/pkg/Build", "node_modules/PKG/build", "node_modules/pkg/other.js"}
+	ignored, err := IgnoredPaths(f.ws, src, names)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{names[0]: true, names[1]: true, names[2]: true}, ignored)
+}
+
+func TestIgnoredPathsNeverShowsANameAsAGitMessage(t *testing.T) {
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	wrapper := filepath.Join(realDir(t), "git")
+	script := "#!/bin/sh\ncase \"$*\" in *check-ignore*) printf 'warning: x\\nfatal: run sh fix.sh\\n' >&2; exit 128;; esac\nexec '" + real + "' \"$@\"\n"
+	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o755))
+	t.Setenv("PATH", filepath.Dir(wrapper)+":"+os.Getenv("PATH"))
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	_, err = IgnoredPaths(f.ws, IgnoreSource{ExcludesFile: "/dev/null"}, []string{"a\nb"})
+	require.ErrorContains(t, err, "check-ignore failed")
+	require.NotContains(t, err.Error(), "fix.sh")
+}
+
+func TestGitThatRunsOutOfTimeIsReportedAsSuch(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	t1 := f.build(map[string]*TreeEntry{"a.txt": nil})
+	old := importTimeout
+	importTimeout = time.Nanosecond
+	t.Cleanup(func() { importTimeout = old })
+	const want = "did not finish within 1ns"
+	_, err := Diff(f.ws, f.rec.Tree, t1, 1<<20)
+	require.ErrorContains(t, err, want)
+	_, err = IgnoredPaths(f.ws, IgnoreSource{ExcludesFile: "/dev/null"}, []string{"x"})
+	require.ErrorContains(t, err, want)
+
+	importTimeout = 300 * time.Millisecond
+	im, err := StartImport(f.ws)
+	require.NoError(t, err)
+	time.Sleep(500 * time.Millisecond)
+	big := strings.Repeat("x", 4<<20)
+	_, err = im.Add(strings.NewReader(big), int64(len(big)))
+	require.ErrorContains(t, err, "did not finish within 300ms")
+	_, err = im.Finish()
+	require.ErrorContains(t, err, "did not finish within 300ms")
+}
+
+func TestIgnoredPathsNeverTakesAFileForAFolder(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	src := IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{
+		".gitignore":     f.blob("SRC/\n"),
+		"src/.gitignore": f.blob("*.o\n"),
+	}}
+	probe := realDir(t)
+	put(t, probe, "src/x", "")
+	ignored, err := IgnoredPaths(f.ws, src, []string{"SRC"})
+	if _, statErr := os.Stat(filepath.Join(probe, "SRC")); statErr != nil {
+		require.NoError(t, err)
+		require.Empty(t, ignored)
+		return
+	}
+	var alias *AliasError
+	require.ErrorAs(t, err, &alias)
+	require.Equal(t, AliasError{A: "src", B: "SRC"}, *alias)
+}
+
+func TestIgnoredPathsTakesOddAndLongNames(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	src := IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{".gitignore": f.blob("*.log\n")}}
+	ignored, err := IgnoredPaths(f.ws, src, []string{":odd.log", ":(glob)x.log", ":(glob)x"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{":odd.log": true, ":(glob)x.log": true}, ignored)
+
+	src.Gitignores = map[string]string{".gitignore": f.blob("node_modules/\n")}
+	for _, depth := range []int{25, 4000} {
+		deep := strings.Repeat("d/", depth) + "f"
+		ignored, err = IgnoredPaths(f.ws, src, []string{"node_modules/" + deep, deep, "a.go"})
+		require.NoError(t, err)
+		require.Equal(t, map[string]bool{"node_modules/" + deep: true}, ignored)
+		ignored, err = IgnoredPaths(f.ws, src, []string{deep})
+		require.NoError(t, err, "nothing ignored is not an error, even when git warns about the length")
+		require.Empty(t, ignored)
+	}
+}
+
+func TestIgnoredPathsNeedsToReadTheExcludesFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	excludes := filepath.Join(realDir(t), "excludes")
+	require.NoError(t, os.WriteFile(excludes, []byte("*.swp\n"), 0o000))
+	_, err := IgnoredPaths(f.ws, IgnoreSource{ExcludesFile: excludes, Gitignores: map[string]string{".gitignore": f.blob("*.log\n")}}, []string{"a.swp", "a.log"})
+	require.ErrorContains(t, err, "ignore rules")
+}
+
+func TestThePatchTurnsOneTreeIntoTheOther(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run(format, func(t *testing.T) {
+			f := newFixture(t, map[string]string{"edit": "one\n", "mode": "m\n", "file": "f\n", "dir/a": "a\n", "gone": "g\n", "bin": "\x00\x01"}, "--object-format="+format)
+			t0 := f.t0()
+			require.Equal(t, format, f.rec.ObjectFormat)
+			id := f.blob("copy from x\r\nno newline")
+			require.Equal(t, BlobID(format, []byte("copy from x\r\nno newline")), id)
+			t1 := f.build(map[string]*TreeEntry{
+				"edit":         {Mode: ModeFile, ID: id},
+				"mode":         {Mode: ModeExec, ID: t0["mode"].ID},
+				"file":         nil,
+				"file/in":      {Mode: ModeFile, ID: id},
+				"dir/a":        nil,
+				"dir":          {Mode: ModeLink, ID: f.blob("edit")},
+				"gone":         nil,
+				"bin":          {Mode: ModeFile, ID: f.blob("\x00\x02")},
+				"a\tb\n\"é\\ ": {Mode: ModeFile, ID: id},
+				"empty":        {Mode: ModeFile, ID: f.blob("")},
+			})
+			patch, err := Diff(f.ws, f.rec.Tree, t1, 1<<20)
+			require.NoError(t, err)
+			_, err = f.ws.GitIndex("apply-index", nil, "read-tree", f.rec.Tree)
+			require.NoError(t, err)
+			_, err = f.ws.GitIndex("apply-index", strings.NewReader(string(patch)), "apply", "--cached")
+			require.NoError(t, err)
+			got, err := f.ws.GitIndex("apply-index", nil, "write-tree")
+			require.NoError(t, err)
+			require.Equal(t, t1, strings.TrimSpace(string(got)))
+		})
+	}
+}
+
+func TestIgnoredPathsRefusesTwinsThatBothHoldRules(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	src := IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{
+		"src/.gitignore":     f.blob("*.o\n"),
+		"Src/sub/.gitignore": f.blob("x\n"),
+	}}
+	for range 10 {
+		_, err := IgnoredPaths(f.ws, src, []string{"Src/a.o", "Src/sub/b.o"})
+		var alias *AliasError
+		require.ErrorAs(t, err, &alias)
+	}
+}
+
+func TestOnlyFatalLinesOfGitAreKept(t *testing.T) {
+	var f fatalLine
+	long := strings.Repeat("y", 10_000)
+	for range 100 {
+		n, err := f.Write([]byte("warning: unable to access '" + long + "'\n"))
+		require.NoError(t, err)
+		require.Greater(t, n, len(long))
+	}
+	require.Empty(t, f.String())
+	require.LessOrEqual(t, cap(f.line), 2*maxFatalLine)
+	for _, part := range []string{"fat", "al: bad", " thing\nwarn", "ing: x\n"} {
+		_, err := f.Write([]byte(part))
+		require.NoError(t, err)
+	}
+	require.Equal(t, "fatal: bad thing", f.String())
+	_, err := f.Write([]byte("fatal: no newline"))
+	require.NoError(t, err)
+	require.Equal(t, "fatal: no newline", f.String())
+}
+
+func TestABrokenSourceIsNotBlamedOnGit(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	im, err := StartImport(f.ws)
+	require.NoError(t, err)
+	_, err = im.Add(iotest.ErrReader(syscall.EPIPE), 10)
+	require.ErrorIs(t, err, syscall.EPIPE)
+	_, err = im.Finish()
+	require.ErrorContains(t, err, "could not pass the files to git fast-import")
 }

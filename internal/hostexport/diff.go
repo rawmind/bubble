@@ -85,7 +85,7 @@ func Diff(ws *copyrecord.Workspace, t0, t1 string, limit int) ([]byte, error) {
 		return nil, fmt.Errorf("bubble: error: the patch is larger than %d bytes; nothing was written", limit)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("bubble: error: git diff failed: %v: %s", err, readout.Inline(strings.TrimSpace(stderr.String())))
+		return nil, gitFailure(ctx, "diff", err, stderr.String())
 	}
 	patch := out.buf.Bytes()
 	if err := RefuseCopiesAndRenames(patch); err != nil {
