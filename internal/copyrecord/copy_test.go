@@ -910,7 +910,8 @@ func TestListHostFilesRefusesABareRepoAndAGitFolder(t *testing.T) {
 
 	dir := newHostRepo(t)
 	_, err = listHostFiles(filepath.Join(dir, ".git"))
-	require.ErrorContains(t, err, "not a work tree")
+	require.Error(t, err)
+	require.Regexp(t, "not a work tree|cannot use bare repository", err.Error(), "older git versions refuse a .git folder themselves")
 }
 
 func TestListHostFilesRunsNoFsmonitorAndKeepsDecomposedNames(t *testing.T) {
