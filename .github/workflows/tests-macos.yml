@@ -22,9 +22,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pick:
+    name: Pick a Mac
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - name: Use our own Mac if it is free, or else GitHub's
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          OWN_CODE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          runner='"macos-latest"'
+          if [ "$OWN_CODE" = true ] && [ -n "$GH_TOKEN" ]; then
+            free=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners" --jq 'any(.runners[]; .status == "online" and (.busy | not) and any(.labels[]; .name == "macOS"))') || free=
+            [ "$free" != true ] || runner='["self-hosted", "macOS"]'
+          fi
+          echo "picked $runner"
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
   unit:
+    needs: pick
     name: Unit tests on macOS (no VM)
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(needs.pick.outputs.runner) }}
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -41,8 +63,12 @@ jobs:
 
       - name: Install GNU tar and find for the export tests
         run: |
-          brew install gnu-tar findutils
-          echo "BUBBLE_TEST_GNU_BIN=$(brew --prefix gnu-tar)/libexec/gnubin:$(brew --prefix findutils)/libexec/gnubin" >> "$GITHUB_ENV"
+          tar=/opt/homebrew/opt/gnu-tar/libexec/gnubin
+          find=/opt/homebrew/opt/findutils/libexec/gnubin
+          if [ ! -x "$tar/tar" ] || [ ! -x "$find/find" ]; then
+            brew install gnu-tar findutils
+          fi
+          echo "BUBBLE_TEST_GNU_BIN=$tar:$find" >> "$GITHUB_ENV"
 
       - name: Unit tests with race detector
         run: go test -race ./...
