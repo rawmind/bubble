@@ -987,6 +987,17 @@ which is macOS-native.
 
 ---
 
+## Working on bubble inside bubble
+
+`Dockerfile.bubble` has Go and the tools that bubble's unit tests need:
+
+```
+bubble shell -f Dockerfile.bubble --preset claude-code
+go test ./...
+```
+
+The integration tests start real VMs, so run those on the Mac.
+
 ## Security
 
 Please report vulnerabilities privately; see [SECURITY.md](SECURITY.md).

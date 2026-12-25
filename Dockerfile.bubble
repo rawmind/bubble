@@ -1,0 +1,11 @@
+FROM golang:1.26-bookworm AS go
+
+FROM node:24-bookworm-slim
+COPY --from=go /usr/local/go /usr/local/go
+RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+ENV LANG=C.UTF-8
+RUN apt-get update && apt-get install -y --no-install-recommends \
+  git curl ripgrep ca-certificates openssh-client bash make gcc libc6-dev rsync sudo iproute2 \
+  && rm -rf /var/lib/apt/lists/*
+RUN useradd -m -s /bin/bash wanderer \
+  && chown -R wanderer:wanderer /usr/local/lib/node_modules /usr/local/bin /usr/local/share
