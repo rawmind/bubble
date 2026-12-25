@@ -31,6 +31,8 @@ have not exported. `bubble shell` warns on a sandbox that still needs this.
 
 ### Added
 
+- A built-in `github-ssh` preset: the agent can push to GitHub and sign commits with SSH keys
+  made for the sandbox.
 - A preset in `~/.config/bubble/presets/` can copy files from your Mac into the sandbox at every
   start with `copy:`, for example an SSH key made for the sandbox. Presets anywhere else may not.
 - `bubble export` refuses a patch that could touch a host file that was never copied in: a new

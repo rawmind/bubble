@@ -30,7 +30,7 @@ want to hear about:
 - one project's sandbox reading another project's files or credentials
 - `bubble export` writing outside the chosen path, or running code from the sandbox on the host
 - files excluded by `.bubbleignore`, or host files outside the project, ending up in the sandbox,
-  other than files that one of your own presets names under `copy:`
+  other than files that a built-in preset or one of your own names under `copy:`
 - the `bubble-handoff` skill applying a patch without approval when its own rules say it must ask
 
 ## What does not

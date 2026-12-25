@@ -8,8 +8,8 @@ and work as usual. Your machine stays out of its reach.
 The first `bubble shell` copies your project into the bubble. Later shells pick up where you
 left off (see [The persistent workspace](#the-persistent-workspace)). `--preset` chooses which
 agent tools are installed (see [Tool presets](#tool-presets)). The agent's logins live in the
-VM, are never copied from your machine unless one of [your own presets](#copying-files-from-your-mac)
-says so, and stay there between sessions. When you want the work on
+VM, are never copied from your machine unless you select a preset that
+[copies files](#copying-files-from-your-mac), and stay there between sessions. When you want the work on
 your machine, `bubble export` brings it back as a patch.
 
 ```
@@ -50,7 +50,7 @@ bubble uses a **VM-native credential model**. The agent's credential files
 (`~/.claude` / `~/.claude.json` for the `claude-code` preset) exist **only inside the
 Lima VM**. They are created without credentials when the sandbox launches, from the mount
 list the selected presets declare, and are **never synced from — or mounted from — your host**,
-unless one of your own presets names a file under [`copy:`](#copying-files-from-your-mac).
+unless a preset you select names a file under [`copy:`](#copying-files-from-your-mac).
 Every container bind-mounts them read-write, so once you authenticate **once** with
 `claude login` inside a `bubble shell` session, that login persists for the lifetime of
 the VM across every future container spun from it.
@@ -619,6 +619,7 @@ status:
 NAME           FROM      STATUS  PATH
 claude-code    built-in  used    -
 cursor-agent   built-in  used    -
+github-ssh     built-in  used    -
 terraform-aws  user      used    /Users/you/.config/bubble/presets/terraform-aws.yaml
 ```
 
@@ -682,7 +683,7 @@ out of date, for instance after a bubble upgrade.)
 
 ### The schema
 
-The two built-ins are the worked examples — they use the **exact same schema** as a
+The built-ins are the worked examples — they use the **exact same schema** as a
 user-authored file, so read them rather than trusting a paraphrase:
 
 - [`internal/preset/builtin/claude-code.yaml`](internal/preset/builtin/claude-code.yaml)
@@ -690,6 +691,8 @@ user-authored file, so read them rather than trusting a paraphrase:
 - [`internal/preset/builtin/cursor-agent.yaml`](internal/preset/builtin/cursor-agent.yaml)
   — mounts plus a `path:` entry, because its installer drops a binary somewhere not
   already on `PATH`.
+- [`internal/preset/builtin/github-ssh.yaml`](internal/preset/builtin/github-ssh.yaml)
+  — copies keys from your Mac with `copy:`.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -702,7 +705,7 @@ user-authored file, so read them rather than trusting a paraphrase:
 | `path` | no | Entries appended to the image `PATH`, home-relative. Flattened across presets in selection order, first-wins. |
 | `install` | one of `mounts`/`install` | Shell run at image build time to install the tool. |
 | `verify` | no | Shell run at image build time to prove the install worked. A non-zero exit **fails the build**. |
-| `copy` | no | Files to copy from your Mac into the sandbox at every start. Only for presets in `~/.config/bubble/presets/`; see [below](#copying-files-from-your-mac). |
+| `copy` | no | Files to copy from your Mac into the sandbox at every start. Only for built-in presets and those in `~/.config/bubble/presets/`; see [below](#copying-files-from-your-mac). |
 | `copy[].from` | yes | The file on your Mac, starting with `~/` or `/`. |
 | `copy[].to` | yes | Home-relative path in the sandbox, directly inside a `kind: dir` mount of the same preset. |
 
@@ -710,68 +713,54 @@ user-authored file, so read them rather than trusting a paraphrase:
 the isolation guarantee.** bubble owns the `/home/<run-user>/` prefix; a preset writes
 `.claude`, never `/home/wanderer/.claude` and never `/Users/you/.claude`. An absolute path
 or a `..` segment is rejected. The one place that names a host path is `copy[].from`, and
-bubble accepts it only in your own presets.
+bubble accepts it only in built-in presets and your own.
 Host files are **never live-mounted** into a bubble sandbox — your project is copied
 in with rsync, and presets do not weaken that.
 
 Paths are also restricted to plain ASCII `[A-Za-z0-9._/-]` (plus `_`), because they are
 interpolated into a provisioning script that runs as root inside the VM.
 
-### Copying files from your Mac
+### Pushing and signing commits with `github-ssh`
 
-A preset in `~/.config/bubble/presets/` can copy files from your Mac into the sandbox, such
-as an SSH key made for the sandbox. This one lets the agent push and sign commits:
-
-```yaml
-name: github-ssh
-
-mounts:
-  - path: .ssh
-    kind: dir
-    mode: "0700"
-
-copy:
-  - from: ~/.ssh/bubble-sandbox_auth
-    to: .ssh/bubble-sandbox_auth
-  - from: ~/.ssh/bubble-sandbox_signing
-    to: .ssh/bubble-sandbox_signing
-  - from: ~/.ssh/bubble-sandbox_identity
-    to: .ssh/bubble-sandbox_identity
-
-install: |
-  if ! command -v ssh >/dev/null || ! command -v ssh-keygen >/dev/null; then
-    if command -v apt-get >/dev/null; then sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-client
-    elif command -v apk >/dev/null; then sudo apk add --no-cache openssh-client
-    elif command -v dnf >/dev/null; then sudo dnf install -y openssh-clients
-    elif command -v zypper >/dev/null; then sudo zypper --non-interactive install openssh-clients
-    elif command -v pacman >/dev/null; then sudo pacman -Sy --noconfirm openssh
-    else echo 'github-ssh: add an SSH client to your Dockerfile' >&2; exit 1
-    fi
-  fi
-  echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts
-  git config --global user.useConfigOnly true
-  git config --global core.sshCommand 'ssh -i ~/.ssh/bubble-sandbox_auth -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.github_known_hosts'
-  git config --global url.git@github.com:.pushInsteadOf https://github.com/
-  git config --global gpg.format ssh
-  git config --global user.signingkey '~/.ssh/bubble-sandbox_signing'
-  git config --global commit.gpgsign true
-  git config --global tag.gpgsign true
-  git config --global include.path '~/.ssh/bubble-sandbox_identity'
-
-verify: |
-  command -v ssh
-  command -v ssh-keygen
-```
-
-The third file holds the name and email for the commits. Create it once on your Mac:
+The built-in `github-ssh` preset lets the agent push to GitHub over SSH and sign its commits.
+It uses keys made only for the sandbox. Create them once on your Mac, without a passphrase:
 
 ```
-git config -f ~/.ssh/bubble-sandbox_identity user.name "$(git config --global user.name)"
-git config -f ~/.ssh/bubble-sandbox_identity user.email "$(git config --global user.email)"
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/bubble-sandbox_auth
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/bubble-sandbox_signing
+git config -f ~/.ssh/bubble-sandbox_identity user.name "Your Name"
+git config -f ~/.ssh/bubble-sandbox_identity user.email "you@example.com"
+```
+
+On GitHub, add `bubble-sandbox_auth.pub` as an **Authentication Key** and
+`bubble-sandbox_signing.pub` as a **Signing Key**. The email must be a verified one on that
+account. Then select the preset:
+
+```
+bubble shell --preset claude-code --preset github-ssh
 ```
 
 With your own Dockerfile (`-f`), the image needs git 2.34 or newer, and either an SSH client or
 `sudo` without a password.
+
+### Copying files from your Mac
+
+A preset in `~/.config/bubble/presets/` can copy files from your Mac into the sandbox:
+
+```yaml
+name: my-tool
+
+mounts:
+  - path: .my-tool
+    kind: dir
+    mode: "0700"
+
+copy:
+  - from: ~/.my-tool/sandbox-token
+    to: .my-tool/token
+```
+
+Among the built-ins, only [`github-ssh`](internal/preset/builtin/github-ssh.yaml) does this.
 
 - The files are copied at every `bubble shell` and `bubble run`, so a replaced key arrives
   with the next start. bubble names each file it copies, never its contents. Changing the preset
@@ -970,7 +959,7 @@ which is macOS-native.
 - **Unsigned binary.** The v1 binary is unsigned; you clear Gatekeeper with
   `xattr -d com.apple.quarantine <binary>` (see Installation).
 - **No tooling by default.** A sandbox with no `--preset` has no agent installed and no
-  credential mounts. Two built-in presets ship (`claude-code`, `cursor-agent`); anything
+  credential mounts. Three built-in presets ship (`claude-code`, `cursor-agent`, `github-ssh`); anything
   else you write yourself. See [Tool presets](#tool-presets).
 - **A preset is code you are trusting.** `install:`/`verify:` are arbitrary shell run at
   image build time inside the VM. bubble does not inspect them.

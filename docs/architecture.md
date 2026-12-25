@@ -231,7 +231,7 @@ end of this section).
 - They are **never synced from, and never mounted from, your host.** Your host's own
   Claude credentials are never exposed to the sandboxed agent.
 - **The exception is `copy:` in a preset.** It copies the files you name from the host at every
-  start, and only a preset in `~/.config/bubble/presets/` may use it, so a cloned repo cannot.
+  start, and only a built-in or a preset in `~/.config/bubble/presets/` may use it, so a cloned repo cannot.
   The files travel over standard input and are unpacked in a folder only root can enter. They
   are then renamed into place (`internal/vm/preset_copy.go`): the agent owns the target folder
   and may be running, so root never writes through a name the agent could turn into a symlink.

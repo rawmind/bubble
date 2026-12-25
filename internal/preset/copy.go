@@ -33,7 +33,7 @@ func (p *Preset) allowCopyFrom(resolved string) error {
 	}
 	user := UserPresetDir()
 	if user == "" || !isUserPresetDir(filepath.Dir(resolved), user) {
-		return fmt.Errorf("bubble: error: preset %q uses copy:, which reads files from your Mac. Only presets in %q may do that, since a cloned repo could ship one that takes your keys; move the preset there if you trust it", resolved, user)
+		return fmt.Errorf("bubble: error: preset %q uses copy:, which reads files from your Mac. Only built-in presets and those in %q may do that, since a cloned repo could ship one that takes your keys; move the preset there if you trust it", resolved, user)
 	}
 	p.mayCopy = true
 	return nil
@@ -92,7 +92,7 @@ func HostFiles(presets []Preset) ([]HostFile, error) {
 		}
 	}
 	if len(problems) > 0 {
-		return nil, fmt.Errorf("bubble: error: a preset copies files from your Mac that bubble cannot read, so the sandbox was not started:\n%s\n→ create them, or change copy: in the preset", strings.Join(problems, "\n"))
+		return nil, fmt.Errorf("bubble: error: a preset copies files from your Mac that bubble cannot read, so the sandbox was not started:\n%s\n→ create them, or start without the preset", strings.Join(problems, "\n"))
 	}
 	return files, nil
 }
