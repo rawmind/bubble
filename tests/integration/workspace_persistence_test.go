@@ -69,19 +69,7 @@ func TestIntegration_WorkspacePersistence(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
-
-	name, err := naming.NameWithPostfix(proj)
-	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
+	proj := reusedProject(t)
 
 	const (
 		sandboxOnlyFile = "agent_persist_marker.txt"
@@ -221,19 +209,10 @@ func TestIntegration_ConcurrentShells(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	warmCmd, warmWant := okSignal("CONCURRENTWARM")
 	warmOut := enterShell(t, bin, proj, warmCmd)
@@ -284,19 +263,10 @@ func TestIntegration_LegacyCatchUpPopulate(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	const (
 		preUpgradeFile = "agent_pre_upgrade_marker.txt"
@@ -340,22 +310,11 @@ func TestIntegration_ComposeRefusesDriftedWorkspaceFile(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(composeManifest), 0o644))
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		downOut, downErr := runBubble(t, bin, proj, "compose", "down")
-		t.Logf("teardown: bubble compose down (%v): %s", downErr, strings.TrimSpace(downOut))
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	upOut, upErr := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
 	require.NoError(t, upErr, "the stack must come up from the clean workspace copy: %s", upOut)
@@ -399,22 +358,13 @@ func TestIntegration_ComposeServicesAreConfined(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	require.NoError(t, os.Mkdir(filepath.Join(proj, "data"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "data", "hello.txt"), []byte("hello\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(composeHardenedManifest), 0o644))
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	up := func(wantErr string) {
 		t.Helper()
@@ -494,6 +444,7 @@ func TestIntegration_SharedWorkspacePersistence(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
+	emptySharedVM(t)
 	projA := scratchProject(t)
 	projB := scratchProject(t)
 
@@ -510,7 +461,6 @@ func TestIntegration_SharedWorkspacePersistence(t *testing.T) {
 	require.NotEqual(t, nameA, nameB, "two scratch projects must derive distinct sandbox names")
 
 	t.Cleanup(func() {
-		destroySharedBestEffort(t, bin, projA)
 		_ = os.RemoveAll(cfgA.OutputDir())
 		_ = os.RemoveAll(cfgB.OutputDir())
 		_ = os.RemoveAll(cfgA.SandboxDir)
@@ -576,19 +526,10 @@ func TestIntegration_WorkspaceReset(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	const (
 		sandboxOnlyFile = "agent_reset_marker.txt"

@@ -162,6 +162,12 @@ func scratchProject(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err, "resolving scratch project symlinks so its VM name matches the binary's os.Getwd-derived name")
+	initScratchProject(t, dir)
+	return dir
+}
+
+func initScratchProject(t *testing.T, dir string) {
+	t.Helper()
 	for _, args := range [][]string{
 		{"init", "-q"},
 		{"config", "commit.gpgsign", "false"},
@@ -174,7 +180,6 @@ func scratchProject(t *testing.T) string {
 	require.NoError(t, err, out)
 	out, err = hostGit(t, dir, "commit", "-q", "-m", "scratch base")
 	require.NoError(t, err, out)
-	return dir
 }
 
 

@@ -5,7 +5,6 @@ package integration
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,7 +17,7 @@ func TestIntegration_MultiRepoReadOnly(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	lib := scratchProject(t)
 	lib2 := scratchProject(t)
 
@@ -29,17 +28,6 @@ func TestIntegration_MultiRepoReadOnly(t *testing.T) {
 	require.NoError(t, err, out)
 	out, err = hostGit(t, lib, "commit", "-q", "-m", "lib base")
 	require.NoError(t, err, out)
-
-	name, err := naming.NameWithPostfix(proj)
-	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	mainName := filepath.Base(proj)
 
@@ -124,9 +112,9 @@ func TestIntegration_SharedMultiRepoFirstShell(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
+	emptySharedVM(t)
 	proj := scratchProject(t)
 	lib := scratchProject(t)
-	t.Cleanup(func() { destroySharedBestEffort(t, bin, proj) })
 
 	okCmd, okWant := okSignal("SHAREDFIRST")
 	got := enterShellWithArgs(t, bin, proj,
@@ -144,7 +132,7 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	lib := scratchProject(t)
 
 	require.NoError(t, os.WriteFile(filepath.Join(lib, "lib.txt"), []byte("one\n"), 0o644))
@@ -158,12 +146,6 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 	require.NoError(t, err)
 	cfg, err := config.New(name)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 	mainName := filepath.Base(proj)
 
 	t.Run("making a read-only repo writable keeps the main repo's work", func(t *testing.T) {
@@ -275,11 +257,11 @@ func TestIntegration_SharedMultiRepoWritable(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
+	emptySharedVM(t)
 	proj := scratchProject(t)
 	other := scratchProject(t)
 	lib := scratchProject(t)
 	otherLib := scratchProject(t)
-	t.Cleanup(func() { destroySharedBestEffort(t, bin, proj) })
 
 	for _, dir := range []string{lib, otherLib} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "lib.txt"), []byte("one\n"), 0o644))
