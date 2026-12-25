@@ -34,7 +34,10 @@ func (e Entry) GitMode() string {
 	}
 }
 
-const KindUnreadable byte = 'u'
+const (
+	KindUnreadable   byte = 'u'
+	KindLockedFolder byte = 'n'
+)
 
 func (e Entry) exportable() bool {
 	return e.Kind == 'f' || e.Kind == 'l' || e.Kind == KindUnreadable
@@ -75,6 +78,8 @@ type Plan struct {
 	NestedBeside     []string
 	Special          []string
 	LeftOutUntracked []string
+	LockedCopied     []string
+	LockedNew        []string
 	Listed           map[string]Entry
 }
 
@@ -147,6 +152,7 @@ func Classify(in Input) Plan {
 		}
 		plan.Listed[e.Name] = e
 	}
+	savedDirs := ParentDirs(keysOf(in.Saved))
 	for name := range in.T0 {
 		e, listed := plan.Listed[name]
 		if newlyHidden(name) {
@@ -168,6 +174,24 @@ func Classify(in Input) Plan {
 	}
 	for name, e := range plan.Listed {
 		if _, inT0 := in.T0[name]; inT0 || e.Kind == 'd' {
+			if e.Kind == KindLockedFolder {
+				plan.LockedCopied = append(plan.LockedCopied, name)
+			}
+			continue
+		}
+		if e.Kind == KindLockedFolder {
+			_, held := t0Dirs[name]
+			_, heldIgnored := savedDirs[name]
+			switch {
+			case held || heldIgnored:
+				plan.LockedCopied = append(plan.LockedCopied, name)
+			case hidden(name + "/"):
+				plan.HiddenNew++
+			case in.NoUntracked:
+				plan.LeftOutUntracked = append(plan.LeftOutUntracked, name)
+			default:
+				plan.LockedNew = append(plan.LockedNew, name)
+			}
 			continue
 		}
 		if e.special() {
@@ -199,6 +223,8 @@ func Classify(in Input) Plan {
 	sort.Strings(plan.NestedBeside)
 	sort.Strings(plan.Special)
 	sort.Strings(plan.LeftOutUntracked)
+	sort.Strings(plan.LockedCopied)
+	sort.Strings(plan.LockedNew)
 	return plan
 }
 

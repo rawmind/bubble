@@ -21,7 +21,7 @@ const (
 
 var findTimePattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
-const listScript = `find . -mindepth 1 \( -name .git -prune -printf 'g 0 0 0 0 %P\0' \) -o \( -type f ! -readable -printf 'u %m %s %T@ %C@ %P\0' \) -o -printf '%y %m %s %T@ %C@ %P\0'; printf 'end %d\0' "$?"`
+const listScript = `find . -mindepth 1 \( -name .git -prune -printf 'g 0 0 0 0 %P\0' \) -o \( -type d ! \( -readable -executable \) -prune -printf 'n %m %s %T@ %C@ %P\0' \) -o \( -type f ! -readable -printf 'u %m %s %T@ %C@ %P\0' \) -o -printf '%y %m %s %T@ %C@ %P\0'; printf 'end %d\0' "$?"`
 
 type fileTime struct {
 	sec  int64
@@ -133,7 +133,7 @@ func parseListRecord(rec []byte) (listEntry, error) {
 		return listEntry{}, listingFail("the sandbox file list has a record bubble cannot read: %q", truncateRecord(rec))
 	}
 	e := listEntry{kind: fields[0][0], name: string(fields[5])}
-	if !strings.ContainsRune("fdlpscbgu", rune(e.kind)) {
+	if !strings.ContainsRune("fdlpscbgun", rune(e.kind)) {
 		return listEntry{}, listingFail("the sandbox file list has an unknown file type %q for %q", string(e.kind), e.name)
 	}
 	mode, err := strconv.ParseUint(string(fields[1]), 8, 32)
