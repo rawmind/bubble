@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - internal/copyrecord/**
+      - internal/hostexport/**
       - internal/preset/**
       - internal/vm/**
       - skills/**
@@ -33,6 +34,11 @@ jobs:
 
       - name: Build binary
         run: make build
+
+      - name: Install GNU tar and find for the export tests
+        run: |
+          brew install gnu-tar findutils
+          echo "BUBBLE_TEST_GNU_BIN=$(brew --prefix gnu-tar)/libexec/gnubin:$(brew --prefix findutils)/libexec/gnubin" >> "$GITHUB_ENV"
 
       - name: Unit tests with race detector
         run: go test -race ./...
