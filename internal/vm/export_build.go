@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"bubble/internal/config"
 	"bubble/internal/copyrecord"
 	"bubble/internal/hostexport"
 	"bubble/internal/readout"
@@ -104,7 +103,7 @@ func savedEntries(rec *copyrecord.Record) map[string]hostexport.Entry {
 	return saved
 }
 
-func buildExport(lock workspaceLock, vmName string, cfg config.Config, t exportTarget, noUntracked, multi bool) (*builtExport, error) {
+func buildExport(t exportTarget, noUntracked, multi bool) (*builtExport, error) {
 	rec, err := openRecordFor(t, multi)
 	if err != nil {
 		return nil, err
@@ -115,14 +114,14 @@ func buildExport(lock workspaceLock, vmName string, cfg config.Config, t exportT
 		return nil, err
 	}
 	r := &builtExport{target: t, rec: rec, ws: ws}
-	if err := r.build(lock, vmName, cfg, noUntracked); err != nil {
+	if err := r.build(noUntracked); err != nil {
 		r.close()
 		return nil, err
 	}
 	return r, nil
 }
 
-func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config, noUntracked bool) error {
+func (r *builtExport) build(noUntracked bool) error {
 	rec, ws, t := r.rec, r.ws, r.target
 	t0, err := hostexport.LoadTree(ws, rec.Tree)
 	if err != nil {
@@ -132,11 +131,7 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	if r.t0Sizes, err = hostexport.BlobSizes(ws, rec.Tree); err != nil {
 		return err
 	}
-	j, err := newJailSpec(vmName, cfg, t.vmPath)
-	if err != nil {
-		return err
-	}
-	listing, err := listCopy(lock, j)
+	listing, err := listCopy(t.read)
 	if err != nil {
 		return err
 	}
@@ -144,13 +139,13 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	for i, e := range listing {
 		entries[i] = toHostEntry(e)
 	}
-	current, err := readBubbleIgnore(t.hostDir)
+	current, err := t.rules()
 	if err != nil {
 		return err
 	}
 	recordRules := hostexport.NewRuleSet(rec.BubbleIgnore)
-	currentRules := hostexport.NewRuleSet(current.rulesInOrder())
-	rulesChanged := !hostexport.SameRules(rec.BubbleIgnore, current.rulesInOrder())
+	currentRules := hostexport.NewRuleSet(current)
+	rulesChanged := !hostexport.SameRules(rec.BubbleIgnore, current)
 	saved := savedEntries(rec)
 	if saved == nil && len(t0) > 0 {
 		r.notes = append(r.notes, "there is no saved list of the copied files, so every copied file was read from the sandbox; the next copy-in or --apply saves one")
@@ -168,7 +163,7 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 		NoUntracked: noUntracked,
 	})
 
-	letters, err := secondLook(lock, j, plan.DeleteCandidates)
+	letters, err := secondLook(t.read, plan.DeleteCandidates)
 	if err != nil {
 		return err
 	}
@@ -222,7 +217,7 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 			first = append(first, e.Name)
 		}
 	}
-	firstPulled, firstIDs, err := r.pull(lock, j, first, budget)
+	firstPulled, firstIDs, err := r.pull(first, budget)
 	if err != nil {
 		return err
 	}
@@ -334,11 +329,11 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	if err := refuseUnreadable(rulesAbove(unreadRules, exported)); err != nil {
 		return err
 	}
-	secondPulled, secondIDs, err := r.pull(lock, j, second, budget)
+	secondPulled, secondIDs, err := r.pull(second, budget)
 	if err != nil {
 		return err
 	}
-	if err := checkParents(lock, j, plan.Listed, first, second); err != nil {
+	if err := checkParents(t.read, plan.Listed, first, second); err != nil {
 		return err
 	}
 
@@ -540,8 +535,8 @@ func (r *builtExport) ruleFileChange() string {
 	}
 	var parts []string
 	for _, c := range r.ruleFile {
-		part := ruleFileVerb(c.Status) + " " + BubbleIgnoreFileName
-		if c.Name != BubbleIgnoreFileName {
+		part := ruleFileVerb(c.Status) + " " + hostexport.BubbleIgnoreFile
+		if c.Name != hostexport.BubbleIgnoreFile {
 			part += " (as " + strconv.Quote(c.Name) + ")"
 		}
 		parts = append(parts, part)
@@ -549,7 +544,7 @@ func (r *builtExport) ruleFileChange() string {
 	return strings.Join(parts, " and ")
 }
 
-func (r *builtExport) pull(lock workspaceLock, j jailSpec, names []string, budget *pullBudget) (map[string]pulledFile, map[string]string, error) {
+func (r *builtExport) pull(names []string, budget *pullBudget) (map[string]pulledFile, map[string]string, error) {
 	if len(names) == 0 {
 		return map[string]pulledFile{}, map[string]string{}, nil
 	}
@@ -557,7 +552,7 @@ func (r *builtExport) pull(lock workspaceLock, j jailSpec, names []string, budge
 	if err != nil {
 		return nil, nil, err
 	}
-	pulled, err := pullFiles(lock, j, names, im, budget)
+	pulled, err := pullFiles(r.target.read, names, im, budget)
 	if err != nil {
 		im.Abort()
 		return nil, nil, err
@@ -693,7 +688,8 @@ func (r *builtExport) describe(plan hostexport.Plan, ignoredNew, ignoredChanged 
 		r.notes = append(r.notes, "the patch adds or changes symlinks: "+joinCapped(outsideLinksFirst(symlinks)))
 	}
 	if r.rec.HostCommit != "" && len(r.patch) > 0 {
-		if head, err := hostGitHEAD(r.target.hostDir); err == nil && head != r.rec.HostCommit {
+		out, err := copyrecord.HostGit(r.target.hostDir, nil, "rev-parse", "--verify", "-q", "HEAD")
+		if head := strings.TrimSpace(string(out)); err == nil && head != r.rec.HostCommit {
 			r.notes = append(r.notes, fmt.Sprintf("the host moved from commit %.12s to %.12s since the copy; the patch is against the files as they were copied", r.rec.HostCommit, head))
 		}
 	}

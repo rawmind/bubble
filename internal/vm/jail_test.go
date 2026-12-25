@@ -34,6 +34,12 @@ func testJail() jailSpec {
 	}
 }
 
+func readerFor(lock workspaceLock, j jailSpec) sandboxReader {
+	return func(stdin []byte, script string, consume func(io.Reader) error) error {
+		return runJail(lock, j, stdin, script, consume)
+	}
+}
+
 func testLock() workspaceLock {
 	held := new(atomic.Bool)
 	held.Store(true)
@@ -104,14 +110,14 @@ func TestRunJailReportsListingAndCommandFailures(t *testing.T) {
 	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
 		return nil, consume(strings.NewReader("f 644 1 1.0 1.0 a\x00"))
 	}
-	_, err := listCopy(testLock(), testJail())
+	_, err := listCopy(readerFor(testLock(), testJail()))
 	require.ErrorContains(t, err, "cut off before its end marker")
 
 	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
 		require.NoError(t, consume(strings.NewReader("f 644 1 1.0 1.0 a\x00end 0\x00")))
 		return []byte("image not found\x1b[31m"), errors.New("exit status 1")
 	}
-	_, err = listCopy(testLock(), testJail())
+	_, err = listCopy(readerFor(testLock(), testJail()))
 	require.ErrorIs(t, err, errJailFailed)
 	require.ErrorContains(t, err, "image not found")
 	require.NotContains(t, err.Error(), "\x1b")
@@ -119,7 +125,7 @@ func TestRunJailReportsListingAndCommandFailures(t *testing.T) {
 	runJailCommand = func(_ string, _ time.Duration, _ []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
 		return nil, consume(strings.NewReader("f 644 1 1.0 1.0 a\x00end 0\x00"))
 	}
-	entries, err := listCopy(testLock(), testJail())
+	entries, err := listCopy(readerFor(testLock(), testJail()))
 	require.NoError(t, err)
 	require.Equal(t, []listEntry{{kind: 'f', mode: 0o644, size: 1, mtime: fileTime{sec: 1}, ctime: fileTime{sec: 1}, name: "a"}}, entries)
 
@@ -131,7 +137,7 @@ func TestRunJailReportsListingAndCommandFailures(t *testing.T) {
 		called = true
 		return nil, nil
 	}
-	_, err = listCopy(testLock(), testJail())
+	_, err = listCopy(readerFor(testLock(), testJail()))
 	require.ErrorContains(t, err, "not a real directory")
 	require.False(t, called, "nothing is read when the source check fails")
 }
@@ -302,7 +308,7 @@ func TestRunJailKeepsTheTimeoutRecognisable(t *testing.T) {
 	runJailCommand = func(string, time.Duration, []byte, func(io.Reader) error, ...string) ([]byte, error) {
 		return nil, fmt.Errorf("%w after 2s", errJailTimeout)
 	}
-	_, err := listCopy(testLock(), testJail())
+	_, err := listCopy(readerFor(testLock(), testJail()))
 	require.ErrorIs(t, err, errJailTimeout)
 	require.ErrorIs(t, err, errJailFailed)
 }
@@ -327,7 +333,7 @@ func TestRunJailRemovesLeftoverAndFailedReaders(t *testing.T) {
 		}
 		return nil, consume(strings.NewReader("end 0\x00"))
 	}
-	_, err := listCopy(testLock(), testJail())
+	_, err := listCopy(readerFor(testLock(), testJail()))
 	require.NoError(t, err)
 	require.Equal(t, []string{"label=" + jailLabelKey + "=proj"}, removed, "leftovers are removed first; a reader that ended well needs no removal")
 	require.True(t, strings.HasPrefix(used, "bubble-jail-") && len(used) == len("bubble-jail-")+16)
@@ -341,12 +347,12 @@ func TestRunJailRemovesLeftoverAndFailedReaders(t *testing.T) {
 		}
 		return nil, fmt.Errorf("%w after 1s", errJailTimeout)
 	}
-	_, err = listCopy(testLock(), testJail())
+	_, err = listCopy(readerFor(testLock(), testJail()))
 	require.Error(t, err)
 	require.Equal(t, []string{"label=" + jailLabelKey + "=proj", "name=" + used}, removed, "a reader that failed is removed by name")
 
 	first := used
-	_, _ = listCopy(testLock(), testJail())
+	_, _ = listCopy(readerFor(testLock(), testJail()))
 	require.NotEqual(t, first, used, "every reader gets a new name")
 
 	runShellExec = func(_ string, args ...string) ([]byte, error) {
@@ -360,7 +366,7 @@ func TestRunJailRemovesLeftoverAndFailedReaders(t *testing.T) {
 		called = true
 		return nil, nil
 	}
-	_, err = listCopy(testLock(), testJail())
+	_, err = listCopy(readerFor(testLock(), testJail()))
 	require.Error(t, err)
 	require.False(t, called, "no new reader starts while an old one cannot be removed")
 }
@@ -375,7 +381,7 @@ func TestRunJailNeedsTheProjectsWorkspaceLock(t *testing.T) {
 		return nil, nil
 	}
 	for _, lock := range []workspaceLock{{}, {sandboxDir: "/other"}} {
-		_, err := listCopy(lock, testJail())
+		_, err := listCopy(readerFor(lock, testJail()))
 		require.ErrorContains(t, err, "workspace lock")
 	}
 	require.False(t, called, "nothing runs in the VM without the lock")
@@ -549,7 +555,7 @@ func TestRunJailUsesTheTokenOfTheLockAlreadyHeld(t *testing.T) {
 	go func() {
 		done <- withWorkspaceLock(cfg, func(lock workspaceLock) error {
 			kept = lock
-			_, err := listCopy(lock, j)
+			_, err := listCopy(readerFor(lock, j))
 			return err
 		})
 	}()
@@ -559,7 +565,7 @@ func TestRunJailUsesTheTokenOfTheLockAlreadyHeld(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("reading inside the lock must not wait for the lock")
 	}
-	_, err := listCopy(kept, j)
+	_, err := listCopy(readerFor(kept, j))
 	require.ErrorContains(t, err, "workspace lock", "a released token is refused")
 }
 
@@ -574,7 +580,7 @@ func TestRunJailPassesTheJailsOwnTimeLimit(t *testing.T) {
 	}
 	j := testJail()
 	j.timeout = 1500 * time.Millisecond
-	_, err := listCopy(testLock(), j)
+	_, err := listCopy(readerFor(testLock(), j))
 	require.NoError(t, err)
 	require.Equal(t, 2*time.Second, got)
 }
@@ -658,13 +664,13 @@ func TestRunJailPrefersTheConnectionErrorOverACutOffList(t *testing.T) {
 	t.Cleanup(func() { runShellExec = origShell })
 	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
 	fakeJailCommand(t, "printf 'f 644 1 1.0 1.0 a\\000'; echo 'ssh: connection lost' >&2; exit 255")
-	_, err := listCopy(testLock(), testJail())
+	_, err := listCopy(readerFor(testLock(), testJail()))
 	require.ErrorIs(t, err, errJailFailed)
 	require.ErrorContains(t, err, "connection lost")
 	require.NotContains(t, err.Error(), "cut off")
 
 	fakeJailCommand(t, "printf 'f 644 1 1.0 1.0 a\\000'; exit 0")
-	_, err = listCopy(testLock(), testJail())
+	_, err = listCopy(readerFor(testLock(), testJail()))
 	require.ErrorContains(t, err, "cut off", "a list that ends early with a clean exit is still a cut-off list")
 }
 

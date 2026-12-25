@@ -72,20 +72,17 @@ func TestAFileInPlaceOfAFolderWithAHiddenFileIsNamed(t *testing.T) {
 }
 
 func TestAFolderThatChangedDuringTheReadIsNoticed(t *testing.T) {
-	origShell, origJail := runShellExec, runJailCommand
-	t.Cleanup(func() { runShellExec, runJailCommand = origShell, origJail })
-	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
 	answer := ""
 	var asked []byte
-	runJailCommand = func(_ string, _ time.Duration, stdin []byte, consume func(io.Reader) error, _ ...string) ([]byte, error) {
+	read := func(stdin []byte, _ string, consume func(io.Reader) error) error {
 		asked = stdin
-		return nil, consume(strings.NewReader(answer))
+		return consume(strings.NewReader(answer))
 	}
 	dir := func(name string, ctime int64) hostexport.Entry {
 		return hostexport.Entry{Kind: 'd', Mode: 0o755, Size: 64, Mtime: hostexport.Stamp{Sec: 1}, Ctime: hostexport.Stamp{Sec: ctime}, Name: name}
 	}
 	listed := map[string]hostexport.Entry{"src": dir("src", 2), "src/a .b": dir("src/a .b", 3)}
-	check := func(names ...string) error { return checkParents(testLock(), testJail(), listed, names) }
+	check := func(names ...string) error { return checkParents(read, listed, names) }
 
 	require.NoError(t, check("top.txt"))
 	require.Nil(t, asked, "nothing to look at")
@@ -129,22 +126,19 @@ func TestTheFolderCheckWithRealTools(t *testing.T) {
 		files = append(files, e.name+"/file")
 	}
 	require.Len(t, listed, len(names))
-	origShell, origJail := runShellExec, runJailCommand
-	t.Cleanup(func() { runShellExec, runJailCommand = origShell, origJail })
-	runShellExec = func(string, ...string) ([]byte, error) { return []byte("bubble-jail: ok"), nil }
-	runJailCommand = func(_ string, _ time.Duration, stdin []byte, consume func(io.Reader) error, args ...string) ([]byte, error) {
-		return nil, consume(strings.NewReader(run(args[len(args)-1], stdin)))
+	read := func(stdin []byte, script string, consume func(io.Reader) error) error {
+		return consume(strings.NewReader(run(script, stdin)))
 	}
-	require.NoError(t, checkParents(testLock(), testJail(), listed, files))
+	require.NoError(t, checkParents(read, listed, files))
 	swap := func(from, to string) {
 		require.NoError(t, os.Rename(filepath.Join(root, from), filepath.Join(root, to)))
 	}
 	time.Sleep(20 * time.Millisecond)
 	swap("-x", "aside")
 	require.NoError(t, os.Symlink("src", filepath.Join(root, "-x")))
-	require.ErrorIs(t, checkParents(testLock(), testJail(), listed, []string{"-x/file"}), errTreeMoved)
+	require.ErrorIs(t, checkParents(read, listed, []string{"-x/file"}), errTreeMoved)
 	require.NoError(t, os.Remove(filepath.Join(root, "-x")))
-	require.ErrorIs(t, checkParents(testLock(), testJail(), listed, []string{"-x/file"}), errTreeMoved)
+	require.ErrorIs(t, checkParents(read, listed, []string{"-x/file"}), errTreeMoved)
 	swap("aside", "-x")
-	require.ErrorIs(t, checkParents(testLock(), testJail(), listed, []string{"-x/file"}), errTreeMoved, "a top folder swapped and put back still shows")
+	require.ErrorIs(t, checkParents(read, listed, []string{"-x/file"}), errTreeMoved, "a top folder swapped and put back still shows")
 }

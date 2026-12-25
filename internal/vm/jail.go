@@ -15,6 +15,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -26,6 +27,7 @@ import (
 
 const jailMountPoint = "/w"
 const jailLabelKey = "bubble.jail"
+const exportLabelKey = "bubble.export"
 const jailStderrLimit = 64 << 10
 
 var jailStepTimeout = defaultSubprocessTimeout
@@ -77,6 +79,17 @@ func newJailSpec(vmName string, cfg config.Config, source string) (jailSpec, err
 		source:     source,
 		timeout:    jailStepTimeout,
 	}, nil
+}
+
+func copyReader(lock workspaceLock, vmName string, cfg config.Config, source string) sandboxReader {
+	spec := sync.OnceValues(func() (jailSpec, error) { return newJailSpec(vmName, cfg, source) })
+	return func(stdin []byte, script string, consume func(io.Reader) error) error {
+		j, err := spec()
+		if err != nil {
+			return err
+		}
+		return runJail(lock, j, stdin, script, consume)
+	}
 }
 
 func canonicalID(id string) (string, error) {
@@ -224,6 +237,20 @@ func checkJailSource(j jailSpec) error {
 		return fmt.Errorf("bubble: error: refusing to read the sandbox copy at %s: the check gave no answer", readout.Inline(j.source))
 	}
 	return subprocess.WrapExitError("Failed to check the sandbox copy before reading it", out, err)
+}
+
+type cappedBuffer struct {
+	buf      bytes.Buffer
+	limit    int
+	exceeded bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.exceeded || c.buf.Len()+len(p) > c.limit {
+		c.exceeded = true
+		return len(p), nil
+	}
+	return c.buf.Write(p)
 }
 
 var jailCommand = func(ctx context.Context, vmName string, args ...string) *exec.Cmd {

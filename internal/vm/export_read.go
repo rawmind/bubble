@@ -77,12 +77,12 @@ func jailPathList(names []string) []byte {
 	return b.Bytes()
 }
 
-func secondLook(lock workspaceLock, j jailSpec, names []string) (string, error) {
+func secondLook(read sandboxReader, names []string) (string, error) {
 	if len(names) == 0 {
 		return "", nil
 	}
 	var answer []byte
-	err := runJail(lock, j, jailPathList(names), secondLookScript, func(r io.Reader) error {
+	err := read(jailPathList(names), secondLookScript, func(r io.Reader) error {
 		data, err := io.ReadAll(io.LimitReader(r, int64(len(names))+64))
 		if err != nil {
 			return listingFail("reading the second look at missing files failed: %v", err)
@@ -100,7 +100,7 @@ func secondLook(lock workspaceLock, j jailSpec, names []string) (string, error) 
 	return letters, nil
 }
 
-func checkParents(lock workspaceLock, j jailSpec, listed map[string]hostexport.Entry, pulls ...[]string) error {
+func checkParents(read sandboxReader, listed map[string]hostexport.Entry, pulls ...[]string) error {
 	dirs := slices.Sorted(maps.Keys(hostexport.ParentDirs(func(yield func(string) bool) {
 		for _, names := range pulls {
 			for _, name := range names {
@@ -116,7 +116,7 @@ func checkParents(lock workspaceLock, j jailSpec, listed map[string]hostexport.E
 	list := jailPathList(dirs)
 	limit := int64(len(list) + len(dirs)*maxRecordFields + maxRecordFields)
 	var answer []byte
-	err := runJail(lock, j, list, parentsScript, func(r io.Reader) error {
+	err := read(list, parentsScript, func(r io.Reader) error {
 		var err error
 		answer, err = io.ReadAll(io.LimitReader(r, limit))
 		return err
@@ -178,12 +178,12 @@ func fromHostEntry(e hostexport.Entry) listEntry {
 	}
 }
 
-func pullFiles(lock workspaceLock, j jailSpec, names []string, im *hostexport.Importer, budget *pullBudget) (map[string]pulledFile, error) {
+func pullFiles(read sandboxReader, names []string, im *hostexport.Importer, budget *pullBudget) (map[string]pulledFile, error) {
 	pulled := make(map[string]pulledFile, len(names))
 	if len(names) == 0 {
 		return pulled, nil
 	}
-	err := runJail(lock, j, jailPathList(names), pullScript, func(r io.Reader) error {
+	err := read(jailPathList(names), pullScript, func(r io.Reader) error {
 		br := bufio.NewReaderSize(r, 1<<16)
 		tr := tar.NewReader(br)
 		for _, want := range names {

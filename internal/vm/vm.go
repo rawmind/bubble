@@ -304,3 +304,15 @@ func removeVMConfigEntities(name string) error {
 	}
 	return nil
 }
+
+func resolveGuestHome(name string) (string, error) {
+	stdout, stderr, err := runShellOutput(name, "sh", "-c", "echo $HOME")
+	if err != nil {
+		return "", subprocess.WrapExitError("Failed to resolve sandbox home directory", stderr, err)
+	}
+	home := lastOutputToken(stdout)
+	if !strings.HasPrefix(home, "/") {
+		return "", fmt.Errorf("bubble: error: the sandbox reported a home directory that is not an absolute path: %q", home)
+	}
+	return home, nil
+}

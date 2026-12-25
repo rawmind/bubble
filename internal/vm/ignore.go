@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"bubble/internal/hostexport"
 )
 
 type IgnoreMatcher struct {
@@ -28,7 +30,7 @@ func (im IgnoreMatcher) toRsyncArgs() []string {
 	return args
 }
 
-const BubbleIgnoreFileName = ".bubbleignore"
+const BubbleIgnoreFileName = hostexport.BubbleIgnoreFile
 
 func readBubbleIgnore(projectDir string) (IgnoreMatcher, error) {
 	data, err := os.ReadFile(filepath.Join(projectDir, BubbleIgnoreFileName))

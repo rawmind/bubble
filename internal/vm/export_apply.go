@@ -24,7 +24,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts ExportOptions,
 	for _, r := range results {
 		if len(r.patch) == 0 && !r.listingSaved {
 			if err := r.rec.SaveListing(r.newListing); err != nil {
-				warnNoListing(err)
+				warnNoListing(os.Stderr, err)
 			}
 		}
 	}
