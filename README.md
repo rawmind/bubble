@@ -735,12 +735,20 @@ copy:
     to: .ssh/bubble-sandbox_auth
   - from: ~/.ssh/bubble-sandbox_signing
     to: .ssh/bubble-sandbox_signing
+  - from: ~/.ssh/bubble-sandbox_identity
+    to: .ssh/bubble-sandbox_identity
 
 install: |
-  command -v ssh >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-client; }
+  if ! command -v ssh >/dev/null || ! command -v ssh-keygen >/dev/null; then
+    if command -v apt-get >/dev/null; then sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-client
+    elif command -v apk >/dev/null; then sudo apk add --no-cache openssh-client
+    elif command -v dnf >/dev/null; then sudo dnf install -y openssh-clients
+    elif command -v zypper >/dev/null; then sudo zypper --non-interactive install openssh-clients
+    elif command -v pacman >/dev/null; then sudo pacman -Sy --noconfirm openssh
+    else echo 'github-ssh: add an SSH client to your Dockerfile' >&2; exit 1
+    fi
+  fi
   echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts
-  git config -f ~/.github_identity user.name "Your Name"
-  git config -f ~/.github_identity user.email "you@example.com"
   git config --global user.useConfigOnly true
   git config --global core.sshCommand 'ssh -i ~/.ssh/bubble-sandbox_auth -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.github_known_hosts'
   git config --global url.git@github.com:.pushInsteadOf https://github.com/
@@ -748,12 +756,22 @@ install: |
   git config --global user.signingkey '~/.ssh/bubble-sandbox_signing'
   git config --global commit.gpgsign true
   git config --global tag.gpgsign true
-  git config --global include.path '~/.github_identity'
+  git config --global include.path '~/.ssh/bubble-sandbox_identity'
 
 verify: |
   command -v ssh
   command -v ssh-keygen
 ```
+
+The third file holds the name and email for the commits. Create it once on your Mac:
+
+```
+git config -f ~/.ssh/bubble-sandbox_identity user.name "$(git config --global user.name)"
+git config -f ~/.ssh/bubble-sandbox_identity user.email "$(git config --global user.email)"
+```
+
+With your own Dockerfile (`-f`), the image needs git 2.34 or newer, and either an SSH client or
+`sudo` without a password.
 
 - The files are copied at every `bubble shell` and `bubble run`, so a replaced key arrives
   with the next start. bubble names each file it copies, never its contents. Changing the preset
