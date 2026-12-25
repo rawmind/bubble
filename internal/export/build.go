@@ -211,40 +211,13 @@ func (r *builtExport) build(noUntracked bool) error {
 			budget.copiedLinks[name] = e.ID
 		}
 	}
-	first := make([]string, 0, len(plan.Pull)+len(newGitignores)+len(copiedGitignores))
-	for _, list := range [][]hostexport.Entry{plan.Pull, newGitignores, copiedGitignores} {
-		for _, e := range list {
-			first = append(first, e.Name)
-		}
+	source := hostexport.IgnoreSource{
+		ExcludesFile: rec.Dir + "/excludes",
+		Prefix:       rec.Prefix,
+		Above:        rec.Above,
 	}
-	firstPulled, firstIDs, err := r.pull(first, budget)
+	firstPulled, firstIDs, err := r.pullWithRules(plan.Pull, slices.Concat(newGitignores, copiedGitignores), changes, &source, budget)
 	if err != nil {
-		return err
-	}
-
-	gitignores := map[string]string{}
-	ruleSizes := map[string]int64{}
-	for name, e := range t0 {
-		if !hostexport.IsGitignore(name) {
-			continue
-		}
-		if _, deleted := changes[name]; deleted {
-			continue
-		}
-		mode, id, size := e.Mode, e.ID, r.t0Sizes[name]
-		if p, ok := firstPulled[name]; ok {
-			mode, id, size = p.mode, firstIDs[name], p.size
-		}
-		if mode != hostexport.ModeLink {
-			gitignores[name], ruleSizes[name] = id, size
-		}
-	}
-	for _, list := range [][]hostexport.Entry{newGitignores, copiedGitignores} {
-		for _, e := range list {
-			gitignores[e.Name], ruleSizes[e.Name] = firstIDs[e.Name], firstPulled[e.Name].size
-		}
-	}
-	if err := refuseHugeRules(ruleSizes); err != nil {
 		return err
 	}
 	var candidates []string
@@ -257,12 +230,7 @@ func (r *builtExport) build(noUntracked bool) error {
 	for _, e := range plan.IgnoredChanged {
 		candidates = append(candidates, e.Name)
 	}
-	ignored, err := hostexport.IgnoredPaths(ws, hostexport.IgnoreSource{
-		ExcludesFile: rec.Dir + "/excludes",
-		Prefix:       rec.Prefix,
-		Above:        rec.Above,
-		Gitignores:   gitignores,
-	}, candidates)
+	ignored, err := hostexport.IgnoredPaths(ws, source, candidates)
 	if err != nil {
 		return err
 	}
@@ -333,7 +301,7 @@ func (r *builtExport) build(noUntracked bool) error {
 	if err != nil {
 		return err
 	}
-	if err := checkParents(t.read, plan.Listed, first, second); err != nil {
+	if err := checkParents(t.read, plan.Listed, slices.Sorted(maps.Keys(firstPulled)), second); err != nil {
 		return err
 	}
 
