@@ -71,13 +71,15 @@ func TestAPresetOutsideTheUserFolderMayNotCopyHostFiles(t *testing.T) {
 		_, err := Resolve(project, []string{arg})
 		require.ErrorContains(t, err, "Only presets in", arg)
 	}
-	rows := List(project)
-	for _, row := range rows {
+	found := false
+	for _, row := range List(project) {
 		if row.Name == "keys" {
+			found = true
 			require.Equal(t, StatusInvalid, row.Status)
 			require.Contains(t, row.Problem, "copy:")
 		}
 	}
+	require.True(t, found)
 
 	UserPresetDir = func() string { return "" }
 	_, err := Resolve(project, []string{"./keys.yaml"})
