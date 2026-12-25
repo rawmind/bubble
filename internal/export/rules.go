@@ -83,15 +83,38 @@ func (r *builtExport) rulesToRead(names []string, source hostexport.IgnoreSource
 	if err != nil {
 		return nil, nil, err
 	}
-	inIgnored := func(name string) bool {
-		for dir := folderOf(name); dir != ""; dir = folderOf(dir) {
-			if ignored[dir] {
-				return true
-			}
-		}
-		return false
-	}
+	inIgnored := func(name string) bool { return underIgnored(name, ignored) }
 	return slices.DeleteFunc(next, inIgnored), slices.DeleteFunc(later, inIgnored), nil
+}
+
+func underIgnored(name string, ignored map[string]bool) bool {
+	for dir := folderOf(name); dir != ""; dir = folderOf(dir) {
+		if ignored[dir] {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *builtExport) checkLockedFolders(dirs []string, source hostexport.IgnoreSource) (int, error) {
+	ignored, err := hostexport.IgnoredFolders(r.ws, source, dirs)
+	if err != nil {
+		return 0, err
+	}
+	var needed []string
+	for _, dir := range dirs {
+		if !ignored[dir] && !underIgnored(dir, ignored) {
+			needed = append(needed, dir)
+		}
+	}
+	return len(dirs) - len(needed), refuseLockedFolders(needed)
+}
+
+func refuseLockedFolders(dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	return listingFail("the sandbox user cannot open these folders, so bubble cannot tell what is in them, and nothing was written: %s. In the sandbox, make them readable (`chmod u+rx <folder>`), then export again; new folders you do not need can also be deleted or added to .gitignore. If root owns files of this project, starting `bubble shell` gives them back to the sandbox user; it does not do that for repos added to the project", quoteNames(dirs))
 }
 
 func topmostRules(names []string) (top, below []string) {

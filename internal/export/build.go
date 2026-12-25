@@ -163,6 +163,9 @@ func (r *builtExport) build(noUntracked bool) error {
 		NoUntracked: noUntracked,
 	})
 
+	if err := refuseLockedFolders(plan.LockedCopied); err != nil {
+		return err
+	}
 	letters, err := secondLook(t.read, plan.DeleteCandidates)
 	if err != nil {
 		return err
@@ -234,6 +237,10 @@ func (r *builtExport) build(noUntracked bool) error {
 	if err != nil {
 		return err
 	}
+	lockedIgnored, err := r.checkLockedFolders(plan.LockedNew, source)
+	if err != nil {
+		return err
+	}
 	hostIgnored := map[string]bool{}
 	if saved == nil && rec.Git {
 		var onHost []string
@@ -261,7 +268,7 @@ func (r *builtExport) build(noUntracked bool) error {
 	var copiedIgnored []string
 	var second []string
 	var unreadable []hostexport.Entry
-	ignoredNew := 0
+	ignoredNew := lockedIgnored
 	for _, e := range newOthers {
 		if ignored[e.Name] {
 			ignoredNew++

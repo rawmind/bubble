@@ -68,6 +68,10 @@ func list(root string, out *bytes.Buffer) {
 		if kind == 'f' && syscall.Access(p, 4) != nil {
 			kind = 'u'
 		}
+		if kind == 'd' && syscall.Access(p, 5) != nil {
+			record(out, 'n', info, rel)
+			return filepath.SkipDir
+		}
 		record(out, kind, info, rel)
 		return nil
 	})
