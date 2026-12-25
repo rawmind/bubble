@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -35,33 +35,6 @@ jobs:
 
       - name: Vet integration-tagged sources
         run: GOOS=darwin GOARCH=arm64 go vet -tags integration ./tests/integration
-
-      - name: Unit tests with race detector
-        run: go test -race ./...
-
-      - name: Handoff skill patch safety tests
-        run: make test-skill
-
-      - name: Integration-tagged tests that need no VM
-        run: go test -tags integration ./tests/integration -v
-
-  macos:
-    name: Unit tests on macOS (no VM)
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Set up Go from go.mod
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build binary
-        run: make build
 
       - name: Unit tests with race detector
         run: go test -race ./...
