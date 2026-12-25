@@ -38,7 +38,7 @@ test-race:
 	$(GO) test -race ./...
 
 test-integration:
-	bash tests/integration/run-isolated.sh
+	bash tests/integration/run-all.sh
 
 test-compose-parser:
 	bash tests/composeparser/run.sh
