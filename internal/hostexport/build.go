@@ -46,10 +46,50 @@ func gitFailure(ctx context.Context, command string, err error, stderr string) e
 	detail := ""
 	for _, line := range strings.Split(stderr, "\n") {
 		if strings.HasPrefix(line, "fatal: ") || (detail == "" && line != "") {
-			detail = ": " + strings.ToValidUTF8(readout.Inline(line[:min(len(line), 300)]), "")
+			detail = ": " + strings.ToValidUTF8(readout.Inline(line[:min(len(line), maxFatalLine)]), "")
 		}
 	}
 	return fmt.Errorf("bubble: error: git %s failed: %w%s", command, err, detail)
+}
+
+const maxFatalLine = 300
+
+type fatalLine struct {
+	line  []byte
+	fatal string
+}
+
+func (f *fatalLine) Write(p []byte) (int, error) {
+	for rest := p; len(rest) > 0; {
+		part, after, ended := bytes.Cut(rest, []byte("\n"))
+		f.line = append(f.line, part[:min(len(part), maxFatalLine-len(f.line))]...)
+		if ended {
+			f.fatal = f.String()
+			f.line = f.line[:0]
+		}
+		rest = after
+	}
+	return len(p), nil
+}
+
+func (f *fatalLine) String() string {
+	if bytes.HasPrefix(f.line, []byte("fatal: ")) {
+		return string(f.line)
+	}
+	return f.fatal
+}
+
+type sourceReader struct {
+	io.Reader
+	err error
+}
+
+func (s *sourceReader) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		s.err = err
+	}
+	return n, err
 }
 
 func StartImport(ws *copyrecord.Workspace) (*Importer, error) {
@@ -79,7 +119,11 @@ func (im *Importer) Add(r io.Reader, size int64) (int, error) {
 	if _, err := fmt.Fprintf(im.w, "blob\nmark :%d\ndata %d\n", im.n, size); err != nil {
 		return 0, im.fail(err)
 	}
-	n, err := io.Copy(im.w, io.LimitReader(r, size))
+	source := &sourceReader{Reader: r}
+	n, err := io.Copy(im.w, io.LimitReader(source, size))
+	if source.err != nil {
+		return 0, im.failRead(source.err)
+	}
 	if err == nil && n != size {
 		err = io.ErrUnexpectedEOF
 	}
@@ -99,6 +143,10 @@ func (im *Importer) fail(err error) error {
 		im.failed = gitFailure(im.ctx, "fast-import", cmp.Or(waitErr, err), im.stderr.String())
 		return im.failed
 	}
+	return im.failRead(err)
+}
+
+func (im *Importer) failRead(err error) error {
 	im.failed = fmt.Errorf("bubble: error: could not pass the files to git fast-import: %w", err)
 	return err
 }
@@ -472,9 +520,10 @@ type twin struct {
 }
 
 func refuseTwinFolders(ws *copyrecord.Workspace, tree string, src IgnoreSource, candidates []string, ignored map[string]bool) error {
-	folders := map[string]string{}
-	for dir := range ParentDirs(maps.Keys(src.Gitignores)) {
-		folders[aliasKey(dir)] = dir
+	folders := map[string][]string{}
+	for _, dir := range slices.Sorted(maps.Keys(ParentDirs(maps.Keys(src.Gitignores)))) {
+		k := aliasKey(dir)
+		folders[k] = append(folders[k], dir)
 	}
 	var twins []twin
 	ask := map[string]bool{}
@@ -486,14 +535,15 @@ func refuseTwinFolders(ws *copyrecord.Workspace, tree string, src IgnoreSource, 
 				end += 1 + next
 			}
 			name := c[:end]
-			folder, ok := folders[aliasKey(name)]
+			same, ok := folders[aliasKey(name)]
 			if !ok {
 				break
 			}
-			if folder == name {
+			other := slices.IndexFunc(same, func(dir string) bool { return dir != name })
+			if other < 0 {
 				continue
 			}
-			t := twin{name: name, folder: folder, ask: name}
+			t := twin{name: name, folder: same[other], ask: name}
 			if name == c {
 				t.ask = path.Dir(name)
 			} else if err := os.MkdirAll(filepath.Join(tree, filepath.FromSlash(src.Prefix), filepath.FromSlash(name)), 0o700); err != nil {
@@ -547,7 +597,7 @@ func checkIgnore(ws *copyrecord.Workspace, tree string, src IgnoreSource, names 
 	cmd := ws.Command(ctx, ignoreIndex, "--work-tree="+tree, "-c", "core.bare=false", "-c", "core.excludesFile="+src.ExcludesFile, "check-ignore", "-z", "--stdin", "--no-index")
 	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_LITERAL_PATHSPECS=") })
 	cmd.Stdin = &stdin
-	var stderr bytes.Buffer
+	var stderr fatalLine
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -556,7 +606,7 @@ func checkIgnore(ws *copyrecord.Workspace, tree string, src IgnoreSource, names 
 			return ignored, nil
 		}
 		if oddNames {
-			stderr.Reset()
+			stderr = fatalLine{}
 		}
 		return nil, gitFailure(ctx, "check-ignore", err, stderr.String())
 	}

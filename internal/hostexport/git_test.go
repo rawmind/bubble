@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -509,4 +511,47 @@ func TestThePatchTurnsOneTreeIntoTheOther(t *testing.T) {
 			require.Equal(t, t1, strings.TrimSpace(string(got)))
 		})
 	}
+}
+
+func TestIgnoredPathsRefusesTwinsThatBothHoldRules(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	src := IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{
+		"src/.gitignore":     f.blob("*.o\n"),
+		"Src/sub/.gitignore": f.blob("x\n"),
+	}}
+	for range 10 {
+		_, err := IgnoredPaths(f.ws, src, []string{"Src/a.o", "Src/sub/b.o"})
+		var alias *AliasError
+		require.ErrorAs(t, err, &alias)
+	}
+}
+
+func TestOnlyFatalLinesOfGitAreKept(t *testing.T) {
+	var f fatalLine
+	long := strings.Repeat("y", 10_000)
+	for range 100 {
+		n, err := f.Write([]byte("warning: unable to access '" + long + "'\n"))
+		require.NoError(t, err)
+		require.Greater(t, n, len(long))
+	}
+	require.Empty(t, f.String())
+	require.LessOrEqual(t, cap(f.line), 2*maxFatalLine)
+	for _, part := range []string{"fat", "al: bad", " thing\nwarn", "ing: x\n"} {
+		_, err := f.Write([]byte(part))
+		require.NoError(t, err)
+	}
+	require.Equal(t, "fatal: bad thing", f.String())
+	_, err := f.Write([]byte("fatal: no newline"))
+	require.NoError(t, err)
+	require.Equal(t, "fatal: no newline", f.String())
+}
+
+func TestABrokenSourceIsNotBlamedOnGit(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	im, err := StartImport(f.ws)
+	require.NoError(t, err)
+	_, err = im.Add(iotest.ErrReader(syscall.EPIPE), 10)
+	require.ErrorIs(t, err, syscall.EPIPE)
+	_, err = im.Finish()
+	require.ErrorContains(t, err, "could not pass the files to git fast-import")
 }
