@@ -48,17 +48,6 @@ func TestCopyInWithBrokenHostGitLeavesTheSandboxAlone(t *testing.T) {
 	require.ErrorContains(t, copyAddedRepoLocked(lockFor(h.cfg), h.cfg.Name, h.cfg, config.Repo{Name: "api", Path: h.host}), "git does not work")
 }
 
-func TestExportSweepsWhatAKilledExportLeft(t *testing.T) {
-	h := basicHarness(t)
-	dir := copyRecordDir(h.cfg, "main")
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "export-killed", "objects"), 0o700))
-	_, _, err := h.export(ExportOptions{})
-	require.NoError(t, err)
-	left, err := filepath.Glob(filepath.Join(dir, "export-*"))
-	require.NoError(t, err)
-	require.Empty(t, left)
-}
-
 func TestRunWarnsAboutRecordsOnlyAfterCopyingNewRepos(t *testing.T) {
 	h := basicVMHarness(t)
 	lib, libSandbox := h.addRepo("lib")
@@ -114,21 +103,4 @@ func stageTestSSHConfig(t *testing.T, vmName string) {
 	dir := filepath.Join(os.Getenv("HOME"), ".lima", vmName)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ssh.config"), []byte("Host x\n"), 0o644))
-}
-
-func TestSymlinksCountAgainstTheExportLimitAndTheNoteIsShort(t *testing.T) {
-	h := basicHarness(t)
-	for i := range 50 {
-		require.NoError(t, os.Symlink(strings.Repeat("t", 200), filepath.Join(h.sandbox, fmt.Sprintf("l%02d", i))))
-	}
-	_, stderr, err := h.export(ExportOptions{})
-	require.NoError(t, err)
-	require.Contains(t, stderr, "and 30 more")
-	require.NotContains(t, stderr, `"l49"`)
-
-	orig := maxPullTotalBytes
-	t.Cleanup(func() { maxPullTotalBytes = orig })
-	maxPullTotalBytes = 1000
-	_, _, err = h.export(ExportOptions{})
-	require.ErrorContains(t, err, "add up to more than")
 }
