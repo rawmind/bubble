@@ -743,6 +743,17 @@ bubble shell --preset claude-code --preset github-ssh
 With your own Dockerfile (`-f`), the image needs git 2.34 or newer, and either an SSH client or
 `sudo` without a password.
 
+> **The agent, and any code it runs, can read these keys and send them out.** Its work can
+> reach GitHub without `bubble export` and your review.
+>
+> - An Authentication Key can write to **every repo its account can write to**. To limit it to
+>   one repo, add `bubble-sandbox_auth.pub` as a **deploy key** with write access to that repo
+>   instead, or use a separate GitHub account.
+> - **Verified** on these commits means that they were signed in the sandbox, not that you wrote
+>   or reviewed them.
+> - Protect the main branch, so that a push there needs a reviewed pull request.
+> - Dropping the preset leaves the keys in the VM. To revoke them, delete them on GitHub.
+
 ### Copying files from your Mac
 
 A preset in `~/.config/bubble/presets/` can copy files from your Mac into the sandbox:
@@ -772,10 +783,8 @@ Among the built-ins, only [`github-ssh`](internal/preset/builtin/github-ssh.yaml
 - A preset anywhere else that uses `copy:` is refused, also when you select it by path: a cloned
   repo could ship one that takes your keys.
 
-> **Anything in the sandbox can read a copied file and send it out.** With a key that can push,
-> the agent's work can reach GitHub without `bubble export` and your review. Use a key made only
-> for the sandbox, without a passphrase, on a GitHub account that can write only to the repos
-> it needs. Add the signing key there as a **Signing Key**, and protect the main branch.
+> **Anything in the sandbox can read a copied file and send it out.** Use a key or
+> token made only for the sandbox, with no more access than it needs.
 
 ### Presets are code — only run presets you trust
 
