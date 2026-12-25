@@ -155,3 +155,35 @@ func TestHostCheckTakesAPathThePatchTurnsBetweenFileAndFolder(t *testing.T) {
 	put(t, f.host, "other/x", "x\n")
 	require.Error(t, check.Check([]Change{{'A', "other"}}), "a folder that was not copied is never replaced")
 }
+
+func TestHostCheckRefusesNamesTheDiskCannotStore(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	check := HostCheck{RepoDir: f.host, T0: f.t0()}
+	require.NoError(t, check.Check([]Change{{'A', "caf\u00e9/\u65e5\u672c.txt"}, {'A', "cafe\u0301.txt"}}))
+	for _, name := range []string{"bad\xff", "new/bad\xff\x1b[31m/x"} {
+		err := check.Check([]Change{{'M', "a.txt"}, {'A', name}})
+		if os.WriteFile(filepath.Join(realDir(t), "bad\xff"), nil, 0o600) == nil {
+			require.NoError(t, err)
+			continue
+		}
+		var hc *HostCheckError
+		require.ErrorAs(t, err, &hc, "%q", name)
+		require.ErrorContains(t, err, "a name this Mac cannot store")
+		require.NotContains(t, err.Error(), "\x1b")
+	}
+}
+
+func TestHostCheckErrorsAreShortAndPlain(t *testing.T) {
+	f := newFixture(t, map[string]string{"src/a.go": "a\n"})
+	check := HostCheck{RepoDir: f.host, CopiedDirs: map[string]struct{}{"src": {}}, T0: f.t0()}
+	err := check.Check([]Change{{'A', "src/" + strings.Repeat("\x1b", 300)}})
+	require.ErrorContains(t, err, "could not be checked on the host: file name too long")
+	require.NotContains(t, err.Error(), "\x1b")
+
+	put(t, f.host, "src/.DS_Store", "")
+	err = check.Check([]Change{{'D', "src/a.go"}, {'A', "src"}})
+	require.ErrorContains(t, err, `"src/.DS_Store", which the patch does not delete. Move it out of that folder on the host`)
+
+	put(t, f.host, ".gitattributes", "*.w filter=\x1b[31mred\n")
+	require.NotContains(t, AttributeHint(f.host, []string{"q.w"}), "\x1b")
+}

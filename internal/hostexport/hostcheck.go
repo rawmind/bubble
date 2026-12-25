@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"bubble/internal/copyrecord"
 	"bubble/internal/readout"
@@ -165,7 +166,7 @@ func (h HostCheck) Check(changes []Change) error {
 				break
 			}
 			if err != nil {
-				return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("could not be checked on the host: %v", err)}
+				return &HostCheckError{Name: c.Name, Reason: "could not be checked on the host: " + plainCause(err)}
 			}
 			if !info.IsDir() {
 				if h.replacedOnHost(dir, deleted) {
@@ -187,7 +188,7 @@ func (h HostCheck) Check(changes []Change) error {
 		}
 		info, err := hostLstat(repoDir, c.Name)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("could not be checked on the host: %v", err)}
+			return &HostCheckError{Name: c.Name, Reason: "could not be checked on the host: " + plainCause(err)}
 		}
 		if err == nil && h.alreadyOnHost(c.Name) {
 			continue
@@ -202,7 +203,7 @@ func (h HostCheck) Check(changes []Change) error {
 					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds the folder %s, which has no files in it, so a patch cannot delete it. Delete it on the host, with any empty folders in it, then export again", strconv.Quote(left))}
 				}
 				if werr == nil {
-					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds %s, which the patch does not delete. %s", strconv.Quote(left), addConflictRemedy)}
+					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds %s, which the patch does not delete. Move it out of that folder on the host, then export again. %s", strconv.Quote(left), addConflictRemedy)}
 				}
 			}
 		}
@@ -211,6 +212,50 @@ func (h HostCheck) Check(changes []Change) error {
 		}
 		if err == nil {
 			return &HostCheckError{Name: c.Name, Reason: "is a new file in the sandbox, but the host already has a file or folder of that name (in some letter case or Unicode form) that was not copied in and does not hold what the patch adds. " + addConflictRemedy}
+		}
+	}
+	return checkNamesFit(changes)
+}
+
+func plainCause(err error) string {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return readout.Inline(err.Error())
+}
+
+func isASCII(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r >= utf8.RuneSelf }) < 0
+}
+
+func checkNamesFit(changes []Change) error {
+	dir := ""
+	tried := map[string]bool{}
+	for _, c := range changes {
+		if c.Status != 'A' || isASCII(c.Name) {
+			continue
+		}
+		for _, part := range strings.Split(c.Name, "/") {
+			if tried[part] || isASCII(part) {
+				continue
+			}
+			tried[part] = true
+			if dir == "" {
+				made, err := os.MkdirTemp("", "bubble-names-")
+				if err != nil {
+					return fmt.Errorf("bubble: error: could not create a temp folder to check the new file names: %w", err)
+				}
+				defer os.RemoveAll(made)
+				dir = made
+			}
+			path := filepath.Join(dir, part)
+			if err := os.Mkdir(path, 0o700); err != nil {
+				return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("has %s in its path, a name this Mac cannot store (%s). Rename it in the sandbox, then export again", strconv.Quote(part), plainCause(err))}
+			}
+			if err := os.Remove(path); err != nil {
+				return fmt.Errorf("bubble: error: could not check the new file names: %s", plainCause(err))
+			}
 		}
 	}
 	return nil
@@ -406,7 +451,7 @@ func AttributeHint(repoDir string, names []string) string {
 			for i := 0; i+2 < len(parts); i += 3 {
 				if parts[i+2] != "unspecified" && !seen[parts[i]] {
 					seen[parts[i]] = true
-					found = append(found, strconv.Quote(parts[i])+" ("+parts[i+1]+"="+parts[i+2]+")")
+					found = append(found, strconv.Quote(parts[i])+" ("+parts[i+1]+"="+readout.Inline(parts[i+2])+")")
 				}
 			}
 		}
