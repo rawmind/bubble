@@ -122,7 +122,6 @@ type exportTarget struct {
 	hostDir     string
 	defaultPath string
 	recordDir   string
-	rules       func() ([]string, error)
 	read        sandboxReader
 }
 

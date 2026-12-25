@@ -231,32 +231,15 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 	if addedRepoNeedsCopy(repo, states[repo.Name]) {
 		return nil
 	}
-	targets := []exportTarget{addedExportTarget(cfg, repo)}
-	copies, err := copyPaths(vmName, cfg, targets)
-	if err != nil {
+	ws := &sandboxWorkspace{vmName: vmName, cfg: cfg}
+	if err := ws.findHome(); err != nil {
 		return err
 	}
-	var patch []byte
-	var summary string
-	onHost := false
-	err = withWorkspaceLock(cfg, func(lock workspaceLock) error {
-		attachReaders(lock, vmName, cfg, targets, copies)
-		r, err := buildExportRetrying(targets[0], false, true)
-		if err != nil {
-			return err
-		}
-		defer r.close()
-		patch, summary = r.patch, r.summary()
-		onHost = r.alreadyOnHost()
-		return nil
-	})
+	summary, found, err := unexportedChanges(ws, cfg, repo)
 	if err != nil {
 		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(strings.TrimPrefix(err.Error(), "bubble: error: "))), remedy)
 	}
-	if len(patch) == 0 {
-		return nil
-	}
-	if onHost {
+	if !found {
 		return nil
 	}
 	if summary == "" {
