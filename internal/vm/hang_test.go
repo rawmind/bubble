@@ -68,7 +68,6 @@ func TestLimaCalls_EndWhenLimaHangs(t *testing.T) {
 		"delete":       func() error { _, err := runDestroy("vm0"); return err },
 		"list":         func() error { _, err := runList("vm0"); return err },
 		"list all":     func() error { _, err := runListAll(); return err },
-		"export":       func() error { _, _, err := runExportContainer("vm0", "true"); return err },
 	}
 	shrinkLimaTimeouts(t)
 	stageFakeLimactl(t, hangingLimactl)

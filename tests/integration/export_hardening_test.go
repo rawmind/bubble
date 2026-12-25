@@ -16,7 +16,7 @@ import (
 	"bubble/internal/naming"
 )
 
-func TestIntegration_ExportIgnoresSandboxGitHooks(t *testing.T) {
+func TestIntegration_ExportRunsNoSandboxGitCode(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
@@ -62,14 +62,17 @@ func TestIntegration_ExportIgnoresSandboxGitHooks(t *testing.T) {
 	out, err := runBubble(t, bin, proj, "export")
 	require.NoError(t, err, "export must succeed: %s", out)
 
-	_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "test", "!", "-e", "FSMONITOR_RAN")
-	require.Equal(t, 0, code, "export must not execute the sandbox's core.fsmonitor hook: %s", stderr)
+	_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "sh", "-c", "test ! -e FSMONITOR_RAN && test ! -e FILTER_RAN && test ! -e leaked.txt")
+	require.Equal(t, 0, code, "export must run neither the sandbox's core.fsmonitor hook nor its clean filter: the patch is built on the host from file contents: %s", stderr)
 
-	_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "test", "-e", "FILTER_RAN")
-	require.Equal(t, 0, code, "the clean filter is expected to run during export (git has no switch to disable it); this proves sandbox code executing in the export container still cannot reach the host: %s", stderr)
-
-	leaked, _, _ := runBubbleRun(t, bin, proj, "", "--no-sync", "--", "sh", "-c", "cat leaked.txt 2>/dev/null")
-	require.NotContains(t, leaked, "HOST SECRET MARKER", "code in the export container must not be able to read host files")
+	_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "sh", "-c", "echo x > locked.txt && chmod 000 locked.txt")
+	require.Equal(t, 0, code, "%s", stderr)
+	out, err = runBubble(t, bin, proj, "export", "--dry-run")
+	require.Error(t, err, "a file the sandbox user cannot read must stop the export: %s", out)
+	require.Contains(t, out, `"locked.txt"`)
+	require.NotContains(t, out, "kept changing")
+	_, stderr, code = runBubbleRun(t, bin, proj, "", "--no-sync", "--", "rm", "-f", "locked.txt")
+	require.Equal(t, 0, code, "%s", stderr)
 
 	info, err := os.Lstat(cfg.PatchFilePath())
 	require.NoError(t, err)

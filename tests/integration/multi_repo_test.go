@@ -152,6 +152,7 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 	require.NoError(t, err, out)
 	out, err = hostGit(t, lib, "commit", "-q", "-m", "lib base")
 	require.NoError(t, err, out)
+	require.NoError(t, os.WriteFile(filepath.Join(lib, ".git", "info", "exclude"), []byte("hostignored\n"), 0o644))
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
@@ -248,16 +249,24 @@ func TestIntegration_MultiRepoWritable(t *testing.T) {
 	})
 
 	t.Run("once applied on the host it can go read-only without a commit", func(t *testing.T) {
-		_, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "echo x > ~/bubble/lib/hidden && echo hidden >> ~/bubble/lib/.git/info/exclude")
+		_, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "echo x > ~/bubble/lib/hidden && echo hidden >> ~/bubble/lib/.git/info/exclude && echo x > ~/bubble/lib/hostignored")
 		require.Equal(t, 0, code, "stderr: %s", stderr)
 
-		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+":ro", "--", "sh", "-c", "cat ~/bubble/lib/libnew.txt; test -e ~/bubble/lib/hidden || echo HIDDEN\"\"GONE; touch ~/bubble/lib/y 2>/dev/null || echo RO\"\"AGAIN")
+		out, err := runBubble(t, bin, proj, "repo", "rm", "lib")
+		require.Error(t, err, "the sandbox's own .git/info/exclude must not hide a new file from the check")
+		require.Contains(t, out, "refusing to remove repo lib")
+		require.Contains(t, out, "1 file changed", "the host's .git/info/exclude, as copied, hides hostignored")
+
+		_, stderr, code = runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "rm ~/bubble/lib/hidden")
+		require.Equal(t, 0, code, "stderr: %s", stderr)
+
+		stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+":ro", "--", "sh", "-c", "cat ~/bubble/lib/libnew.txt; test -e ~/bubble/lib/hostignored || echo HIDDEN\"\"GONE; touch ~/bubble/lib/y 2>/dev/null || echo RO\"\"AGAIN")
 		require.Equal(t, 0, code, "stderr: %s", stderr)
 		require.Contains(t, stdout, "new")
 		require.Contains(t, stdout, "HIDDENGONE", "going read-only copies the repo in again from the host")
 		require.Contains(t, stdout, "ROAGAIN")
 
-		out, err := runBubble(t, bin, proj, "repo", "rm", "lib")
+		out, err = runBubble(t, bin, proj, "repo", "rm", "lib")
 		require.NoError(t, err, out)
 	})
 }

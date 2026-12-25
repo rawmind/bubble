@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"io"
 	"os"
 	"runtime"
 	"sync/atomic"
@@ -19,6 +20,7 @@ func TestMain(m *testing.M) {
 	defaultSaveCopyListing = saveCopyListing
 	recordedCopy = func(_ copyrecord.Job, push func() ([]string, error)) error { _, err := push(); return err }
 	saveCopyListing = func(workspaceLock, string, config.Config, string, string) error { return nil }
+	warnMissingCopyRecords = func(io.Writer, config.Config) {}
 	if runtime.GOOS != "darwin" {
 		runSysctlMemsize = func() ([]byte, error) { return []byte("34359738368\n"), nil }
 	}
