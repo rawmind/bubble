@@ -2,15 +2,19 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Write to bubble@devs.team with:
+Please do not open a public issue. Report it privately on GitHub: open the
+[Security tab](https://github.com/rawmind/bubble/security) and choose **Report a
+vulnerability**. If you would rather not use GitHub, write to bubble@devs.team.
+
+Please include:
 
 - the bubble version (`bubble --version`), the macOS version, and whether the Mac is Intel or
   Apple silicon
 - what an attacker could do, and what they need to have first
 - steps to reproduce it, or a proof of concept
 
-Please leave real credentials and private code out of the report. You will get a reply by
-email, and we will agree with you on when to publish the details. If you would like to be
+Please leave real credentials and private code out of the report. You will get a reply
+where you sent the report, and we will agree with you on when to publish the details. If you would like to be
 credited, say so in the report.
 
 ## Supported versions
