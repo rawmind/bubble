@@ -385,8 +385,7 @@ func syncDir(lock workspaceLock, vmName string, cfg config.Config, source, dest,
 	if err := recordedCopy(job, push); err != nil {
 		return err
 	}
-	saveCopyListing(lock, vmName, cfg, dest, job.Dir)
-	return nil
+	return saveCopyListing(lock, vmName, cfg, dest, job.Dir)
 }
 
 func repairRootOwnedWorkspaceFiles(vmName string, cfg config.Config, workspaceDest string) error {

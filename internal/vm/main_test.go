@@ -18,7 +18,7 @@ func TestMain(m *testing.M) {
 	defaultRecordedCopy = recordedCopy
 	defaultSaveCopyListing = saveCopyListing
 	recordedCopy = func(_ copyrecord.Job, push func() ([]string, error)) error { _, err := push(); return err }
-	saveCopyListing = func(workspaceLock, string, config.Config, string, string) {}
+	saveCopyListing = func(workspaceLock, string, config.Config, string, string) error { return nil }
 	if runtime.GOOS != "darwin" {
 		runSysctlMemsize = func() ([]byte, error) { return []byte("34359738368\n"), nil }
 	}

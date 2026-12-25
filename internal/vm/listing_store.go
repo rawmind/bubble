@@ -31,29 +31,35 @@ func decodeListing(data []byte) ([]listEntry, error) {
 	return parseListing(bytes.NewReader(data), maxListEntries, maxListNameBytes)
 }
 
-var saveCopyListing = func(lock workspaceLock, vmName string, cfg config.Config, dest, recordDir string) {
+var saveCopyListing = func(lock workspaceLock, vmName string, cfg config.Config, dest, recordDir string) error {
+	err := listIntoRecord(lock, vmName, cfg, dest, recordDir)
+	if errors.Is(err, errJailInterrupted) {
+		return err
+	}
+	if err != nil {
+		warnNoListing(err)
+	}
+	return nil
+}
+
+func listIntoRecord(lock workspaceLock, vmName string, cfg config.Config, dest, recordDir string) error {
 	rec, err := copyrecord.Open(recordDir)
 	if errors.Is(err, copyrecord.ErrNoRecord) {
 		slog.Debug("no copy record to save a listing into", "dir", recordDir)
-		return
+		return nil
 	}
 	if err != nil {
-		warnNoListing(err)
-		return
+		return err
 	}
 	j, err := newJailSpec(vmName, cfg, dest)
 	if err != nil {
-		warnNoListing(err)
-		return
+		return err
 	}
 	entries, err := listCopy(lock, j)
 	if err != nil {
-		warnNoListing(err)
-		return
+		return err
 	}
-	if err := rec.SaveListing(encodeListing(entries)); err != nil {
-		warnNoListing(err)
-	}
+	return rec.SaveListing(encodeListing(entries))
 }
 
 func warnNoListing(err error) {
