@@ -231,45 +231,36 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 	if addedRepoNeedsCopy(repo, states[repo.Name]) {
 		return nil
 	}
-	hostHEAD, err := hostGitHEAD(repo.Path)
-	if err != nil {
-		return fmt.Errorf("%s: could not read the host commit of %s to compare: %v — %s", refusal, readout.Inline(repo.Path), err, remedy)
-	}
-	guestHome, err := resolveGuestHome(vmName)
-	if err != nil {
+	targets := []exportTarget{{name: repo.Name, added: true, hostDir: repo.Path, defaultPath: cfg.RepoPatchFilePath(repo.Name), recordDir: copyRecordDir(cfg, copyRecordKey(repo.Name))}}
+	if err := resolveTargetPaths(vmName, cfg, targets); err != nil {
 		return err
 	}
-	dest, _ := addedRepoPaths(guestHome, vmName, cfg, repo.Name)
-	var patch, out []byte
-	err = withWorkspaceLock(cfg, func(workspaceLock) error {
-		var runErr error
-		patch, out, runErr = runExportContainer(vmName, buildExportContainerArgs(dest, workspaceMountPoint(cfg, repo.Name), hostHEAD, cfg.ContainerdUser, cfg.Name, imageTagFor(vmName, cfg), false, false)...)
-		return runErr
+	var patch []byte
+	var summary string
+	onHost := false
+	err = withWorkspaceLock(cfg, func(lock workspaceLock) error {
+		r, err := buildExportRetrying(lock, vmName, cfg, targets[0], false, true)
+		if err != nil {
+			return err
+		}
+		defer r.close()
+		patch, summary = r.patch, r.summary()
+		onHost = r.alreadyOnHost()
+		return nil
 	})
 	if err != nil {
-		if strings.Contains(string(out), headMismatchMarker) {
-			return fmt.Errorf("%s: its history no longer contains the host commit %.12s — %s", refusal, hostHEAD, remedy)
-		}
-		detail := strings.TrimSpace(string(out))
-		if detail == "" {
-			detail = err.Error()
-		}
-		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(detail)), remedy)
+		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(strings.TrimPrefix(err.Error(), "bubble: error: "))), remedy)
 	}
 	if len(patch) == 0 {
 		return nil
 	}
-	if refuseCopiesAndRenames(patch) == nil {
-		if _, err := runHostGitApply(repo.Path, patch, "--reverse", "--check"); err == nil {
-			return nil
-		}
+	if onHost {
+		return nil
 	}
-	stat, _ := parseExportSummary(string(readout.Console(out)))
-	summary := strings.TrimSpace(stat)
 	if summary == "" {
-		summary = "untracked files"
+		summary = "new files"
 	}
-	return fmt.Errorf("%s (%s) — %s", refusal, readout.Inline(lastLine(summary)), remedy)
+	return fmt.Errorf("%s (%s) — %s", refusal, summary, remedy)
 }
 
 func lastLine(s string) string {

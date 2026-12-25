@@ -104,20 +104,23 @@ func TestIntegration_ExportOverhaul(t *testing.T) {
 			"a .gitignore'd file must be excluded (--exclude-standard preserved): %s", body)
 
 		out2, err2 := runBubble(t, bin, proj, "export")
-		require.NoError(t, err2,
-			"a second consecutive export must still succeed — the git add -N / git reset cycle must not corrupt the sandbox: %s", out2)
+		require.NoError(t, err2, "a second consecutive export must still succeed: %s", out2)
+		patch2, rerr := os.ReadFile(cfg.PatchFilePath())
+		require.NoError(t, rerr)
+		require.Equal(t, body, string(patch2), "the same sandbox must give the same patch bytes")
 
 		_, stderrDefault, derr := runBubbleSplit(t, bin, proj, "export")
 		require.NoError(t, derr,
 			"default export (stderr-split) must succeed: %s", stderrDefault)
-		require.NotContains(t, stderrDefault, "untracked file(s) were not included",
-			"the default capture path folds untracked files into the patch, so it must NOT print the untracked warning: %s", stderrDefault)
+		require.NotContains(t, stderrDefault, "--no-untracked",
+			"the default export takes new files, so it must not say any were left out: %s", stderrDefault)
 
 		_, stderrNoUntracked, nerr := runBubbleSplit(t, bin, proj, "export", "--no-untracked")
 		require.NoError(t, nerr,
 			"`bubble export --no-untracked` must succeed: %s", stderrNoUntracked)
-		require.Contains(t, stderrNoUntracked, "untracked file(s) were not included",
-			"--no-untracked genuinely excludes untracked files, so the warning MUST fire: %s", stderrNoUntracked)
+		require.Contains(t, stderrNoUntracked, "left out because of --no-untracked",
+			"--no-untracked leaves new files out, so it must say so: %s", stderrNoUntracked)
+		require.Contains(t, stderrNoUntracked, textFile, "the left-out files are named: %s", stderrNoUntracked)
 	})
 
 	t.Run("DryRun_PreviewsAndWritesNothing", func(t *testing.T) {
@@ -194,26 +197,42 @@ func TestIntegration_ExportOverhaul(t *testing.T) {
 			"--apply must never auto-commit — host HEAD must be unchanged")
 	})
 
-	t.Run("HeadDivergenceGuard_RefusesCleanlyLeavingHostUntouched", func(t *testing.T) {
-		out, err := hostGit(t, proj, "add", "-A")
+	t.Run("AfterApply_HostCommitThenNewWork_ExportsOnlyTheNewWork", func(t *testing.T) {
+		out, err := runBubble(t, bin, proj, "export")
 		require.NoError(t, err, out)
-		out, err = hostGit(t, proj, "commit", "-q", "-m", "host advances past the sandbox")
+		require.Contains(t, out, "no changes", "what --apply landed is not exported again: %s", out)
+
+		out, err = hostGit(t, proj, "add", "-A")
+		require.NoError(t, err, out)
+		out, err = hostGit(t, proj, "commit", "-q", "-m", "host advances past the copy")
 		require.NoError(t, err, out)
 
-		headBefore, _ := hostGit(t, proj, "rev-parse", "HEAD")
-		statusBefore, _ := hostGit(t, proj, "status", "--porcelain")
+		okCmd, okWant := okSignal("SECONDOK")
+		second := enterShell(t, bin, proj, "printf 'second round\\n' > second.txt && "+okCmd)
+		require.Contains(t, second, okWant, second)
 
-		applyOut, applyErr := runBubble(t, bin, proj, "export", "--apply")
-		require.Error(t, applyErr,
-			"with the host HEAD advanced past the sandbox, `bubble export --apply` must refuse, not apply: %s", applyOut)
-		require.Contains(t, strings.ToLower(applyOut), "diverged",
-			"the refusal must be the clear HEAD-divergence message, not an opaque error: %s", applyOut)
+		_, stderr, err := runBubbleSplit(t, bin, proj, "export", "--apply")
+		require.NoError(t, err, "a host commit since the copy must not block the export: %s", stderr)
+		require.Contains(t, stderr, "the host moved from commit", stderr)
+		got, rerr := os.ReadFile(filepath.Join(proj, "second.txt"))
+		require.NoError(t, rerr)
+		require.Equal(t, "second round\n", string(got))
+		status, _ := hostGit(t, proj, "status", "--porcelain")
+		require.Equal(t, "?? second.txt", strings.TrimSpace(status), "only the new work lands on the host")
+	})
 
-		headAfter, _ := hostGit(t, proj, "rev-parse", "HEAD")
-		statusAfter, _ := hostGit(t, proj, "status", "--porcelain")
-		require.Equal(t, headBefore, headAfter,
-			"a refused apply must leave host HEAD untouched")
-		require.Equal(t, statusBefore, statusAfter,
-			"a refused apply must leave the host working tree byte-for-byte untouched")
+	t.Run("DeletingAnUntrackedHostFile_NeedsAllowDelete", func(t *testing.T) {
+		okCmd, okWant := okSignal("RMOK")
+		rm := enterShell(t, bin, proj, "rm second.txt && "+okCmd)
+		require.Contains(t, rm, okWant, rm)
+
+		out, err := runBubble(t, bin, proj, "export", "--apply")
+		require.Error(t, err, out)
+		require.Contains(t, out, "git cannot bring back", out)
+		require.FileExists(t, filepath.Join(proj, "second.txt"))
+
+		out, err = runBubble(t, bin, proj, "export", "--apply", "--allow-delete")
+		require.NoError(t, err, out)
+		require.NoFileExists(t, filepath.Join(proj, "second.txt"))
 	})
 }
