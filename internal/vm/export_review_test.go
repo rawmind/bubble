@@ -312,11 +312,11 @@ func TestApplyRechecksDeletionsJustBeforeApplying(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(h.sandbox, "src/b.go")))
 	targets, _, err := exportTargets(h.cfg, h.host, "")
 	require.NoError(t, err)
-	copies, err := copyPaths(h.cfg.Name, h.cfg, targets)
-	require.NoError(t, err)
+	ws := &sandboxWorkspace{vmName: h.cfg.Name, cfg: h.cfg}
+	require.NoError(t, ws.findHome())
 	_, stderr := captureOutput(t, func() {
-		err = withWorkspaceLock(h.cfg, func(lock workspaceLock) error {
-			attachReaders(lock, h.cfg.Name, h.cfg, targets, copies)
+		err = ws.Lock(func() error {
+			attachReaders(ws, targets)
 			r, berr := buildExportRetrying(targets[0], false, false)
 			if berr != nil {
 				return berr

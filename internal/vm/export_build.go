@@ -139,7 +139,7 @@ func (r *builtExport) build(noUntracked bool) error {
 	for i, e := range listing {
 		entries[i] = toHostEntry(e)
 	}
-	current, err := t.rules()
+	current, err := hostexport.ReadRules(t.hostDir)
 	if err != nil {
 		return err
 	}
