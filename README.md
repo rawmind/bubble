@@ -259,8 +259,7 @@ bubble refuses, and writes nothing, when the patch could touch a host file that 
 copied in: a new file whose name, ignoring case, is a host file or folder that
 `.bubbleignore` hid, or two sandbox names that are the same file on the Mac. A new file
 the host already holds exactly as the patch adds it is fine, so you can export again after
-applying a patch by hand; if that file then changes on the host, `bubble run --sync` or
-`bubble reset` brings the sandbox back in line, and both discard unexported work. It also stops
+applying a patch by hand; to record that patch, run `bubble export --pending=applied`. It also stops
 when files keep changing while it reads them; wait until the agent is idle. Single files
 over 256 MiB, or more than 1 GiB read in one export, are refused too.
 
@@ -272,6 +271,11 @@ over 256 MiB, or more than 1 GiB read in one export, are refused too.
 - If `--apply` fails part way, bubble says per file whether the host holds the old or the
   new version, and every export refuses until you settle it: finish by hand and run
   `bubble export --pending=applied`, or undo it and run `bubble export --pending=dropped`.
+  `applied` is refused while the host still lacks part of the patch.
+- If you apply a patch yourself with `git apply`, run `bubble export --pending=applied` before
+  the next export. bubble compares the host with the last patch it wrote, records the files
+  the host holds as in the patch, and the next export starts from them. The rest stays in the
+  next export, and files you edited since are named. So run it before you edit those files.
 - `--dry-run` prints the diffstat, the new files and every note, and writes nothing.
 - `-o, --output PATH` writes the patch to `PATH` (`-` streams to stdout); `--stdout` is
   `-o -`, with every `bubble:` line on stderr so stdout stays a clean patch.

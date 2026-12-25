@@ -120,7 +120,8 @@ version.
 
 **Fix:** finish the apply by hand (the patch path is in the message) and run
 `bubble export --pending=applied`, or undo what it changed (`git apply -R <patch>` where it
-applies) and run `bubble export --pending=dropped`. With several repos, add
+applies) and run `bubble export --pending=dropped`. `applied` is refused, with the names of
+the files, while the host still lacks part of the patch. With several repos, add
 `--repo <name>`. A `bubble reset` also clears the marker, and says where the patch was.
 
 ## `bubble export --apply` stops: files git cannot bring back
@@ -159,16 +160,19 @@ does not do that for repos added to the project.
 ## `bubble export` refuses: the patch cannot be applied safely
 
 The patch would add a file where the host has a file or folder that was never copied in.
-The message names the path. There are four causes, with different fixes:
+The message names the path. There are six causes, with different fixes:
 
-- **You applied an earlier patch by hand, then the file changed on the host, or the agent
-  added more files to a folder that patch created.** A new file that the host holds exactly
-  as the patch adds it is fine, and export goes on. One that differs, or a new file in a
-  folder the copy never took, is refused. So is a file of that name you made on the host
-  yourself. Bring the two in line with `bubble run --sync` or `bubble reset`. **Both copy
-  the host in again and discard every sandbox change that is not on the host**, so first
-  make sure the host has everything you want from the sandbox. `bubble export --apply`
-  avoids this: after it, the next export starts from what was applied.
+- **You applied the last patch by hand.** Run `bubble export --pending=applied`, then export
+  again. This also works if the agent has worked on since. `bubble export --apply` avoids
+  the extra step.
+- **You edited a file after applying the patch by hand, or applied an older patch.** bubble
+  cannot tell your version from the agent's, so it names the file and does not record it.
+  Move your version aside, put back the file as it was before the patch (for a new file,
+  nothing), run `bubble export --apply`, then merge your version in.
+- **You made a file of that name on the host yourself.** Move or rename one of the two, then
+  export again. Or bring the two in line with `bubble run --sync` or `bubble reset`. **Both
+  copy the host in again and discard every sandbox change that is not on the host**, so
+  first make sure the host has everything you want from the sandbox.
 - **The name is one `.bubbleignore` hides, or differs from a host file only in letter
   case.** Rename or remove it in the sandbox, then export again.
 - **The sandbox holds two names that are the same file on the Mac** (`README.md` and
@@ -184,7 +188,15 @@ sandbox that adds, changes or deletes it could uncover files you hid, on the nex
 Every export warns about such a patch, and `--apply` does not apply it.
 
 **Fix:** write the patch with `bubble export -o <file>`, read what it does to
-`.bubbleignore`, and apply it yourself with `git apply <file>`.
+`.bubbleignore`, apply it yourself with `git apply <file>`, then run
+`bubble export --pending=applied`.
+
+## `bubble export --apply` refuses: the last patch is not recorded
+
+You applied the last patch by hand, and bubble does not know that yet. A plain export warns
+about the same thing and still writes the patch, but that patch may not apply.
+
+**Fix:** run `bubble export --pending=applied`, then export again.
 
 ## `bubble compose up` refuses: the compose file differs
 

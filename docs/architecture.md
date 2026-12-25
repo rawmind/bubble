@@ -164,6 +164,10 @@ the output directory is kept `0700`. Before `--apply`, bubble checks that git ca
 every file the patch deletes, and writes a marker so that an apply cut short is noticed
 by the next export. After an apply, the record moves to what was applied.
 
+bubble also keeps the tree of the last patch it wrote. For a patch applied by hand,
+`--pending=applied` compares the host with that tree, not with the sandbox, which may have
+changed since, and moves the record to the changes the host holds.
+
 What `--apply` does with the patch:
 
 ```mermaid

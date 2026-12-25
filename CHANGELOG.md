@@ -42,6 +42,8 @@ have not exported. `bubble shell` warns on a sandbox that still needs this.
 - A patch that adds, changes or deletes `.bubbleignore` gets a warning on every export, and
   `bubble export --apply` refuses it: review it with `bubble export -o <file>` and apply it
   with `git apply` by hand.
+- `bubble export --pending=applied` also records a patch you applied yourself with `git apply`,
+  so the next export starts from it.
 - When the project is a subfolder of a larger git repo, the `.gitignore` files above it
   decide which new files stay out of the patch, as they do for the copy.
 
