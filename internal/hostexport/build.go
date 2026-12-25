@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
@@ -486,24 +487,54 @@ func layOutIgnoreTree(ws *copyrecord.Workspace, tree string, src IgnoreSource) e
 	return nil
 }
 
-func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []string) (map[string]bool, error) {
-	if len(candidates) == 0 {
-		return map[string]bool{}, nil
-	}
+func newIgnoreTree(ws *copyrecord.Workspace, src IgnoreSource) (string, error) {
 	if f, err := os.Open(src.ExcludesFile); err == nil {
 		f.Close()
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("bubble: error: could not read the saved git ignore rules: %w", err)
+		return "", fmt.Errorf("bubble: error: could not read the saved git ignore rules: %w", err)
 	}
 	_ = os.Remove(ws.Path(ignoreIndex))
 	tree := ws.Path("ignore-tree")
 	if err := os.RemoveAll(tree); err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := os.Mkdir(tree, 0o700); err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := layOutIgnoreTree(ws, tree, src); err != nil {
+		return "", err
+	}
+	return tree, nil
+}
+
+func IgnoredFolders(ws *copyrecord.Workspace, src IgnoreSource, dirs []string) (map[string]bool, error) {
+	if len(dirs) == 0 {
+		return map[string]bool{}, nil
+	}
+	tree, err := newIgnoreTree(ws, src)
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]struct{}{}
+	for _, dir := range dirs {
+		if !cleanRelPath(dir) {
+			return nil, fmt.Errorf("bubble: internal error: %q is not a folder in the project", dir)
+		}
+		all[dir] = struct{}{}
+		if err := os.MkdirAll(filepath.Join(tree, filepath.FromSlash(src.Prefix), filepath.FromSlash(dir)), 0o700); err != nil {
+			slog.Debug("could not lay out a folder for the ignore check", "dir", dir, "err", err)
+		}
+	}
+	maps.Copy(all, ParentDirs(slices.Values(dirs)))
+	return checkIgnore(ws, tree, src, slices.Sorted(maps.Keys(all)))
+}
+
+func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []string) (map[string]bool, error) {
+	if len(candidates) == 0 {
+		return map[string]bool{}, nil
+	}
+	tree, err := newIgnoreTree(ws, src)
+	if err != nil {
 		return nil, err
 	}
 	ignored, err := checkIgnore(ws, tree, src, candidates)

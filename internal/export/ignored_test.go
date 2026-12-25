@@ -3,6 +3,7 @@ package export
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -174,4 +175,61 @@ func TestAFileOverAFolderWithANewlyHiddenFileIsExplained(t *testing.T) {
 	h.write(h.sandbox, "conf", "now a file\n")
 	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, `Rename "conf" in the sandbox`)
+}
+
+func TestGitignoresInAnIgnoredFolderAreNotRead(t *testing.T) {
+	cases := map[string]string{
+		"node_modules/a/.gitignore": strings.Repeat("x\n", 600<<10),
+		"node_modules/" + strings.Repeat(strings.Repeat("d", 60)+"/", 5) + ".gitignore": "x\n",
+	}
+	for name, content := range cases {
+		h := hostWithIgnoredSecret(t)
+		h.copyIn()
+		h.write(h.sandbox, "a.txt", "b\n")
+		h.write(h.sandbox, name, content)
+		h.write(h.sandbox, "node_modules/.gitignore", "!*\n")
+		require.NotContains(t, h.patch(Options{}), "node_modules")
+		require.Equal(t, [][]string{{"./a.txt"}}, h.pulled)
+	}
+}
+
+func TestANewGitignoreDecidesWhichOnesBelowItAreRead(t *testing.T) {
+	h := hostWithIgnoredSecret(t)
+	h.copyIn()
+	h.write(h.sandbox, "sub/.gitignore", "out/\n!node_modules/\n")
+	h.write(h.sandbox, "sub/out/.gitignore", "!*\n")
+	h.write(h.sandbox, "sub/out/x.txt", "x\n")
+	h.write(h.sandbox, "sub/node_modules/.gitignore", "*.log\n")
+	h.write(h.sandbox, "sub/node_modules/kept.js", "k\n")
+	h.write(h.sandbox, "sub/node_modules/b.log", "b\n")
+	patch := h.patch(Options{})
+	require.Contains(t, patch, "b/sub/node_modules/kept.js")
+	require.Contains(t, patch, "b/sub/node_modules/.gitignore")
+	require.NotContains(t, patch, "sub/out")
+	require.NotContains(t, patch, "b.log")
+}
+
+func TestAGitignoreThatIgnoresItselfStillCounts(t *testing.T) {
+	h := hostWithIgnoredSecret(t)
+	h.copyIn()
+	h.write(h.sandbox, "sub/.gitignore", ".gitignore\n*.tmp\n")
+	h.write(h.sandbox, "sub/a.tmp", "x\n")
+	h.write(h.sandbox, "sub/b.txt", "x\n")
+	patch := h.patch(Options{})
+	require.Contains(t, patch, "sub/b.txt")
+	require.NotContains(t, patch, "sub/a.tmp")
+	require.NotContains(t, patch, "sub/.gitignore")
+}
+
+func TestDeeplyNestedGitignoresAreAllRead(t *testing.T) {
+	h := hostWithIgnoredSecret(t)
+	h.copyIn()
+	dir := ""
+	for range maxRuleRounds + 4 {
+		dir += "d/"
+		h.write(h.sandbox, dir+".gitignore", "*.tmp\n")
+	}
+	h.write(h.sandbox, dir+".gitignore", "deepest.txt\n")
+	h.write(h.sandbox, dir+"deepest.txt", "x\n")
+	require.NotContains(t, h.patch(Options{}), "b/"+dir+"deepest.txt")
 }
