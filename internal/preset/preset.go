@@ -78,9 +78,11 @@ type Preset struct {
 	Path    []string `yaml:"path"`
 	Install string   `yaml:"install"`
 	Verify  string   `yaml:"verify"`
+	Copy    []Copy   `yaml:"copy"`
 
 	sourceRef   string
 	sourceBytes []byte
+	mayCopy     bool
 }
 
 func (p Preset) SourceRef() string { return p.sourceRef }
@@ -173,6 +175,9 @@ func LoadFile(resolved string) (Preset, error) {
 	}
 	p, err := Decode(data, resolved)
 	if err != nil {
+		return Preset{}, err
+	}
+	if err := p.allowCopyFrom(resolved); err != nil {
 		return Preset{}, err
 	}
 	if err := Validate(p, ""); err != nil {
