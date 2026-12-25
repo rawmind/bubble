@@ -121,7 +121,7 @@ func TestExportToAPathOrStdout(t *testing.T) {
 
 	var stdout, stderr string
 	stdout, stderr = captureOutput(t, func() {
-		err = ExportChanges(h.cfg.Name, h.cfg, h.host, ExportOptions{Output: "-"})
+		err = exportChanges(h, h.cfg, h.host, ExportOptions{Output: "-"})
 	})
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(stdout, "diff --git "), "stdout holds only the patch")

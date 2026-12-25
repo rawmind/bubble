@@ -28,19 +28,7 @@ func (h *exportHarness) addRepo(name string) (host, sandbox string) {
 	runGit(h.t, host, "config", "user.name", "bubble-test")
 	h.cfg.AddedRepos = append(h.cfg.AddedRepos, config.Repo{Name: name, Path: host, Writable: true})
 	sandbox = realTestDir(h.t)
-	h.sources[h.vmPath(name)] = sandbox
-	if !h.probeStubbed {
-		h.probeStubbed = true
-		orig := probeAddedRepos
-		h.t.Cleanup(func() { probeAddedRepos = orig })
-		probeAddedRepos = func(_ string, cfg config.Config) (map[string]addedRepoState, error) {
-			states := map[string]addedRepoState{}
-			for _, r := range cfg.AddedRepos {
-				states[r.Name] = addedRepoState{copied: true, source: r.Path}
-			}
-			return states, nil
-		}
-	}
+	h.sources[name] = sandbox
 	return host, sandbox
 }
 
@@ -239,7 +227,7 @@ func TestExportOfSeveralRepos(t *testing.T) {
 	h.write(apiHost, "main.go", "package main\n")
 	runGit(t, apiHost, "add", "-A")
 	runGit(t, apiHost, "commit", "-q", "-m", "c")
-	h.copyInto(apiHost, apiSandbox, copyRecordKey("api"), h.vmPath("api"))
+	h.copyInto(apiHost, apiSandbox, "api")
 
 	h.write(apiSandbox, "main.go", "package main\n\nfunc main() {}\n")
 	h.write(h.sandbox, "src/a.go", "package changed\n")
@@ -291,7 +279,7 @@ func TestApplyToSeveralReposChecksThemAllFirst(t *testing.T) {
 	h.write(apiHost, "main.go", "package main\n")
 	runGit(t, apiHost, "add", "-A")
 	runGit(t, apiHost, "commit", "-q", "-m", "c")
-	h.copyInto(apiHost, apiSandbox, copyRecordKey("api"), h.vmPath("api"))
+	h.copyInto(apiHost, apiSandbox, "api")
 	mainTree, apiTree := recordTree(t, h, "main"), recordTree(t, h, copyRecordKey("api"))
 	h.write(apiSandbox, "main.go", "package changed\n")
 	h.write(h.sandbox, "src/a.go", "package changed\n")
