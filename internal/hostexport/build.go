@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,16 +81,16 @@ func (im *Importer) Add(r io.Reader, size int64) (int, error) {
 
 func (im *Importer) Abort() {
 	im.cancel()
-	_ = im.stdin.Close()
 	_ = im.cmd.Wait()
 }
 
 func (im *Importer) Finish() (map[int]string, error) {
-	defer im.cancel()
-	writeErr := im.failed
-	if writeErr == nil {
-		_, writeErr = im.w.WriteString("done\n")
+	if im.failed != nil {
+		im.Abort()
+		return nil, fmt.Errorf("bubble: error: could not pass the files to git fast-import: %w", im.failed)
 	}
+	defer im.cancel()
+	_, writeErr := im.w.WriteString("done\n")
 	if writeErr == nil {
 		writeErr = im.w.Flush()
 	}
@@ -224,7 +227,10 @@ func BuildTree(ws *copyrecord.Workspace, format, base string, t0 map[string]Tree
 	if err != nil {
 		return "", err
 	}
-	got := 0
+	missing := make(map[string]bool, len(want))
+	for name := range want {
+		missing[name] = true
+	}
 	for _, rec := range strings.Split(string(staged), "\x00") {
 		if rec == "" {
 			continue
@@ -234,10 +240,11 @@ func BuildTree(ws *copyrecord.Workspace, format, base string, t0 map[string]Tree
 		if !ok || !wanted || meta != e.Mode+" "+e.ID+" 0" {
 			return "", fmt.Errorf("bubble: error: git staged %s, which bubble did not mean to stage; nothing was written", readout.Inline(strconv.Quote(name)))
 		}
-		got++
+		delete(missing, name)
 	}
-	if got != len(want) {
-		return "", fmt.Errorf("bubble: error: git staged %d paths instead of %d; nothing was written", got, len(want))
+	if len(missing) > 0 {
+		first := slices.Min(slices.Collect(maps.Keys(missing)))
+		return "", fmt.Errorf("bubble: error: git refused %d path(s), the first is %s. Nothing was written. Rename or remove it in the sandbox, then export again", len(missing), readout.Inline(strconv.Quote(first)))
 	}
 	out, err := ws.GitIndex(index, nil, "write-tree")
 	if err != nil {
@@ -435,7 +442,7 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
 	defer cancel()
-	cmd := ws.Command(ctx, index, append(worktree, "check-ignore", "-z", "--stdin", "--no-index")...)
+	cmd := ws.Command(ctx, index, append(worktree, "check-ignore", "-v", "-z", "--stdin", "--no-index")...)
 	env := cmd.Env[:0]
 	for _, kv := range cmd.Env {
 		if !strings.HasPrefix(kv, "GIT_LITERAL_PATHSPECS=") {
@@ -454,15 +461,28 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 		}
 		return nil, fmt.Errorf("bubble: error: git check-ignore failed: %v: %s", err, readout.Inline(strings.TrimSpace(stderr.String())))
 	}
-	for _, name := range strings.Split(string(out), "\x00") {
-		if name == "" {
-			continue
-		}
+	exact := make(map[string]string, len(src.Gitignores))
+	for name := range src.Gitignores {
+		full := path.Join(src.Prefix, name)
+		exact[aliasKey(full)] = full
+	}
+	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(fields)%4 != 0 {
+		return nil, fmt.Errorf("bubble: error: git check-ignore gave output bubble cannot read")
+	}
+	for ; len(fields) > 0; fields = fields[4:] {
+		source, pattern, name := fields[0], fields[2], fields[3]
 		c, ok := sent[name]
 		if !ok {
 			return nil, fmt.Errorf("bubble: error: git check-ignore named a path bubble did not ask about: %s", readout.Inline(strconv.Quote(name)))
 		}
-		ignored[c] = true
+		if own, ok := exact[aliasKey(source)]; ok && own != source {
+			root := src.Prefix + "/"
+			return nil, &AliasError{A: path.Dir(strings.TrimPrefix(own, root)), B: path.Dir(strings.TrimPrefix(source, root))}
+		}
+		if !strings.HasPrefix(pattern, "!") {
+			ignored[c] = true
+		}
 	}
 	return ignored, nil
 }

@@ -114,6 +114,15 @@ func TestImporterGivesGitBlobIDs(t *testing.T) {
 	_, err = im.Add(strings.NewReader("short"), 10)
 	require.Error(t, err, "a stream shorter than its declared size is refused")
 	im.Abort()
+
+	im, err = StartImport(f.ws)
+	require.NoError(t, err)
+	_, short := im.Add(strings.NewReader("short"), 10)
+	_, err = im.Finish()
+	require.ErrorIs(t, err, short)
+	left, err := filepath.Glob(filepath.Join(f.rec.Dir, "*", "fast_import_crash_*"))
+	require.NoError(t, err)
+	require.Empty(t, left, "a failed import leaves no crash report in the record")
 }
 
 func TestLoadTreeListsTheSnapshot(t *testing.T) {
@@ -146,9 +155,9 @@ func TestBuildTreeStagesExactlyTheChanges(t *testing.T) {
 func TestBuildTreeRefusesAPathGitWouldDrop(t *testing.T) {
 	f := newFixture(t, map[string]string{"a.txt": "a\n"})
 	id := f.blob("x")
-	for _, name := range []string{".git/config", "a/../b", "a.txt/inside"} {
+	for name, named := range map[string]string{".git/config": ".git/config", "git~1": "git~1", "a/../b": "a/../b", "a.txt/inside": "a.txt"} {
 		_, err := BuildTree(f.ws, "sha1", f.rec.Tree, f.t0(), map[string]*TreeEntry{name: {Mode: ModeFile, ID: id}})
-		require.Error(t, err, "%q must not be staged quietly", name)
+		require.ErrorContains(t, err, strconv.Quote(named), "a refused path is named")
 	}
 }
 
@@ -257,6 +266,32 @@ func TestIgnoredPathsReadsGitignoresAboveTheProjectFolder(t *testing.T) {
 	} {
 		_, err := IgnoredPaths(f.ws, bad, []string{"x"})
 		require.Error(t, err, "%+v", bad)
+	}
+}
+
+func TestIgnoredPathsNeverUsesTheRulesOfAnotherFolder(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	probe := realDir(t)
+	put(t, probe, "src/x", "")
+	_, err := os.Stat(filepath.Join(probe, "SRC"))
+	foldsCase := err == nil
+	src := IgnoreSource{ExcludesFile: "/dev/null", Prefix: "apps/proj", Gitignores: map[string]string{
+		".gitignore":     f.blob("node_modules/\n"),
+		"src/.gitignore": f.blob("*.go\n!keep.go\n"),
+	}}
+	ignored, err := IgnoredPaths(f.ws, src, []string{"src/a.go", "src/keep.go", "SRC/a.txt", "node_modules/SRC/a.go"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"src/a.go": true, "node_modules/SRC/a.go": true}, ignored)
+	for _, name := range []string{"SRC/a.go", "SRC/keep.go"} {
+		ignored, err = IgnoredPaths(f.ws, src, []string{name})
+		if !foldsCase {
+			require.NoError(t, err)
+			require.Empty(t, ignored)
+			continue
+		}
+		var alias *AliasError
+		require.ErrorAs(t, err, &alias, "%s", name)
+		require.Equal(t, AliasError{A: "src", B: "SRC"}, *alias)
 	}
 }
 
