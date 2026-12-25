@@ -310,13 +310,14 @@ func TestApplyNeverOpensHiddenHostFiles(t *testing.T) {
 func TestApplyRechecksDeletionsJustBeforeApplying(t *testing.T) {
 	h := basicHarness(t)
 	require.NoError(t, os.Remove(filepath.Join(h.sandbox, "src/b.go")))
-	target := exportTarget{name: h.cfg.MainRepo, hostDir: h.host, defaultPath: h.cfg.PatchFilePath(), recordDir: copyRecordDir(h.cfg, "main")}
-	targets := []exportTarget{target}
-	require.NoError(t, resolveTargetPaths(h.cfg.Name, h.cfg, targets))
-	var err error
+	targets, _, err := exportTargets(h.cfg, h.host, "")
+	require.NoError(t, err)
+	copies, err := copyPaths(h.cfg.Name, h.cfg, targets)
+	require.NoError(t, err)
 	_, stderr := captureOutput(t, func() {
 		err = withWorkspaceLock(h.cfg, func(lock workspaceLock) error {
-			r, berr := buildExportRetrying(lock, h.cfg.Name, h.cfg, targets[0], false, false)
+			attachReaders(lock, h.cfg.Name, h.cfg, targets, copies)
+			r, berr := buildExportRetrying(targets[0], false, false)
 			if berr != nil {
 				return berr
 			}

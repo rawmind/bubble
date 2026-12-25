@@ -231,15 +231,17 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 	if addedRepoNeedsCopy(repo, states[repo.Name]) {
 		return nil
 	}
-	targets := []exportTarget{{name: repo.Name, added: true, hostDir: repo.Path, defaultPath: cfg.RepoPatchFilePath(repo.Name), recordDir: copyRecordDir(cfg, copyRecordKey(repo.Name))}}
-	if err := resolveTargetPaths(vmName, cfg, targets); err != nil {
+	targets := []exportTarget{addedExportTarget(cfg, repo)}
+	copies, err := copyPaths(vmName, cfg, targets)
+	if err != nil {
 		return err
 	}
 	var patch []byte
 	var summary string
 	onHost := false
 	err = withWorkspaceLock(cfg, func(lock workspaceLock) error {
-		r, err := buildExportRetrying(lock, vmName, cfg, targets[0], false, true)
+		attachReaders(lock, vmName, cfg, targets, copies)
+		r, err := buildExportRetrying(targets[0], false, true)
 		if err != nil {
 			return err
 		}

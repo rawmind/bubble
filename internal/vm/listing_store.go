@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 
-	"bubble/internal/config"
 	"bubble/internal/copyrecord"
 	"bubble/internal/readout"
 )
@@ -31,18 +31,7 @@ func decodeListing(data []byte) ([]listEntry, error) {
 	return parseListing(bytes.NewReader(data), maxListEntries, maxListNameBytes)
 }
 
-var saveCopyListing = func(lock workspaceLock, vmName string, cfg config.Config, dest, recordDir string) error {
-	err := listIntoRecord(lock, vmName, cfg, dest, recordDir)
-	if errors.Is(err, errJailInterrupted) {
-		return err
-	}
-	if err != nil {
-		warnNoListing(err)
-	}
-	return nil
-}
-
-func listIntoRecord(lock workspaceLock, vmName string, cfg config.Config, dest, recordDir string) error {
+func listIntoRecord(recordDir string, read sandboxReader) error {
 	rec, err := copyrecord.Open(recordDir)
 	if errors.Is(err, copyrecord.ErrNoRecord) {
 		slog.Debug("no copy record to save a listing into", "dir", recordDir)
@@ -51,17 +40,13 @@ func listIntoRecord(lock workspaceLock, vmName string, cfg config.Config, dest, 
 	if err != nil {
 		return err
 	}
-	j, err := newJailSpec(vmName, cfg, dest)
-	if err != nil {
-		return err
-	}
-	entries, err := listCopy(lock, j)
+	entries, err := listCopy(read)
 	if err != nil {
 		return err
 	}
 	return rec.SaveListing(encodeListing(entries))
 }
 
-func warnNoListing(err error) {
-	fmt.Fprintf(workspaceNoticeWriter, "bubble: warning: could not save the list of copied files (%s); each export will read every copied file from the sandbox, which is slower\n", readout.Inline(err.Error()))
+func warnNoListing(w io.Writer, err error) {
+	fmt.Fprintf(w, "bubble: warning: could not save the list of copied files (%s); each export will read every copied file from the sandbox, which is slower\n", readout.Inline(err.Error()))
 }

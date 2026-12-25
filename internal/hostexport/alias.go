@@ -29,8 +29,10 @@ func smallestCase(r rune) rune {
 	return least
 }
 
+const BubbleIgnoreFile = ".bubbleignore"
+
 func IsBubbleIgnore(name string) bool {
-	return aliasKey(name) == aliasKey(".bubbleignore")
+	return aliasKey(name) == aliasKey(BubbleIgnoreFile)
 }
 
 type AliasError struct {

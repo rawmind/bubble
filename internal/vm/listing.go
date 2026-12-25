@@ -47,9 +47,9 @@ func listingFail(format string, args ...any) error {
 	return &listingError{msg: fmt.Sprintf(format, args...)}
 }
 
-func listCopy(lock workspaceLock, j jailSpec) ([]listEntry, error) {
+func listCopy(read sandboxReader) ([]listEntry, error) {
 	var entries []listEntry
-	err := runJail(lock, j, nil, listScript, func(r io.Reader) error {
+	err := read(nil, listScript, func(r io.Reader) error {
 		var perr error
 		entries, perr = parseListing(r, maxListEntries, maxListNameBytes)
 		return perr
