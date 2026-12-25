@@ -28,7 +28,7 @@ const (
 	PendingDropped = "dropped"
 )
 
-type ExportOptions struct {
+type Options struct {
 	Apply       bool
 	DryRun      bool
 	Merge       bool
@@ -125,7 +125,7 @@ type exportTarget struct {
 	read        sandboxReader
 }
 
-func validateExportOptions(opts ExportOptions) error {
+func validateExportOptions(opts Options) error {
 	if opts.Merge && !opts.Apply {
 		return fmt.Errorf("bubble: error: --merge is only valid together with --apply")
 	}
@@ -146,7 +146,7 @@ func validateExportOptions(opts ExportOptions) error {
 	return nil
 }
 
-func runExport(cfg config.Config, targets []exportTarget, multi bool, opts ExportOptions, infoW io.Writer) error {
+func runExport(cfg config.Config, targets []exportTarget, multi bool, opts Options, infoW io.Writer) error {
 	var results []*builtExport
 	defer func() {
 		for _, r := range results {
@@ -239,7 +239,7 @@ func printDryRun(w io.Writer, results []*builtExport, multi bool) {
 	}
 }
 
-func writeSingleExport(cfg config.Config, r *builtExport, opts ExportOptions, infoW io.Writer, multi bool) error {
+func writeSingleExport(cfg config.Config, r *builtExport, opts Options, infoW io.Writer, multi bool) error {
 	defaultPath := r.target.defaultPath
 	patch := r.patch
 	if opts.Output == "" || opts.Output == "-" {

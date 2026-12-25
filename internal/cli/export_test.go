@@ -26,7 +26,7 @@ func resetExportFlags() {
 
 func swapExportSeams(t *testing.T) *struct {
 	called bool
-	opts   vm.ExportOptions
+	opts   vm.Options
 } {
 	t.Helper()
 
@@ -43,9 +43,9 @@ func swapExportSeams(t *testing.T) *struct {
 
 	capture := &struct {
 		called bool
-		opts   vm.ExportOptions
+		opts   vm.Options
 	}{}
-	exportChanges = func(name string, cfg config.Config, projectDir string, opts vm.ExportOptions) error {
+	exportChanges = func(name string, cfg config.Config, projectDir string, opts vm.Options) error {
 		capture.called = true
 		capture.opts = opts
 		return nil
@@ -111,7 +111,7 @@ func TestExport_ValidApplyDispatches(t *testing.T) {
 	_, err := execRoot(t, []string{"export", "--apply"})
 	require.NoError(t, err, "--apply alone is a valid composition")
 	require.True(t, capture.called, "a valid --apply must dispatch to exportChanges")
-	require.True(t, capture.opts.Apply, "the dispatched ExportOptions must carry Apply=true")
+	require.True(t, capture.opts.Apply, "the dispatched Options must carry Apply=true")
 }
 
 func TestExport_UnknownFlagRejected(t *testing.T) {

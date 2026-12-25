@@ -18,7 +18,7 @@ func TestExportLeavesOutNewFilesInAFolderThatIgnoresItself(t *testing.T) {
 	h.write(h.sandbox, "a.txt", "b\n")
 	h.write(h.sandbox, "venv/lib/new.py", "n\n")
 	h.write(h.sandbox, "venv/lib/x.py", "changed\n")
-	_, stderr, err := h.export(ExportOptions{})
+	_, stderr, err := h.export(Options{})
 	require.NoError(t, err)
 	require.Contains(t, stderr, "2 ignored by git")
 	patch := readFile(t, h.cfg.PatchFilePath())
@@ -34,7 +34,7 @@ func TestExportFollowsATopGitignoreThatIgnoresItself(t *testing.T) {
 	h.copyIn()
 	h.write(h.sandbox, "new.log", "n\n")
 	h.write(h.sandbox, "new.txt", "n\n")
-	patch := h.patch(ExportOptions{})
+	patch := h.patch(Options{})
 	require.Contains(t, patch, "new.txt")
 	require.NotContains(t, patch, "new.log")
 }
@@ -48,11 +48,11 @@ func TestAHostIgnoredFileStaysOutAfterAnApplyWithoutAListing(t *testing.T) {
 	h.copyIn()
 	require.NoError(t, os.Remove(filepath.Join(copyRecordDir(h.cfg, "main"), "listing")))
 	h.write(h.sandbox, ".gitignore", "other\n")
-	_, stderr, err := h.export(ExportOptions{Apply: true})
+	_, stderr, err := h.export(Options{Apply: true})
 	require.NoError(t, err)
 	require.Contains(t, stderr, `".env"`)
 	h.write(h.sandbox, "a.txt", "b\n")
-	patch := h.patch(ExportOptions{})
+	patch := h.patch(Options{})
 	require.Contains(t, patch, "a.txt")
 	require.NotContains(t, patch, "SECRET")
 }
@@ -77,7 +77,7 @@ func TestAHostIgnoredFileStaysOutWhenALinkBecomesAFolder(t *testing.T) {
 	h.write(h.sandbox, ".gitignore", "other\n")
 	require.NoError(t, os.Remove(filepath.Join(h.sandbox, "link")))
 	h.write(h.sandbox, "link/x.txt", "x\n")
-	_, stderr, err := h.export(ExportOptions{})
+	_, stderr, err := h.export(Options{})
 	require.NoError(t, err)
 	require.Contains(t, stderr, `".env"`)
 	patch := readFile(t, h.cfg.PatchFilePath())
@@ -91,7 +91,7 @@ func TestExportStopsWhenGitCannotSayWhatTheHostIgnores(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(copyRecordDir(h.cfg, "main"), "listing")))
 	h.write(h.sandbox, ".gitignore", "other\n")
 	require.NoError(t, os.WriteFile(filepath.Join(h.host, ".git", "config"), []byte("[broken\n"), 0o644))
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, "could not ask git which files the host ignores")
 	require.NoFileExists(t, h.cfg.PatchFilePath())
 }
@@ -101,10 +101,10 @@ func TestAHostIgnoredFileStaysOutAfterAnApplyOfCopiedFilesOnly(t *testing.T) {
 	h.copyIn()
 	require.NoError(t, os.Remove(filepath.Join(copyRecordDir(h.cfg, "main"), "listing")))
 	h.write(h.sandbox, "a.txt", "b\n")
-	_, stderr, err := h.export(ExportOptions{Apply: true, NoUntracked: true})
+	_, stderr, err := h.export(Options{Apply: true, NoUntracked: true})
 	require.NoError(t, err, stderr)
 	h.write(h.sandbox, ".gitignore", "other\n")
-	require.NotContains(t, h.patch(ExportOptions{}), "SECRET")
+	require.NotContains(t, h.patch(Options{}), "SECRET")
 }
 
 func TestExportReadsAgainWhenAFolderIsSwappedDuringTheRead(t *testing.T) {
@@ -129,7 +129,7 @@ func TestExportReadsAgainWhenAFolderIsSwappedDuringTheRead(t *testing.T) {
 			}
 		}
 	}
-	patch := h.patch(ExportOptions{})
+	patch := h.patch(Options{})
 	require.Equal(t, 2, h.count(parentsScript))
 	require.Contains(t, patch, "// edit")
 	require.NotContains(t, patch, "evil")
@@ -143,14 +143,14 @@ func TestOddGitignoresInAnIgnoredFolderDoNotStopTheExport(t *testing.T) {
 	require.NoError(t, os.Symlink("x", filepath.Join(h.sandbox, "node_modules/a/.gitignore")))
 	h.write(h.sandbox, "node_modules/b/.gitignore", "x\n")
 	require.NoError(t, os.Chmod(filepath.Join(h.sandbox, "node_modules/b/.gitignore"), 0))
-	patch := h.patch(ExportOptions{})
+	patch := h.patch(Options{})
 	require.Contains(t, patch, "a.txt")
 	require.NotContains(t, patch, "node_modules")
 
 	h.write(h.sandbox, "src/new.txt", "n\n")
 	h.write(h.sandbox, "src/.gitignore", "new.txt\n")
 	require.NoError(t, os.Chmod(filepath.Join(h.sandbox, "src/.gitignore"), 0))
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, `"src/.gitignore"`)
 }
 
@@ -160,7 +160,7 @@ func TestAnUntouchedSandboxWithASelfIgnoringTopGitignoreIsNotRead(t *testing.T) 
 	h.commitAll()
 	h.write(h.host, ".gitignore", ".gitignore\n")
 	h.copyIn()
-	h.patch(ExportOptions{})
+	h.patch(Options{})
 	require.Empty(t, h.pulled)
 }
 
@@ -172,6 +172,6 @@ func TestAFileOverAFolderWithANewlyHiddenFileIsExplained(t *testing.T) {
 	h.write(h.host, ".bubbleignore", "*.key\n")
 	require.NoError(t, os.RemoveAll(filepath.Join(h.sandbox, "conf")))
 	h.write(h.sandbox, "conf", "now a file\n")
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, `Rename "conf" in the sandbox`)
 }

@@ -23,7 +23,7 @@ func basicHarness(t *testing.T) *exportHarness {
 
 func TestExportOfAnUntouchedSandboxIsEmpty(t *testing.T) {
 	h := basicHarness(t)
-	info, _, err := h.export(ExportOptions{})
+	info, _, err := h.export(Options{})
 	require.NoError(t, err)
 	require.Contains(t, info, "no changes")
 	require.Empty(t, readFile(t, h.cfg.PatchFilePath()))
@@ -35,7 +35,7 @@ func TestExportBuildsAPatchThatAppliesOnTheHost(t *testing.T) {
 	h.write(h.sandbox, "src/a.go", "package a\n\nfunc A() {}\n")
 	require.NoError(t, os.Remove(filepath.Join(h.sandbox, "src/b.go")))
 	h.write(h.sandbox, "docs/new.md", "# new\n")
-	info, _, err := h.export(ExportOptions{})
+	info, _, err := h.export(Options{})
 	require.NoError(t, err)
 	require.Contains(t, info, "3 files changed")
 	patch := readFile(t, h.cfg.PatchFilePath())
@@ -50,7 +50,7 @@ func TestExportWithoutASavedListingComparesEveryFile(t *testing.T) {
 	h := basicHarness(t)
 	require.NoError(t, os.Remove(filepath.Join(copyRecordDir(h.cfg, "main"), "listing")))
 	h.write(h.sandbox, "src/a.go", "package a2\n")
-	patch := h.patch(ExportOptions{})
+	patch := h.patch(Options{})
 	require.Contains(t, patch, "+package a2")
 	require.NotContains(t, patch, "README.md", "a file read again but unchanged is not in the patch")
 	require.Len(t, h.pulled[0], 3, "without hints every copied file is read")
@@ -63,14 +63,14 @@ func TestExportNoticesAnEditThatKeepsSizeAndTime(t *testing.T) {
 	require.NoError(t, err)
 	h.write(h.sandbox, "src/a.go", "package z\n")
 	require.NoError(t, os.Chtimes(p, info.ModTime(), info.ModTime()))
-	require.Contains(t, h.patch(ExportOptions{}), "+package z", "the change time still shows the edit")
+	require.Contains(t, h.patch(Options{}), "+package z", "the change time still shows the edit")
 }
 
 func TestExportWithoutARecordSaysWhatResetCosts(t *testing.T) {
 	h := newExportHarness(t)
 	h.write(h.host, "a", "1")
 	h.commitAll()
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, "no record of what was copied")
 	require.ErrorContains(t, err, "discards every change in the sandbox")
 	require.NoFileExists(t, h.cfg.PatchFilePath())
@@ -82,7 +82,7 @@ func TestExportNeverReadsTheAgentsGitData(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(h.sandbox, ".git")))
 	h.write(h.sandbox, ".git/config", "[core]\n\tfsmonitor = touch /tmp/pwned\n")
 	h.write(h.sandbox, ".git/index", "garbage")
-	patch := h.patch(ExportOptions{})
+	patch := h.patch(Options{})
 	require.Contains(t, patch, "+package changed")
 	require.NotContains(t, patch, ".git/")
 	for _, s := range h.scripts {
@@ -96,7 +96,7 @@ func TestExportDryRunWritesNothing(t *testing.T) {
 	h.write(h.sandbox, "new.txt", "n\n")
 	before := recordTree(t, h, "main")
 	require.NoError(t, os.RemoveAll(h.cfg.OutputDir()))
-	info, _, err := h.export(ExportOptions{DryRun: true})
+	info, _, err := h.export(Options{DryRun: true})
 	require.NoError(t, err)
 	require.Contains(t, info, "src/a.go")
 	require.Contains(t, info, `new files: "new.txt"`)
@@ -111,7 +111,7 @@ func TestExportToAPathOrStdout(t *testing.T) {
 	require.NoError(t, os.MkdirAll(h.cfg.OutputDir(), 0o700))
 	require.NoError(t, os.WriteFile(h.cfg.PatchFilePath(), []byte("stale"), 0o600))
 	target := filepath.Join(t.TempDir(), "chosen.patch")
-	_, _, err := h.export(ExportOptions{Output: target})
+	_, _, err := h.export(Options{Output: target})
 	require.NoError(t, err)
 	require.Contains(t, readFile(t, target), "+package changed")
 	require.NoFileExists(t, h.cfg.PatchFilePath(), "-o leaves no stale default patch")
@@ -121,7 +121,7 @@ func TestExportToAPathOrStdout(t *testing.T) {
 
 	var stdout, stderr string
 	stdout, stderr = captureOutput(t, func() {
-		err = exportChanges(h, h.cfg, h.host, ExportOptions{Output: "-"})
+		err = exportChanges(h, h.cfg, h.host, Options{Output: "-"})
 	})
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(stdout, "diff --git "), "stdout holds only the patch")
@@ -134,7 +134,7 @@ func TestExportRefusesASymlinkedOutputFolder(t *testing.T) {
 	victim := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Dir(h.cfg.OutputDir()), 0o700))
 	require.NoError(t, os.Symlink(victim, h.cfg.OutputDir()))
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, "not a plain directory")
 	entries, _ := os.ReadDir(victim)
 	require.Empty(t, entries)
@@ -142,7 +142,7 @@ func TestExportRefusesASymlinkedOutputFolder(t *testing.T) {
 
 func TestExportOptionsThatCannotBeCombined(t *testing.T) {
 	h := basicHarness(t)
-	for _, opts := range []ExportOptions{
+	for _, opts := range []Options{
 		{Merge: true},
 		{Merge: true, Apply: true},
 		{AllowDelete: true},
@@ -153,7 +153,7 @@ func TestExportOptionsThatCannotBeCombined(t *testing.T) {
 		_, _, err := h.export(opts)
 		require.Error(t, err, "%+v", opts)
 	}
-	_, _, err := h.export(ExportOptions{Merge: true, Apply: true})
+	_, _, err := h.export(Options{Merge: true, Apply: true})
 	require.ErrorContains(t, err, "not available in this version")
 }
 
@@ -172,7 +172,7 @@ func TestExportLeavesOutWhatGitIgnores(t *testing.T) {
 	h.write(h.sandbox, ".handoff/TASK.md", "edited\n")
 	h.write(h.sandbox, ".handoff/RESULT.md", "r\n")
 	h.write(h.sandbox, "keep.txt", "k\n")
-	_, stderr, err := h.export(ExportOptions{})
+	_, stderr, err := h.export(Options{})
 	require.NoError(t, err)
 	patch := readFile(t, h.cfg.PatchFilePath())
 	require.Contains(t, patch, "keep.txt")
@@ -191,7 +191,7 @@ func TestExportWarnsAboutACopiedIgnoredFileTheAgentUnignored(t *testing.T) {
 	h.copyIn()
 	h.write(h.sandbox, ".gitignore", "")
 	h.write(h.sandbox, "build/out.txt", "changed\n")
-	_, stderr, err := h.export(ExportOptions{})
+	_, stderr, err := h.export(Options{})
 	require.NoError(t, err)
 	require.NotContains(t, readFile(t, h.cfg.PatchFilePath()), "build/out.txt", "the host has that file, so the patch must not add it")
 	require.Contains(t, stderr, `"build/out.txt"`)
@@ -204,7 +204,7 @@ func TestExportDropsNestedReposAndSpecialFiles(t *testing.T) {
 	h.write(h.sandbox, "src/.git/HEAD", "ref\n")
 	h.write(h.sandbox, "src/c.go", "package c\n")
 	require.NoError(t, syscall.Mkfifo(filepath.Join(h.sandbox, "fifo"), 0o644))
-	_, stderr, err := h.export(ExportOptions{})
+	_, stderr, err := h.export(Options{})
 	require.NoError(t, err)
 	patch := readFile(t, h.cfg.PatchFilePath())
 	require.NotContains(t, patch, "vendor/")
@@ -220,7 +220,7 @@ func TestExportOfSymlinksAndModes(t *testing.T) {
 	h := basicHarness(t)
 	require.NoError(t, os.Symlink("../README.md", filepath.Join(h.sandbox, "src/link")))
 	require.NoError(t, os.Chmod(filepath.Join(h.sandbox, "src/a.go"), 0o755))
-	_, stderr, err := h.export(ExportOptions{})
+	_, stderr, err := h.export(Options{})
 	require.NoError(t, err)
 	patch := readFile(t, h.cfg.PatchFilePath())
 	require.Contains(t, patch, "new file mode 120000")
@@ -233,7 +233,7 @@ func TestExportNoUntrackedListsWhatItLeavesOut(t *testing.T) {
 	h := basicHarness(t)
 	h.write(h.sandbox, "new.txt", "n\n")
 	h.write(h.sandbox, "src/a.go", "package changed\n")
-	_, stderr, err := h.export(ExportOptions{NoUntracked: true})
+	_, stderr, err := h.export(Options{NoUntracked: true})
 	require.NoError(t, err)
 	patch := readFile(t, h.cfg.PatchFilePath())
 	require.NotContains(t, patch, "new.txt")
@@ -247,7 +247,7 @@ func TestExportKeepsFilesTheChangedBubbleignoreHides(t *testing.T) {
 	h.write(h.sandbox, "src/b.go", "package agent\n")
 	h.write(h.sandbox, "src/a.go", "package changed\n")
 	h.write(h.sandbox, "newly/x", "x\n")
-	_, stderr, err := h.export(ExportOptions{})
+	_, stderr, err := h.export(Options{})
 	require.NoError(t, err)
 	patch := readFile(t, h.cfg.PatchFilePath())
 	require.NotContains(t, patch, "src/b.go", "a file the user hid after the copy is neither changed nor deleted")
@@ -266,7 +266,7 @@ func TestExportStopsAtTheFileSizeLimit(t *testing.T) {
 	t.Cleanup(func() { maxPullFileBytes = orig })
 	maxPullFileBytes = 4
 	h.write(h.sandbox, "big.bin", "123456789")
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, `"big.bin"`)
 	require.ErrorContains(t, err, "nothing was written")
 	require.NoFileExists(t, h.cfg.PatchFilePath())
@@ -279,6 +279,6 @@ func TestExportStopsAtTheTotalLimit(t *testing.T) {
 	maxPullTotalBytes = 10
 	h.write(h.sandbox, "a.bin", "123456")
 	h.write(h.sandbox, "b.bin", "123456")
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, "add up to more than")
 }

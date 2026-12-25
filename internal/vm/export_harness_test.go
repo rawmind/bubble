@@ -101,7 +101,7 @@ func (h *exportHarness) copyInto(source, dest, repo string) {
 	require.NoError(h.t, listIntoRecord(job.Dir, h.Reader(repo)))
 }
 
-func (h *exportHarness) export(opts ExportOptions) (string, string, error) {
+func (h *exportHarness) export(opts Options) (string, string, error) {
 	h.t.Helper()
 	var info bytes.Buffer
 	if opts.InfoWriter == nil {
@@ -114,7 +114,7 @@ func (h *exportHarness) export(opts ExportOptions) (string, string, error) {
 	return info.String(), stderr, err
 }
 
-func (h *exportHarness) patch(opts ExportOptions) string {
+func (h *exportHarness) patch(opts Options) string {
 	h.t.Helper()
 	_, stderr, err := h.export(opts)
 	require.NoError(h.t, err, stderr)

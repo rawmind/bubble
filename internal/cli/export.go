@@ -147,7 +147,7 @@ exists yet, run "bubble shell" first.`,
 			vmName = vm.SharedVMName
 		}
 
-		return exportChanges(vmName, cfg, cwd, vm.ExportOptions{
+		return exportChanges(vmName, cfg, cwd, vm.Options{
 			Apply:       exportApply,
 			DryRun:      exportDryRun,
 			Merge:       exportMerge,

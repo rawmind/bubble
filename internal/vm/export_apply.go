@@ -14,7 +14,7 @@ import (
 	"bubble/internal/readout"
 )
 
-func applyExports(cfg config.Config, results []*builtExport, opts ExportOptions, infoW io.Writer, multi bool) error {
+func applyExports(cfg config.Config, results []*builtExport, opts Options, infoW io.Writer, multi bool) error {
 	var pending []*builtExport
 	for _, r := range results {
 		if len(r.patch) > 0 {
@@ -151,7 +151,7 @@ func (r *builtExport) handAppliedHint(multi bool) string {
 	return fmt.Sprintf("\nThe host already holds some changes of the last patch bubble wrote. Run `bubble export%s --pending=applied` to record them, then export again", repoFlag(r.target, multi))
 }
 
-func saveAppliedPatches(cfg config.Config, results []*builtExport, opts ExportOptions) error {
+func saveAppliedPatches(cfg config.Config, results []*builtExport, opts Options) error {
 	if err := ensureExportOutputDir(cfg); err != nil {
 		return err
 	}

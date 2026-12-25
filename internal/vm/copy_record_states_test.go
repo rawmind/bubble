@@ -27,7 +27,7 @@ func TestBrokenHostGitIsNotAMissingRecord(t *testing.T) {
 	h.write(h.sandbox, "src/a.go", "package changed\n")
 	breakHostGit(t)
 
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, "invalid active developer path")
 	require.ErrorContains(t, err, "do not run `bubble reset`")
 	require.NotContains(t, err.Error(), "no record")

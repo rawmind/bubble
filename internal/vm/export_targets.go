@@ -78,7 +78,7 @@ func unexportedChanges(ws exportWorkspace, cfg config.Config, repo config.Repo) 
 	return summary, found, err
 }
 
-func exportChanges(ws exportWorkspace, cfg config.Config, projectDir string, opts ExportOptions) error {
+func exportChanges(ws exportWorkspace, cfg config.Config, projectDir string, opts Options) error {
 	if err := validateExportOptions(opts); err != nil {
 		return err
 	}

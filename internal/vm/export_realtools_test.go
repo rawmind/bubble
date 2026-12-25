@@ -65,12 +65,12 @@ func TestRealToolsExportNamesAFileItCannotRead(t *testing.T) {
 				h.write(h.sandbox, f, "changed\n")
 			}
 			lock000(t, h.sandbox, c.locked)
-			_, _, err := h.export(ExportOptions{})
+			_, _, err := h.export(Options{})
 			require.ErrorContains(t, err, strconv.Quote(c.locked))
 			require.ErrorContains(t, err, "cannot read")
 			require.NotContains(t, err.Error(), "kept changing")
 			require.NoError(t, os.Chmod(filepath.Join(h.sandbox, c.locked), 0o644))
-			require.Contains(t, h.patch(ExportOptions{}), "b/"+c.locked, "following the advice works")
+			require.Contains(t, h.patch(Options{}), "b/"+c.locked, "following the advice works")
 		})
 	}
 }
@@ -80,7 +80,7 @@ func TestRealToolsExportSkipsAnUnreadableFileGitIgnores(t *testing.T) {
 	h.write(h.sandbox, ".gitignore", "*.key\n")
 	h.write(h.sandbox, "x.key", "k\n")
 	lock000(t, h.sandbox, "x.key")
-	require.NotContains(t, h.patch(ExportOptions{}), "x.key")
+	require.NotContains(t, h.patch(Options{}), "x.key")
 }
 
 func TestRealToolsExportReadsAgainWhenAFileMoves(t *testing.T) {
@@ -106,7 +106,7 @@ func TestRealToolsExportReadsAgainWhenAFileMoves(t *testing.T) {
 					move(t, h)
 				}
 			}
-			patch := h.patch(ExportOptions{})
+			patch := h.patch(Options{})
 			require.True(t, moved)
 			require.Contains(t, patch, "b/steady")
 			require.NotContains(t, patch, "b/moving")
@@ -124,7 +124,7 @@ func TestRealToolsExportNamesTheFileThatKeepsMoving(t *testing.T) {
 			require.NoError(t, os.WriteFile(p, []byte("m\n"), 0o644))
 		}
 	}
-	_, _, err := h.export(ExportOptions{})
+	_, _, err := h.export(Options{})
 	require.ErrorContains(t, err, "kept changing")
 	require.ErrorContains(t, err, `"moving"`)
 }
@@ -139,7 +139,7 @@ func TestRealToolsExportCarriesOddFiles(t *testing.T) {
 	require.NoError(t, os.Link(filepath.Join(h.sandbox, "hard1"), filepath.Join(h.sandbox, "hard2")))
 	require.NoError(t, os.Symlink(strings.Repeat("t", 300), filepath.Join(h.sandbox, "far")))
 	require.NoError(t, os.Remove(filepath.Join(h.sandbox, "src/b.go")))
-	_, stderr, err := h.export(ExportOptions{Apply: true})
+	_, stderr, err := h.export(Options{Apply: true})
 	require.NoError(t, err, stderr)
 	require.Equal(t, treeOf(t, h.sandbox, false), treeOf(t, h.host, false))
 }
