@@ -12,7 +12,7 @@ var ensureExistingVM = EnsureExisting
 
 func exportTargets(cfg config.Config, projectDir, only string) ([]exportTarget, bool, error) {
 	multi := len(cfg.WritableRepos()) > 1
-	main := exportTarget{name: cfg.MainRepo, hostDir: projectDir, defaultPath: cfg.PatchFilePath(), recordDir: copyRecordDir(cfg, copyRecordKey("")), rules: currentRules(projectDir)}
+	main := exportTarget{name: cfg.MainRepo, hostDir: projectDir, defaultPath: cfg.PatchFilePath(), recordDir: cfg.CopyRecordDir(config.CopyRecordKey("")), rules: currentRules(projectDir)}
 	if multi {
 		main.defaultPath = cfg.RepoPatchFilePath(cfg.MainRepo)
 	}
@@ -63,7 +63,7 @@ func attachReaders(lock workspaceLock, vmName string, cfg config.Config, targets
 }
 
 func addedExportTarget(cfg config.Config, repo config.Repo) exportTarget {
-	return exportTarget{name: repo.Name, added: true, hostDir: repo.Path, defaultPath: cfg.RepoPatchFilePath(repo.Name), recordDir: copyRecordDir(cfg, copyRecordKey(repo.Name)), rules: currentRules(repo.Path)}
+	return exportTarget{name: repo.Name, added: true, hostDir: repo.Path, defaultPath: cfg.RepoPatchFilePath(repo.Name), recordDir: cfg.CopyRecordDir(config.CopyRecordKey(repo.Name)), rules: currentRules(repo.Path)}
 }
 
 func currentRules(hostDir string) func() ([]string, error) {

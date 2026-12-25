@@ -1,9 +1,6 @@
 package vm
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"bubble/internal/hostexport"
@@ -33,25 +30,16 @@ func (im IgnoreMatcher) toRsyncArgs() []string {
 const BubbleIgnoreFileName = hostexport.BubbleIgnoreFile
 
 func readBubbleIgnore(projectDir string) (IgnoreMatcher, error) {
-	data, err := os.ReadFile(filepath.Join(projectDir, BubbleIgnoreFileName))
+	rules, err := hostexport.ReadRules(projectDir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return IgnoreMatcher{}, nil
-		}
-		return IgnoreMatcher{}, fmt.Errorf("bubble: error: could not read .bubbleignore file: %w", err)
+		return IgnoreMatcher{}, err
 	}
-
-	var ignores IgnoreMatcher
-	for _, line := range strings.Split(string(data), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		ignores.rules = append(ignores.rules, trimmed)
-		if strings.HasPrefix(trimmed, "!") {
-			ignores.includes = append(ignores.includes, trimmed[1:])
+	ignores := IgnoreMatcher{rules: rules}
+	for _, rule := range rules {
+		if strings.HasPrefix(rule, "!") {
+			ignores.includes = append(ignores.includes, rule[1:])
 		} else {
-			ignores.excludes = append(ignores.excludes, trimmed)
+			ignores.excludes = append(ignores.excludes, rule)
 		}
 	}
 	return ignores, nil
