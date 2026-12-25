@@ -62,7 +62,9 @@ Flags:
     --no-untracked    leave out every file that was not copied in
     --pending applied|dropped
                       settle an --apply that did not finish: "applied" if you
-                      finished it by hand, "dropped" if you undid it
+                      finished it by hand, "dropped" if you undid it. After
+                      you apply a patch yourself, "applied" records what the
+                      host now holds, so the next export starts from it
 
 When the workspace has writable added repos (--with <path>:rw), each writable
 repo, the main one included, is exported on its own, against its own
@@ -162,7 +164,7 @@ func init() {
 	exportCmd.Flags().BoolVar(&exportApply, "apply", false, "apply the patch to the host working tree (terminal; keeps the index clean, never auto-commits)")
 	exportCmd.Flags().BoolVar(&exportMerge, "merge", false, "not available in this version yet")
 	exportCmd.Flags().BoolVar(&exportAllowDelete, "allow-delete", false, "with --apply, also delete files that git cannot bring back on the host")
-	exportCmd.Flags().StringVar(&exportPending, "pending", "", "settle an --apply that did not finish: applied or dropped")
+	exportCmd.Flags().StringVar(&exportPending, "pending", "", "settle an --apply that did not finish, or record a patch you applied by hand: applied or dropped")
 	exportCmd.Flags().BoolVar(&exportDryRun, "dry-run", false, "preview a diffstat plus the new-file list without writing or applying anything")
 	exportCmd.Flags().StringVarP(&exportOutput, "output", "o", "", "write the patch to this path instead of the default (use - to stream to stdout)")
 	exportCmd.Flags().BoolVar(&exportStdout, "stdout", false, "stream the patch to stdout (sugar for -o -); human-facing output goes to stderr")

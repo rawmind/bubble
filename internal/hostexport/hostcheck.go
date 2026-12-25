@@ -43,7 +43,9 @@ func CheckHost(repoDir string, copiedDirs map[string]struct{}, t0 map[string]Tre
 	return HostCheck{RepoDir: repoDir, CopiedDirs: copiedDirs, T0: t0}.Check(changes)
 }
 
-const addConflictRemedy = "If it comes from a patch you applied by hand, or you made it on the host since the copy, the sandbox and the host have drifted apart: `bubble run --sync` or `bubble reset` copies the host in again, and both discard every sandbox change that is not on the host"
+const handAppliedRemedy = "If it comes from the last patch bubble wrote, and you applied that by hand, run `bubble export --pending=applied` first."
+
+const addConflictRemedy = handAppliedRemedy + " If the host holds another version, move that aside and export again. Or `bubble run --sync` or `bubble reset` copies the host in again; both discard every sandbox change that is not on the host"
 
 type HostNames struct {
 	root string
@@ -186,7 +188,7 @@ func (h HostCheck) Check(changes []Change) error {
 				if h.replacedOnHost(dir, deleted) {
 					break
 				}
-				return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("goes through %s, which on the host is not a folder (a file or a symlink stands there)", strconv.Quote(dir))}
+				return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("goes through %s, which on the host is not a folder (a file or a symlink stands there). %s", strconv.Quote(dir), handAppliedRemedy)}
 			}
 			if c.Status == 'A' && uncopied == "" {
 				if _, copied := h.CopiedDirs[dir]; !copied {
