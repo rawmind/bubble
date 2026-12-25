@@ -743,8 +743,8 @@ account. Then select the preset:
 bubble shell --preset claude-code --preset git-ssh
 ```
 
-With your own Dockerfile (`-f`), the image needs git 2.34 or newer, and either an SSH client or
-`sudo` without a password.
+The preset installs git and an SSH client if the image lacks them. With your own Dockerfile
+(`-f`), that needs `sudo` without a password, and git must be 2.34 or newer.
 
 > **The agent, and any code it runs, can read these keys and send them out.** Its work can
 > reach GitHub without `bubble export` and your review.

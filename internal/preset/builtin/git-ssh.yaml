@@ -14,13 +14,13 @@ copy:
     to: .ssh/bubble-sandbox_identity
 
 install: |
-  if ! command -v ssh >/dev/null || ! command -v ssh-keygen >/dev/null; then
-    if command -v apt-get >/dev/null; then sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-client
-    elif command -v apk >/dev/null; then sudo apk add --no-cache openssh-client
-    elif command -v dnf >/dev/null; then sudo dnf install -y openssh-clients
-    elif command -v zypper >/dev/null; then sudo zypper --non-interactive install openssh-clients
-    elif command -v pacman >/dev/null; then sudo pacman -Sy --noconfirm openssh
-    else echo 'git-ssh: add an SSH client to your Dockerfile' >&2; exit 1
+  if ! command -v git >/dev/null || ! command -v ssh >/dev/null || ! command -v ssh-keygen >/dev/null; then
+    if command -v apt-get >/dev/null; then sudo apt-get update && sudo apt-get install -y --no-install-recommends git ca-certificates openssh-client
+    elif command -v apk >/dev/null; then sudo apk add --no-cache git openssh-client
+    elif command -v dnf >/dev/null; then sudo dnf install -y git openssh-clients
+    elif command -v zypper >/dev/null; then sudo zypper --non-interactive install git openssh-clients
+    elif command -v pacman >/dev/null; then sudo pacman -Sy --noconfirm git openssh
+    else echo 'git-ssh: add git and an SSH client to your Dockerfile' >&2; exit 1
     fi
   fi
   echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts
@@ -34,5 +34,6 @@ install: |
   git config --global include.path '~/.ssh/bubble-sandbox_identity'
 
 verify: |
+  command -v git
   command -v ssh
   command -v ssh-keygen
