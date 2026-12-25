@@ -401,6 +401,7 @@ func (r *Record) Advance(tree string) error {
 		_ = os.Remove(filepath.Join(r.Dir, listingFile))
 	}
 	r.Tree = tree
+	_ = r.DropWrittenPatch()
 	return syncDir(r.Dir)
 }
 
@@ -424,6 +425,7 @@ func clearExportState(dir string, notices io.Writer) {
 	for _, name := range []string{markerFile, listingFile, pendingListingFile} {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
+	_ = os.RemoveAll(filepath.Join(dir, writtenDir))
 	sweepWorkspaces(dir)
 }
 

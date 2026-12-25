@@ -244,7 +244,7 @@ func validateExportOptions(opts ExportOptions) error {
 		return fmt.Errorf("bubble: error: --pending takes %q or %q", PendingApplied, PendingDropped)
 	}
 	if opts.Pending != "" && (opts.Apply || opts.DryRun || opts.Output != "") {
-		return fmt.Errorf("bubble: error: --pending only settles the last apply; it cannot be combined with --apply, --dry-run, -o or --stdout")
+		return fmt.Errorf("bubble: error: --pending only records what was applied; it cannot be combined with --apply, --dry-run, -o or --stdout")
 	}
 	return nil
 }
@@ -340,9 +340,14 @@ func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Exp
 			} else {
 				noteOtherPatches(cfg, results[0].target.defaultPath, infoW)
 			}
+			rememberPatches(os.Stderr, results, multi)
 			return nil
 		}
-		return writeMultiExport(cfg, results, infoW)
+		if err := writeMultiExport(cfg, results, infoW); err != nil {
+			return err
+		}
+		rememberPatches(os.Stderr, results, multi)
+		return nil
 	})
 }
 
@@ -374,59 +379,6 @@ func refuseUnfinishedExportTargets(vmName string, cfg config.Config, targets []e
 		if addedRepoNeedsCopy(repo, states[repo.Name]) {
 			return fmt.Errorf("bubble: error: repo %s is not fully copied into the sandbox, so there is nothing reliable to export from it — run `bubble shell` to finish copying it, or `bubble export --repo <name>` for another repo, then re-run", repo.Name)
 		}
-	}
-	return nil
-}
-
-func settlePending(targets []exportTarget, multi bool, mode string, w io.Writer) error {
-	for _, t := range targets {
-		rec, err := copyrecord.Open(t.recordDir)
-		if errors.Is(err, copyrecord.ErrNoRecord) {
-			fmt.Fprintf(w, "bubble: info: %s has no copy record, so nothing is pending\n", readout.Inline(t.hostDir))
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		m, err := rec.ReadMarker()
-		if err != nil {
-			return err
-		}
-		if m != nil && m.Tree == rec.Tree {
-			if err := rec.RemoveMarker(); err != nil {
-				return err
-			}
-			fmt.Fprintf(w, "bubble: info: the last apply of %s had finished and was recorded; nothing was pending\n", readout.Inline(t.hostDir))
-			continue
-		}
-		if m == nil {
-			fmt.Fprintf(w, "bubble: info: no unfinished apply for %s\n", readout.Inline(t.hostDir))
-			continue
-		}
-		if mode == PendingApplied {
-			ws, err := rec.Workspace()
-			if err != nil {
-				return err
-			}
-			_, cerr := ws.Git(nil, "cat-file", "-e", m.Tree+"^{tree}")
-			ws.Close()
-			if cerr != nil {
-				return fmt.Errorf("bubble: error: the copy record of %s lacks the tree of the unfinished apply, so bubble cannot mark it applied; `bubble export%s --pending=dropped` keeps the record as it was", readout.Inline(t.hostDir), repoFlag(t, multi))
-			}
-			if err := rec.Advance(m.Tree); err != nil {
-				return err
-			}
-			if err := rec.RemoveMarker(); err != nil {
-				return err
-			}
-			fmt.Fprintf(w, "bubble: info: %s: the last apply is marked as applied; the next export starts from it\n", readout.Inline(t.hostDir))
-			continue
-		}
-		rec.DropPendingListing()
-		if err := rec.RemoveMarker(); err != nil {
-			return err
-		}
-		fmt.Fprintf(w, "bubble: info: %s: the last apply is marked as dropped; the next export starts from the copy as it was\n", readout.Inline(t.hostDir))
 	}
 	return nil
 }

@@ -35,13 +35,20 @@ func applyExports(cfg config.Config, results []*builtExport, opts ExportOptions,
 		fmt.Fprintln(infoW, "bubble: info: no changes found to export — nothing was applied")
 		return nil
 	}
+	repoArg := ""
+	if opts.Repo != "" {
+		repoArg = " --repo " + opts.Repo
+	}
 	for _, r := range pending {
+		if _, all := hostHoldsWrittenPatch(r.rec, r.target.hostDir); all {
+			return fmt.Errorf("bubble: error: nothing was applied, because %s already holds the last patch bubble wrote, and that is not recorded yet. Run `bubble export%s --pending=applied`, then apply again", readout.Inline(r.target.hostDir), repoFlag(r.target, multi))
+		}
 		if change := r.ruleFileChange(); change != "" {
 			of := ""
 			if multi {
 				of = " of repo " + r.target.name
 			}
-			return fmt.Errorf("bubble: error: nothing was applied, because the patch%s %s, the file that decides what bubble copies into the sandbox. Write the patch with `bubble export -o <file>`, review it, and apply it by hand with `git apply <file>`", of, change)
+			return fmt.Errorf("bubble: error: nothing was applied, because the patch%s %s, the file that decides what bubble copies into the sandbox. Write the patch with `bubble export%s -o <file>`, review it, apply it by hand with `git apply <file>`, and then run `bubble export%s --pending=applied`, so that later exports start from it", of, change, repoFlag(r.target, multi), repoFlag(r.target, multi))
 		}
 	}
 	if !opts.AllowDelete {
@@ -53,7 +60,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts ExportOptions,
 			}
 		}
 		if refused {
-			return fmt.Errorf("bubble: error: nothing was applied, because the patch deletes files that git cannot bring back on the host. Write the patch with `bubble export -o <file>` to review it, or run `bubble export --apply --allow-delete` to apply it anyway")
+			return fmt.Errorf("bubble: error: nothing was applied, because the patch deletes files that git cannot bring back on the host. Write the patch with `bubble export%s` to review it, or run `bubble export%s --apply --allow-delete` to apply it anyway", repoArg, repoArg)
 		}
 	}
 	if err := saveAppliedPatches(cfg, results, opts); err != nil {
@@ -75,7 +82,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts ExportOptions,
 			}
 			if len(r.unrecoverable) > 0 {
 				printUnrecoverable(os.Stderr, r, multi, true)
-				refusals = append(refusals, label+"the patch now deletes files that git cannot bring back on the host (see above); run `bubble export --apply --allow-delete` to apply anyway")
+				refusals = append(refusals, label+"the patch now deletes files that git cannot bring back on the host (see above); run `bubble export"+repoArg+" --apply --allow-delete` to apply anyway")
 				continue
 			}
 		}
@@ -84,10 +91,11 @@ func applyExports(cfg config.Config, results []*builtExport, opts ExportOptions,
 			for _, c := range r.changes {
 				names = append(names, c.Name)
 			}
-			refusals = append(refusals, label+readout.Field(strings.TrimSpace(string(out)))+hostexport.AttributeHint(r.target.hostDir, names))
+			refusals = append(refusals, label+readout.Field(strings.TrimSpace(string(out)))+hostexport.AttributeHint(r.target.hostDir, names)+r.handAppliedHint(multi))
 		}
 	}
 	if len(refusals) > 0 {
+		rememberPatches(os.Stderr, pending, multi)
 		return fmt.Errorf("bubble: error: cannot apply cleanly — no host repo was changed. The patches are saved in %s:\n%s", cfg.OutputDir(), strings.Join(refusals, "\n"))
 	}
 	var applied []string
@@ -113,6 +121,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts ExportOptions,
 			for _, left := range pending[i+1:] {
 				rest = append(rest, left.target.name)
 			}
+			rememberPatches(os.Stderr, pending[i+1:], multi)
 			flag := repoFlag(r.target, multi)
 			return fmt.Errorf("bubble: error: applying the patch to %s failed part way: %s\n%s\nbubble: the patch is %s. Finish it by hand and run `bubble export%s --pending=applied`, or undo what it changed (`git apply -R` where it applies) and run `bubble export%s --pending=dropped`. Applied before it: %s; not applied: %s",
 				readout.Inline(r.target.hostDir), readout.Field(strings.TrimSpace(string(out))), r.hostStates(), readout.Inline(r.target.defaultPath), flag, flag, listOrNone(applied), listOrNone(rest))
@@ -133,6 +142,13 @@ func applyExports(cfg config.Config, results []*builtExport, opts ExportOptions,
 	fmt.Fprintf(infoW, "bubble: info: changes applied to the host working tree (unstaged, not committed); the patch is also at %s\n", pending[0].target.defaultPath)
 	printExportSummary(infoW, pending[0].summary())
 	return nil
+}
+
+func (r *builtExport) handAppliedHint(multi bool) string {
+	if some, _ := hostHoldsWrittenPatch(r.rec, r.target.hostDir); !some {
+		return ""
+	}
+	return fmt.Sprintf("\nThe host already holds some changes of the last patch bubble wrote. Run `bubble export%s --pending=applied` to record them, then export again", repoFlag(r.target, multi))
 }
 
 func saveAppliedPatches(cfg config.Config, results []*builtExport, opts ExportOptions) error {
