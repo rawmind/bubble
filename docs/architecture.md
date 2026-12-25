@@ -81,24 +81,112 @@ files and defeat the "zero changes land on the host until you export" guarantee.
 only path back to the host is a patch you review and apply with `bubble export` (see
 the [README's `bubble export` section](../README.md#bubble-export)).
 
-### The way back: export over stdout
+### The way back: a patch built on the host
 
-`bubble export` runs git inside a throwaway container against the sandbox workspace,
-and git there reads the sandbox's own `.git/config`, which the agent controls. So the
-export container is treated as untrusted too: it mounts only the workspace, never a
-host-visible directory, and bubble requests no host mount for the VM either
-(mounts you add yourself through Lima's own `default.yaml` or `override.yaml` still
-apply).
-The patch comes back over the container's stdout (status and markers go to stderr);
-host-side bubble writes the default patch file itself — to a fresh temporary file that
-is renamed into place, so a symlink planted at that path is replaced, never followed —
-and `--apply` feeds the same in-memory bytes to `git apply` on stdin instead of
-re-reading the file. The patch is capped at 1 GiB, written `0600`, and the output
-directory is kept `0700`. `-o PATH` is a path you choose and is written like any other
-file. git runs with `core.fsmonitor` and `core.hooksPath` overridden and with
-`--no-ext-diff --no-textconv`, which closes some of the ways a repository configuration
-makes git execute programs during export; others (for example clean filters) remain,
-which is why nothing the export container does is given a host path to write to.
+Everything in the sandbox is treated as written by the agent, including its `.git`. So
+`bubble export` runs no git in the VM and reads no git data from it. bubble keeps, on the
+host, a record of every copy: a git tree of the files it copied in (from the host side, so
+the agent cannot shape it), the folders it copied, the `.bubbleignore` rules it used, the
+`.gitignore` files above the project folder when the project is a subfolder of a larger
+repo, and a listing of the copy's file stats taken right after it.
+
+```mermaid
+sequenceDiagram
+    box Your Mac
+        participant P as Your project
+        participant B as bubble
+        participant G as Private<br/>git store
+    end
+    box Lima VM
+        participant C as Read-only<br/>container
+    end
+    Note over B,G: The store holds the record of what was copied in
+    B->>C: List the sandbox copy
+    C-->>B: Names, sizes, times
+    B->>G: What was copied in?
+    G-->>B: Files as they were copied
+    B->>C: Read the changed and new files
+    C-->>B: Their contents
+    B->>G: Store them, drop ignored files, build the new tree
+    B->>P: Touches files never copied in?
+    P-->>B: No (otherwise bubble stops here)
+    B->>G: Compare the two trees
+    G-->>B: The patch
+```
+
+An export then:
+
+1. lists the sandbox copy from a throwaway gVisor container that mounts only that copy,
+   read-only, with no network, as a user with no rights in the VM;
+2. compares the listing with the record and the saved stats, and reads, through the same
+   kind of container, only the files that changed or are new (as a tar stream; anything
+   but plain files and symlinks is refused);
+3. drops what the host git would ignore and what `.bubbleignore` hides, then builds the new
+   tree in a private git store on the host, with every user and repo config, attribute and
+   hook switched off;
+4. checks the result against the host before writing anything: a new path must not land on
+   a host file or folder that was never copied in (case and Unicode folded the way APFS
+   folds them), and every path it changes or deletes must have been copied in. A new file
+   the host already holds under exactly that name, with the same content and mode, passes:
+   it is a patch already applied by hand. A path `.bubbleignore` hides is never compared;
+5. diffs the two trees on the host.
+
+How bubble decides what happens to a file:
+
+```mermaid
+flowchart TD
+    copied{{"In the copy record?"}}
+    copied -->|yes| rules{{"Hidden by new<br/>.bubbleignore rules?"}}
+    copied -->|"no, it is new"| out{{"Never exported?<br/>(see below)"}}
+    rules -->|yes| kept["Left out"]
+    rules -->|no| there{{"Still in the sandbox?"}}
+    there -->|no| deletion["Deleted by<br/>the patch"]
+    there -->|yes| same{{"Same size, times<br/>and mode?"}}
+    same -->|yes| unread["Not read,<br/>no change"]
+    same -->|no| read["Read, and changed<br/>if it differs"]
+    out -->|yes| left["Left out"]
+    out -->|no| flag{{"--no-untracked?"}}
+    flag -->|yes| listed["Left out"]
+    flag -->|no| added["Added by<br/>the patch"]
+```
+
+New files that are never exported: special files, files in a nested repo, and files that
+`.bubbleignore` hides or git ignores. bubble counts or names what it leaves out.
+
+A listing that changes while bubble reads it is read once more, then bubble stops. Nothing
+the sandbox sends is trusted for more than which file to read and what bytes it holds: a
+wrong stat only makes bubble read a file again.
+
+The patch file is written by bubble to a fresh temporary file that is renamed into place,
+so a symlink planted at that path is replaced, never followed, and `--apply` feeds the same
+in-memory bytes to `git apply` on stdin. The patch is capped at 1 GiB, written `0600`, and
+the output directory is kept `0700`. Before `--apply`, bubble checks that git can bring back
+every file the patch deletes, and writes a marker so that an apply cut short is noticed
+by the next export. After an apply, the record moves to what was applied.
+
+bubble also keeps the tree of the last patch it wrote. For a patch applied by hand,
+`--pending=applied` compares the host with that tree, not with the sandbox, which may have
+changed since, and moves the record to the changes the host holds.
+
+What `--apply` does with the patch:
+
+```mermaid
+flowchart TD
+    rulefile{{"Patch changes<br/>.bubbleignore?"}}
+    rulefile -->|yes| stop["Stop, nothing<br/>is applied"]
+    rulefile -->|no| lost{{"Deletes files git<br/>cannot bring back?"}}
+    lost -->|"yes, and no<br/>--allow-delete"| stop
+    lost -->|"no, or allowed"| check{{"Passes every check<br/>on your Mac?"}}
+    check -->|no| stop
+    check -->|yes| apply["Write a marker,<br/>run git apply"]
+    apply --> landed{{"Every file landed?"}}
+    landed -->|yes| advance["Record updated,<br/>marker removed"]
+    landed -->|no| pending["Marker stays,<br/>exports refuse"]
+    pending -->|"--pending=applied"| advance
+    pending -->|"--pending=dropped"| dropped["Record kept,<br/>marker removed"]
+```
+
+The patch is saved in the output folder before the last checks. With several repos, every repo passes the checks before the first one is changed.
 
 VMs created by older bubble versions still mount the export output directory
 writable (the shared VM mounts the whole `output/` root). Nothing uses that mount any

@@ -6,11 +6,51 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+**Sandboxes set up by bubble 0.3.x or older cannot be exported by this version.** Before you
+update, run `bubble export` with the old bubble in every project whose sandbox holds work, and
+apply or keep the patch. After updating, run `bubble reset` in each project (or
+`bubble run --sync`); it copies the project in again and discards every sandbox change you
+have not exported. `bubble shell` warns on a sandbox that still needs this.
+
 ### Changed
 
+- `bubble export` builds the patch on the host. It compares the sandbox with a record of what
+  was copied in, reads only the files that changed through a read-only gVisor container, and
+  runs git only on the host, in a private store with every config, attribute and hook off.
+  Nothing in the sandbox's `.git` is used, and no sandbox code runs during an export.
+- A commit on the host since the copy no longer blocks an export; bubble notes it.
+- New files the host git ignores, files `.bubbleignore` hides (as copied or as it is now),
+  nested `.git` folders and special files are left out of the patch and counted or named.
+- `--no-untracked` leaves out every file that was not copied in, and lists them. A new file
+  the agent committed in the sandbox is left out too.
+- The first copy of a repo takes a little longer and keeps a record on the host, in
+  `~/.config/bubble/sandboxes/<name>/base/`.
 - A new VM's disk can grow to at most 20 GiB for the shared VM (was 60) and 10 GiB for a
   project VM (was 20). An existing VM keeps its size. If a VM runs out of space, run
   `limactl stop <vm>`, then `limactl edit <vm> --disk <GiB>`; a disk can grow but not shrink.
+
+### Added
+
+- `bubble export` refuses a patch that could touch a host file that was never copied in: a new
+  path that lands, ignoring case, on a file or folder `.bubbleignore` hid, or two sandbox names
+  that are the same file on the Mac.
+- `bubble export --apply` stops before deleting a file git cannot bring back on the host, and
+  names it; `--allow-delete` applies anyway.
+- An apply that fails part way leaves a marker, says per file what the host holds, and every
+  export refuses until `bubble export --pending=applied` or `--pending=dropped` settles it.
+- After an apply, the next export starts from what was applied.
+- A patch that adds, changes or deletes `.bubbleignore` gets a warning on every export, and
+  `bubble export --apply` refuses it: review it with `bubble export -o <file>` and apply it
+  with `git apply` by hand.
+- `bubble export --pending=applied` also records a patch you applied yourself with `git apply`,
+  so the next export starts from it.
+- When the project is a subfolder of a larger git repo, the `.gitignore` files above it
+  decide which new files stay out of the patch, as they do for the copy.
+
+### Removed
+
+- `bubble export --apply --merge` is not available in this version; write the patch with `-o`
+  and run `git apply --3way` yourself.
 
 ## [0.3.1] - 2026-12-24
 
