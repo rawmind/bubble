@@ -90,6 +90,30 @@ the agent cannot shape it), the folders it copied, the `.bubbleignore` rules it 
 `.gitignore` files above the project folder when the project is a subfolder of a larger
 repo, and a listing of the copy's file stats taken right after it.
 
+```mermaid
+sequenceDiagram
+    box Your Mac
+        participant P as Your project
+        participant B as bubble
+        participant G as Private<br/>git store
+    end
+    box Lima VM
+        participant C as Read-only<br/>container
+    end
+    Note over B,G: The store holds the record of what was copied in
+    B->>C: List the sandbox copy
+    C-->>B: Names, sizes, times
+    B->>G: What was copied in?
+    G-->>B: Files as they were copied
+    B->>C: Read the changed and new files
+    C-->>B: Their contents
+    B->>G: Store them, drop ignored files, build the new tree
+    B->>P: Touches files never copied in?
+    P-->>B: No (otherwise bubble stops here)
+    B->>G: Compare the two trees
+    G-->>B: The patch
+```
+
 An export then:
 
 1. lists the sandbox copy from a throwaway gVisor container that mounts only that copy,
@@ -107,6 +131,28 @@ An export then:
    it is a patch already applied by hand. A path `.bubbleignore` hides is never compared;
 5. diffs the two trees on the host.
 
+How bubble decides what happens to a file:
+
+```mermaid
+flowchart TD
+    copied{{"In the copy record?"}}
+    copied -->|yes| rules{{"Hidden by new<br/>.bubbleignore rules?"}}
+    copied -->|"no, it is new"| out{{"Never exported?<br/>(see below)"}}
+    rules -->|yes| kept["Left out"]
+    rules -->|no| there{{"Still in the sandbox?"}}
+    there -->|no| deletion["Deleted by<br/>the patch"]
+    there -->|yes| same{{"Same size, times<br/>and mode?"}}
+    same -->|yes| unread["Not read,<br/>no change"]
+    same -->|no| read["Read, and changed<br/>if it differs"]
+    out -->|yes| left["Left out"]
+    out -->|no| flag{{"--no-untracked?"}}
+    flag -->|yes| listed["Left out"]
+    flag -->|no| added["Added by<br/>the patch"]
+```
+
+New files that are never exported: special files, files in a nested repo, and files that
+`.bubbleignore` hides or git ignores. bubble counts or names what it leaves out.
+
 A listing that changes while bubble reads it is read once more, then bubble stops. Nothing
 the sandbox sends is trusted for more than which file to read and what bytes it holds: a
 wrong stat only makes bubble read a file again.
@@ -117,6 +163,26 @@ in-memory bytes to `git apply` on stdin. The patch is capped at 1 GiB, written `
 the output directory is kept `0700`. Before `--apply`, bubble checks that git can bring back
 every file the patch deletes, and writes a marker so that an apply cut short is noticed
 by the next export. After an apply, the record moves to what was applied.
+
+What `--apply` does with the patch:
+
+```mermaid
+flowchart TD
+    rulefile{{"Patch changes<br/>.bubbleignore?"}}
+    rulefile -->|yes| stop["Stop, nothing<br/>is applied"]
+    rulefile -->|no| lost{{"Deletes files git<br/>cannot bring back?"}}
+    lost -->|"yes, and no<br/>--allow-delete"| stop
+    lost -->|"no, or allowed"| check{{"Passes every check<br/>on your Mac?"}}
+    check -->|no| stop
+    check -->|yes| apply["Write a marker,<br/>run git apply"]
+    apply --> landed{{"Every file landed?"}}
+    landed -->|yes| advance["Record updated,<br/>marker removed"]
+    landed -->|no| pending["Marker stays,<br/>exports refuse"]
+    pending -->|"--pending=applied"| advance
+    pending -->|"--pending=dropped"| dropped["Record kept,<br/>marker removed"]
+```
+
+The patch is saved in the output folder before the last checks. With several repos, every repo passes the checks before the first one is changed.
 
 VMs created by older bubble versions still mount the export output directory
 writable (the shared VM mounts the whole `output/` root). Nothing uses that mount any

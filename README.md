@@ -225,6 +225,16 @@ bubble export --stdout             # stream the patch to stdout
 bubble export --no-untracked       # leave out every file that was not copied in
 ```
 
+```mermaid
+flowchart LR
+    sandbox["The agent's work<br/>in the sandbox"] -->|"changed files only,<br/>read-only"| bubble["bubble,<br/>on your Mac"]
+    record["Record of what<br/>was copied in"] --> bubble
+    bubble --> patch["Patch"]
+    patch -->|"default, -o, --stdout"| review["You review it"]
+    patch -->|"--apply"| tree["Your files,<br/>not committed"]
+    patch -->|"--dry-run"| preview["Summary only"]
+```
+
 What the patch holds:
 
 - Every file the agent changed, added or deleted in the sandbox work tree, against the
