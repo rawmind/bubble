@@ -2,11 +2,8 @@ package vm
 
 import (
 	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -140,25 +137,6 @@ func restoreExportChangesVars(t *testing.T) {
 	})
 }
 
-func captureOutput(t *testing.T, fn func()) (stdout, stderr string) {
-	t.Helper()
-	origOut, origErr := os.Stdout, os.Stderr
-	rOut, wOut, err := os.Pipe()
-	require.NoError(t, err)
-	rErr, wErr, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout, os.Stderr = wOut, wErr
-	defer func() { os.Stdout, os.Stderr = origOut, origErr }()
-
-	fn()
-
-	require.NoError(t, wOut.Close())
-	require.NoError(t, wErr.Close())
-	outBytes, _ := io.ReadAll(rOut)
-	errBytes, _ := io.ReadAll(rErr)
-	return string(outBytes), string(errBytes)
-}
-
 func TestResolveGuestHome_RejectsNonAbsoluteAnswer(t *testing.T) {
 	orig := runShellOutput
 	t.Cleanup(func() { runShellOutput = orig })
@@ -243,32 +221,6 @@ func TestExportChanges_EnsureExistingFailureReturnsImmediately(t *testing.T) {
 	require.ErrorIs(t, err, wantErr)
 	require.Equal(t, 0, shellExecCalls)
 	require.Equal(t, 0, revParseCalls)
-}
-
-func runGit(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=bubble-test", "GIT_AUTHOR_EMAIL=bubble-test@example.com",
-		"GIT_COMMITTER_NAME=bubble-test", "GIT_COMMITTER_EMAIL=bubble-test@example.com",
-	)
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "git %v failed: %s", args, string(out))
-	return strings.TrimSpace(string(out))
-}
-
-func skipIfNoGit(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available on PATH")
-	}
-}
-
-func initGitRepo(t *testing.T, dir string) {
-	t.Helper()
-	runGit(t, dir, "init", "-q")
-	runGit(t, dir, "config", "commit.gpgsign", "false")
 }
 
 func TestExportChanges_MergeWithoutApplyErrors(t *testing.T) {

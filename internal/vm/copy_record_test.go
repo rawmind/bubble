@@ -24,33 +24,6 @@ func TestCopyRecordKey(t *testing.T) {
 	require.Equal(t, "/sb/base/repo-api", copyRecordDir(cfg, "repo-api"))
 }
 
-func realTestDir(t *testing.T) string {
-	t.Helper()
-	d, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	return d
-}
-
-func writeRecordTestFile(t *testing.T, dir, name, content string) {
-	t.Helper()
-	p := filepath.Join(dir, name)
-	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
-	require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
-}
-
-func hostRepoForRecordTest(t *testing.T) string {
-	t.Helper()
-	home := realTestDir(t)
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	dir := realTestDir(t)
-	out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput()
-	require.NoError(t, err, string(out))
-	return dir
-}
-
 func requireCopyRecord(t *testing.T, dir string) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "record.json"))

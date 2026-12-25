@@ -10,13 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func readFile(t *testing.T, p string) string {
-	t.Helper()
-	data, err := os.ReadFile(p)
-	require.NoError(t, err)
-	return string(data)
-}
-
 func basicHarness(t *testing.T) *exportHarness {
 	t.Helper()
 	h := newExportHarness(t)
