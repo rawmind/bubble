@@ -63,8 +63,12 @@ jobs:
 
       - name: Install GNU tar and find for the export tests
         run: |
-          brew list gnu-tar findutils >/dev/null 2>&1 || brew install gnu-tar findutils
-          echo "BUBBLE_TEST_GNU_BIN=$(brew --prefix gnu-tar)/libexec/gnubin:$(brew --prefix findutils)/libexec/gnubin" >> "$GITHUB_ENV"
+          tar=/opt/homebrew/opt/gnu-tar/libexec/gnubin
+          find=/opt/homebrew/opt/findutils/libexec/gnubin
+          if [ ! -x "$tar/tar" ] || [ ! -x "$find/find" ]; then
+            brew install gnu-tar findutils
+          fi
+          echo "BUBBLE_TEST_GNU_BIN=$tar:$find" >> "$GITHUB_ENV"
 
       - name: Unit tests with race detector
         run: go test -race ./...
