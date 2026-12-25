@@ -248,6 +248,9 @@ func TestCheckHostRefusesWhatWouldTouchUncopiedHostFiles(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			if _, err := os.Lstat(filepath.Join(f.host, ".ENV")); err != nil && c.Name == ".ENV" {
+				t.Skip("needs a case-insensitive file system")
+			}
 			var hc *HostCheckError
 			err := CheckHost(f.host, dirs, t0, []Change{c})
 			require.ErrorAs(t, err, &hc)
@@ -340,7 +343,7 @@ func TestIgnoredPathsNamesGitignoresItCannotLayOut(t *testing.T) {
 	require.ErrorAs(t, err, &alias)
 	require.ErrorContains(t, err, `"SRC/.gitignore" and "src/.gitignore"`)
 
-	deep := strings.Repeat(strings.Repeat("d", 200)+"/", 6) + ".gitignore"
+	deep := strings.Repeat(strings.Repeat("d", 200)+"/", 25) + ".gitignore"
 	_, err = IgnoredPaths(f.ws, IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{deep: f.blob("a\n")}}, []string{"x"})
 	var layout *IgnoreLayoutError
 	require.ErrorAs(t, err, &layout)

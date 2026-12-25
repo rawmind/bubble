@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
+umask 022
 
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 H="$here/bubble-handoff/bin/handoff"
@@ -119,7 +120,7 @@ refuse() {
 added() { reset; mkdir -p "$(dirname "$1")"; echo "${2:-z}" >"$1"; capture; }
 
 reset; echo b >>src/a.go; echo n >src/new.go; capture; accept "edit and add Go"
-[ "$(stat -f %Lp src/new.go 2>/dev/null || stat -c %a src/new.go)" = 644 ]
+[ "$(stat -c %a src/new.go 2>/dev/null || stat -f %Lp src/new.go)" = 644 ]
 report "new file keeps normal permissions" "$([ $? -eq 0 ] && echo ok || echo wrong mode)"
 reset; git rm -q docs/plain.md; capture; accept "delete a doc"
 reset; git mv src/a.go src/moved.go; capture; accept "rename between safe files"

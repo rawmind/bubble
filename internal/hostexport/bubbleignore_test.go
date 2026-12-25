@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -49,6 +50,9 @@ func TestRuleSetHides(t *testing.T) {
 }
 
 func TestRuleSetAgreesWithTheHostRsync(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("bubble follows the rsync that comes with macOS")
+	}
 	rsync, err := exec.LookPath("rsync")
 	if err != nil {
 		t.Skip("no rsync on this host")

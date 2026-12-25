@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   unit:
     name: Unit tests (no VM)
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -25,28 +25,24 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build binary
-        run: make build
+      - name: Use a temp folder only the runner can write
+        run: |
+          mkdir -m 700 "$HOME/tmp"
+          echo "TMPDIR=$HOME/tmp" >> "$GITHUB_ENV"
 
-      - name: Vet
-        run: go vet ./...
+      - name: Vet the macOS build
+        run: GOOS=darwin GOARCH=arm64 go vet ./...
 
       - name: Vet integration-tagged sources
-        run: go vet -tags integration ./tests/integration
-
-      - name: Install GNU tar and find for the export tests
-        run: |
-          brew install gnu-tar findutils
-          echo "BUBBLE_TEST_GNU_BIN=$(brew --prefix gnu-tar)/libexec/gnubin:$(brew --prefix findutils)/libexec/gnubin" >> "$GITHUB_ENV"
-
-      - name: Unit tests
-        run: go test ./...
-
-      - name: Handoff skill patch safety tests
-        run: make test-skill
+        run: GOOS=darwin GOARCH=arm64 go vet -tags integration ./tests/integration
 
       - name: Unit tests with race detector
         run: go test -race ./...
+        env:
+          BUBBLE_TEST_GNU_BIN: /usr/bin
+
+      - name: Handoff skill patch safety tests
+        run: make test-skill
 
       - name: Integration-tagged tests that need no VM
         run: go test -tags integration ./tests/integration -v
