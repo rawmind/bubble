@@ -41,6 +41,7 @@ These are known and documented limits:
   `.bubbleignore` does not exclude.
 - Presets and custom Dockerfiles run arbitrary code inside the VM when the image is built. Only
   use ones you trust.
+- Anything in the sandbox can read and use the keys you give it with `github-ssh` or `copy:`.
 - A patch from the sandbox can contain harmful changes. Review it before you apply it or run
   the result.
 - Output printed by a sandboxed agent is untrusted, and may try to mislead a person or another

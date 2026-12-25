@@ -190,3 +190,28 @@ func TestTheBuiltinGitHubPresetCopiesOnlyItsOwnFiles(t *testing.T) {
 	_, err = Resolve(project, []string{"./github-ssh.yaml"})
 	require.ErrorContains(t, err, "Only built-in presets")
 }
+
+func TestOnlyTheseBuiltinsCopyHostFiles(t *testing.T) {
+	got := map[string][]string{}
+	for _, name := range BuiltinNames() {
+		p, err := LoadBuiltin(name)
+		require.NoError(t, err)
+		for _, c := range p.Copy {
+			got[name] = append(got[name], c.From)
+		}
+	}
+	require.Equal(t, map[string][]string{
+		"github-ssh": {"~/.ssh/bubble-sandbox_auth", "~/.ssh/bubble-sandbox_signing", "~/.ssh/bubble-sandbox_identity"},
+	}, got)
+}
+
+func TestTheGitHubPresetTrustsOnlyGitHubsPublishedKey(t *testing.T) {
+	p, err := LoadBuiltin("github-ssh")
+	require.NoError(t, err)
+	for _, want := range []string{
+		"echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts",
+		"-o IdentitiesOnly=yes", "-o StrictHostKeyChecking=yes", "-o UserKnownHostsFile=~/.github_known_hosts",
+	} {
+		require.Contains(t, p.Install, want)
+	}
+}

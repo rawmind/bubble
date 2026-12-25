@@ -25,7 +25,7 @@ install: |
   fi
   echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts
   git config --global user.useConfigOnly true
-  git config --global core.sshCommand 'ssh -i ~/.ssh/bubble-sandbox_auth -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.github_known_hosts'
+  git config --global core.sshCommand 'ssh -i ~/.ssh/bubble-sandbox_auth -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.github_known_hosts'
   git config --global url.git@github.com:.pushInsteadOf https://github.com/
   git config --global gpg.format ssh
   git config --global user.signingkey '~/.ssh/bubble-sandbox_signing'

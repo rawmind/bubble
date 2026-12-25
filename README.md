@@ -746,12 +746,15 @@ With your own Dockerfile (`-f`), the image needs git 2.34 or newer, and either a
 > **The agent, and any code it runs, can read these keys and send them out.** Its work can
 > reach GitHub without `bubble export` and your review.
 >
-> - An Authentication Key can write to **every repo its account can write to**. To limit it to
+> - An Authentication Key can read and write **every repo its account can**. To limit it to
 >   one repo, add `bubble-sandbox_auth.pub` as a **deploy key** with write access to that repo
 >   instead, or use a separate GitHub account.
 > - **Verified** on these commits means that they were signed in the sandbox, not that you wrote
 >   or reviewed them.
-> - Protect the main branch, so that a push there needs a reviewed pull request.
+> - Protect the main branch, so that a push there needs a reviewed pull request, and apply the
+>   rule to administrators too: the key has the rights of its account.
+> - A push to any branch can change a GitHub Actions workflow, which may run with the repo's
+>   secrets.
 > - Dropping the preset leaves the keys in the VM. To revoke them, delete them on GitHub.
 
 ### Copying files from your Mac
