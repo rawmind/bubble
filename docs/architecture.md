@@ -226,10 +226,15 @@ end of this section).
   `.config/cursor`. A sandbox with no `--preset` declares none.
 - They are **created without credentials** (empty, or with the content the preset gives)
   when the sandbox launches (`ensureCredentialPaths` in
-  `internal/vm/vm.go` runs a generated `sudo sh -c` script in the VM) — bubble does not
-  copy anything from your host into them.
+  `internal/vm/vm.go` runs a generated `sudo sh -c` script in the VM). bubble copies
+  nothing from your host into them, with one exception below.
 - They are **never synced from, and never mounted from, your host.** Your host's own
   Claude credentials are never exposed to the sandboxed agent.
+- **The exception is `copy:` in a preset.** It copies the files you name from the host at every
+  start, and only a preset in `~/.config/bubble/presets/` may use it, so a cloned repo cannot.
+  The files travel over standard input and are unpacked in a folder only root can enter. They
+  are then renamed into place (`internal/vm/preset_copy.go`): the agent owns the target folder
+  and may be running, so root never writes through a name the agent could turn into a symlink.
 - Every container **bind-mounts them read-write** from the VM. The `-v` arguments are
   built in `internal/vm/shell.go` from the same mount set the provisioning script used,
   so the directory that gets created and the directory that gets bound can never

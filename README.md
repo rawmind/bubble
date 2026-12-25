@@ -48,7 +48,8 @@ Every layer nests inside the previous one:
 bubble uses a **VM-native credential model**. The agent's credential files
 (`~/.claude` / `~/.claude.json` for the `claude-code` preset) exist **only inside the
 Lima VM**. They are created without credentials when the sandbox launches, from the mount
-list the selected presets declare, and are **never synced from — or mounted from — your host**.
+list the selected presets declare, and are **never synced from — or mounted from — your host**,
+unless one of your own presets names a file under [`copy:`](#copying-files-from-your-mac).
 Every container bind-mounts them read-write, so once you authenticate **once** with
 `claude login` inside a `bubble shell` session, that login persists for the lifetime of
 the VM across every future container spun from it.
@@ -700,16 +701,71 @@ user-authored file, so read them rather than trusting a paraphrase:
 | `path` | no | Entries appended to the image `PATH`, home-relative. Flattened across presets in selection order, first-wins. |
 | `install` | one of `mounts`/`install` | Shell run at image build time to install the tool. |
 | `verify` | no | Shell run at image build time to prove the install worked. A non-zero exit **fails the build**. |
+| `copy` | no | Files to copy from your Mac into the sandbox at every start. Only for presets in `~/.config/bubble/presets/`; see [below](#copying-files-from-your-mac). |
+| `copy[].from` | yes | The file on your Mac, starting with `~/` or `/`. |
+| `copy[].to` | yes | Home-relative path in the sandbox, directly inside a `kind: dir` mount of the same preset. |
 
 **Every preset-authored path is home-relative, and that is not a convenience — it is
 the isolation guarantee.** bubble owns the `/home/<run-user>/` prefix; a preset writes
-`.claude`, never `/home/wanderer/.claude` and never `/Users/you/.claude`. There is no
-syntax for naming a host path, and an absolute path or a `..` segment is rejected.
+`.claude`, never `/home/wanderer/.claude` and never `/Users/you/.claude`. An absolute path
+or a `..` segment is rejected. The one place that names a host path is `copy[].from`, and
+bubble accepts it only in your own presets.
 Host files are **never live-mounted** into a bubble sandbox — your project is copied
 in with rsync, and presets do not weaken that.
 
 Paths are also restricted to plain ASCII `[A-Za-z0-9._/-]` (plus `_`), because they are
 interpolated into a provisioning script that runs as root inside the VM.
+
+### Copying files from your Mac
+
+A preset in `~/.config/bubble/presets/` can copy files from your Mac into the sandbox, such
+as an SSH key made for the sandbox. This one lets the agent push and sign commits:
+
+```yaml
+name: github-ssh
+
+mounts:
+  - path: .ssh
+    kind: dir
+    mode: "0700"
+
+copy:
+  - from: ~/.ssh/bubble-sandbox_auth
+    to: .ssh/bubble-sandbox_auth
+  - from: ~/.ssh/bubble-sandbox_signing
+    to: .ssh/bubble-sandbox_signing
+
+install: |
+  command -v ssh >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-client; }
+  echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts
+  git config -f ~/.github_identity user.name "Your Name"
+  git config -f ~/.github_identity user.email "you@example.com"
+  git config --global user.useConfigOnly true
+  git config --global core.sshCommand 'ssh -i ~/.ssh/bubble-sandbox_auth -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.github_known_hosts'
+  git config --global url.git@github.com:.pushInsteadOf https://github.com/
+  git config --global gpg.format ssh
+  git config --global user.signingkey '~/.ssh/bubble-sandbox_signing'
+  git config --global commit.gpgsign true
+  git config --global tag.gpgsign true
+  git config --global include.path '~/.github_identity'
+
+verify: |
+  command -v ssh ssh-keygen
+```
+
+- The files are copied at every `bubble shell` and `bubble run`, so a replaced key arrives
+  with the next start. bubble names each file it copies, never its contents.
+- If a file is missing or cannot be read, bubble says which one and does not start the sandbox.
+  Each must be a regular file of at most 1 MiB.
+- A copied file belongs to the sandbox user with mode `0600`. It is never part of the image or
+  the build log. Dropping the preset, or an entry from it, does not delete the copy in the VM.
+- A preset anywhere else that uses `copy:` is refused, also when you select it by path: a cloned
+  repo could ship one that takes your keys.
+
+> **Anything in the sandbox can read a copied file and send it out.** With a key that can push,
+> the agent's work can reach GitHub without `bubble export` and your review. Use a key made only
+> for the sandbox, without a passphrase, on a GitHub account that can write only to the repos
+> it needs. Add the signing key there as a **Signing Key**, and protect the main branch.
 
 ### Presets are code — only run presets you trust
 

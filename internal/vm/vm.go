@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bubble/internal/config"
+	"bubble/internal/preset"
 	"bubble/internal/subprocess"
 )
 
@@ -88,6 +89,14 @@ func Ensure(name string, cfg config.Config) error {
 }
 
 func ensure(name string, cfg config.Config, announceSelection bool) error {
+	var hostFiles []preset.HostFile
+	if announceSelection {
+		var err error
+		if hostFiles, err = preset.HostFiles(cfg.Presets); err != nil {
+			return err
+		}
+	}
+
 	shared := cfg.IsShared(name)
 	if shared {
 		releaseShared, err := acquireSharedLock()
@@ -149,7 +158,10 @@ func ensure(name string, cfg config.Config, announceSelection bool) error {
 	case stateRunning:
 	}
 
-	return ensureRunningAndReady(name, cfg, true, announceSelection)
+	if err := ensureRunningAndReady(name, cfg, true, announceSelection); err != nil {
+		return err
+	}
+	return copyPresetFiles(name, cfg, hostFiles)
 }
 
 func EnsureForObserver(name string, cfg config.Config) error {

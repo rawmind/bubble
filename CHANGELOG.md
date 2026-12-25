@@ -31,6 +31,8 @@ have not exported. `bubble shell` warns on a sandbox that still needs this.
 
 ### Added
 
+- A preset in `~/.config/bubble/presets/` can copy files from your Mac into the sandbox at every
+  start with `copy:`, for example an SSH key made for the sandbox. Presets anywhere else may not.
 - `bubble export` refuses a patch that could touch a host file that was never copied in: a new
   path that lands, ignoring case, on a file or folder `.bubbleignore` hid, or two sandbox names
   that are the same file on the Mac.
