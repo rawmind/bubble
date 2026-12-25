@@ -1,0 +1,31 @@
+name: github-cli
+
+mounts:
+  - path: .config/gh
+    kind: dir
+    mode: "0700"
+
+copy:
+  - from: ~/.config/bubble/gh/hosts.yml
+    to: .config/gh/hosts.yml
+
+path:
+  - .local/bin
+
+install: |
+  version=2.108.0
+  case "$(uname -m)" in
+    x86_64) arch=amd64 sum=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e ;;
+    aarch64 | arm64) arch=arm64 sum=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 ;;
+    *) echo "github-cli: no gh build for $(uname -m)" >&2; exit 1 ;;
+  esac
+  dir=$(mktemp -d)
+  curl -fsSL -o "$dir/gh.tar.gz" "https://github.com/cli/cli/releases/download/v${version}/gh_${version}_linux_${arch}.tar.gz"
+  echo "$sum  $dir/gh.tar.gz" | sha256sum -c -
+  tar -xzf "$dir/gh.tar.gz" -C "$dir"
+  mkdir -p ~/.local/bin
+  mv "$dir/gh_${version}_linux_${arch}/bin/gh" ~/.local/bin/gh
+  rm -rf "$dir"
+
+verify: |
+  ~/.local/bin/gh --version

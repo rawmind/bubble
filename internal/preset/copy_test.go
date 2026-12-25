@@ -201,6 +201,7 @@ func TestOnlyTheseBuiltinsCopyHostFiles(t *testing.T) {
 		}
 	}
 	require.Equal(t, map[string][]string{
+		"github-cli": {"~/.config/bubble/gh/hosts.yml"},
 		"github-ssh": {"~/.ssh/bubble-sandbox_auth", "~/.ssh/bubble-sandbox_signing", "~/.ssh/bubble-sandbox_identity"},
 	}, got)
 }
