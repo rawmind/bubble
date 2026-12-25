@@ -1243,6 +1243,19 @@ func TestOnlyVanishedFiles(t *testing.T) {
 	require.False(t, onlyVanishedFiles([]byte("bubble-sent:a\n"), exit(23)), "exit 23 with no vanished file is a failure")
 }
 
+func TestOnlyVanishedFilesReadsGNURsync(t *testing.T) {
+	exit := func(code int) error {
+		err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		require.Error(t, err)
+		return err
+	}
+	vanished := "bubble-sent:a\nfile has vanished: \"/p/x\"\nrsync warning: some files vanished before they could be transferred (code 24) at main.c(1381) [sender=3.2.8]\n"
+	require.True(t, onlyVanishedFiles([]byte(vanished), exit(24)))
+	require.False(t, onlyVanishedFiles([]byte(vanished), exit(23)), "exit 23 means something else failed too")
+	require.False(t, onlyVanishedFiles([]byte(vanished+"rsync error: some files could not be transferred (code 23) at main.c(1381) [sender=3.2.8]\n"), exit(24)))
+	require.False(t, onlyVanishedFiles([]byte("bubble-sent:file has vanished: \"/p/x\"\n"), exit(24)), "a file name cannot imitate the message")
+}
+
 func TestProbeToleratesFilesVanishingWhileItLists(t *testing.T) {
 	dir := realDir(t)
 	writeTestFile(t, dir, "a", "1", 0o644)
@@ -1342,7 +1355,7 @@ func TestRecordedCopyClearsFilesOfOlderRecordLayouts(t *testing.T) {
 	for _, f := range []string{"visible.3.z", "nested.3.z", "ctime.3.z", "stat.2.z"} {
 		require.NoFileExists(t, filepath.Join(h.dir("main"), f))
 	}
-	require.Equal(t, 2, h.meta("main").Version)
+	require.Equal(t, copyRecordVersion, h.meta("main").Version)
 }
 
 func TestRecordedCopyWithoutANoticeWriterStillRetries(t *testing.T) {

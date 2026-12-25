@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	copyRecordVersion   = 2
+	copyRecordVersion   = 3
 	copyRecordFile      = "record.json"
 	copyRecordStoreDir  = "git"
 	copyRecordFixedPath = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -56,13 +56,15 @@ type snapshotFile struct {
 }
 
 type copyRecordMeta struct {
-	Version      int      `json:"version"`
-	Tree         string   `json:"tree"`
-	ObjectFormat string   `json:"objectFormat"`
-	Git          bool     `json:"git"`
-	HostCommit   string   `json:"hostCommit,omitempty"`
-	BubbleIgnore []string `json:"bubbleignore"`
-	Time         string   `json:"time"`
+	Version      int               `json:"version"`
+	Tree         string            `json:"tree"`
+	ObjectFormat string            `json:"objectFormat"`
+	Git          bool              `json:"git"`
+	HostCommit   string            `json:"hostCommit,omitempty"`
+	BubbleIgnore []string          `json:"bubbleignore"`
+	Time         string            `json:"time"`
+	Prefix       string            `json:"prefix,omitempty"`
+	Above        map[string][]byte `json:"gitignoresAbove,omitempty"`
 }
 
 type Job struct {
@@ -147,6 +149,7 @@ func Run(job Job, push func() ([]string, error)) error {
 	if err := removeCopyRecordMeta(dir); err != nil {
 		return err
 	}
+	clearExportState(dir, job.Notices)
 	store, err := prepareSnapshotStore(dir, host.objectFormat)
 	if err != nil {
 		return err
@@ -202,7 +205,7 @@ func Run(job Job, push func() ([]string, error)) error {
 		fmt.Fprintf(job.Notices, "bubble: %d file(s) changed on the host during the copy; copying again...\n", len(changed))
 		host = after
 	}
-	return writeCopyRecord(dir, job.IgnoreRules, host, snap)
+	return writeCopyRecord(dir, job.IgnoreRules, host, snap, probe)
 }
 
 func waitPast(t time.Time) {
