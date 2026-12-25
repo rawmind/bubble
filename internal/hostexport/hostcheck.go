@@ -45,26 +45,40 @@ func CheckHost(repoDir string, copiedDirs map[string]struct{}, t0 map[string]Tre
 
 const addConflictRemedy = "If it comes from a patch you applied by hand, or you made it on the host since the copy, the sandbox and the host have drifted apart: `bubble run --sync` or `bubble reset` copies the host in again, and both discard every sandbox change that is not on the host"
 
-func HasExactName(repoDir, name string) bool {
-	dir := repoDir
+type HostNames struct {
+	root string
+	dirs map[string]map[string]struct{}
+}
+
+func NewHostNames(repoDir string) *HostNames {
+	return &HostNames{root: repoDir, dirs: map[string]map[string]struct{}{}}
+}
+
+func (h *HostNames) Has(name string) bool {
+	dir := h.root
 	for _, part := range strings.Split(name, "/") {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return false
-		}
-		found := false
-		for _, e := range entries {
-			if e.Name() == part {
-				found = true
-				break
+		names, read := h.dirs[dir]
+		if !read {
+			var entries []os.DirEntry
+			if info, err := os.Lstat(dir); err == nil && (info.IsDir() || dir == h.root) {
+				entries, _ = os.ReadDir(dir)
 			}
+			names = make(map[string]struct{}, len(entries))
+			for _, e := range entries {
+				names[e.Name()] = struct{}{}
+			}
+			h.dirs[dir] = names
 		}
-		if !found {
+		if _, ok := names[part]; !ok {
 			return false
 		}
 		dir = filepath.Join(dir, part)
 	}
 	return true
+}
+
+func HasExactName(repoDir, name string) bool {
+	return NewHostNames(repoDir).Has(name)
 }
 
 func hostLstat(repoDir, name string) (fs.FileInfo, error) {

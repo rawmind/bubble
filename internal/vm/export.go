@@ -251,6 +251,7 @@ type exportTarget struct {
 	hostHEAD    string
 	vmPath      string
 	mountPoint  string
+	recordDir   string
 }
 
 type exportResult struct {

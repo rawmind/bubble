@@ -187,3 +187,15 @@ func TestHostCheckErrorsAreShortAndPlain(t *testing.T) {
 	put(t, f.host, ".gitattributes", "*.w filter=\x1b[31mred\n")
 	require.NotContains(t, AttributeHint(f.host, []string{"q.w"}), "\x1b")
 }
+
+func TestHostNamesDoesNotLookThroughALink(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "real"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "real", "x"), nil, 0o644))
+	require.NoError(t, os.Symlink("real", filepath.Join(root, "link")))
+	host := NewHostNames(root)
+	require.True(t, host.Has("real/x"))
+	require.True(t, host.Has("link"))
+	require.False(t, host.Has("link/x"))
+	require.False(t, host.Has("Real/x"))
+}
