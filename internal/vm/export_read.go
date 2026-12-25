@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,6 +51,8 @@ func refuseUnreadable(entries ...[]hostexport.Entry) error {
 }
 
 const secondLookScript = `xargs -0 -r sh -c 'for p; do r=${p#./}; d=.; bad=; while :; do case $r in */*) d=$d/${r%%/*}; r=${r#*/}; if [ -L "$d" ] || [ ! -d "$d" ]; then bad=1; break; fi ;; *) break ;; esac; done; if [ -n "$bad" ]; then printf x; elif [ -L "$p" ]; then printf l; elif [ -f "$p" ]; then printf f; elif [ -d "$p" ]; then printf d; elif [ -e "$p" ]; then printf o; else printf x; fi; done' sh; printf ' end %d' "$?"`
+
+const parentsScript = `xargs -0 -r sh -c 'find "$@" -maxdepth 0 -printf "%y %m %s %T@ %C@ %p\0"' sh; printf 'end %d\0' "$?"`
 
 const pullScript = `tar --null --verbatim-files-from --no-recursion --hard-dereference -T - -cf -; printf 'bubble-tar-end %d\n' "$?"`
 
@@ -96,8 +100,49 @@ func secondLook(lock workspaceLock, j jailSpec, names []string) (string, error) 
 	return letters, nil
 }
 
+func checkParents(lock workspaceLock, j jailSpec, listed map[string]hostexport.Entry, pulls ...[]string) error {
+	dirs := slices.Sorted(maps.Keys(hostexport.ParentDirs(func(yield func(string) bool) {
+		for _, names := range pulls {
+			for _, name := range names {
+				if !yield(name) {
+					return
+				}
+			}
+		}
+	})))
+	if len(dirs) == 0 {
+		return nil
+	}
+	list := jailPathList(dirs)
+	limit := int64(len(list) + len(dirs)*maxRecordFields + maxRecordFields)
+	var answer []byte
+	err := runJail(lock, j, list, parentsScript, func(r io.Reader) error {
+		var err error
+		answer, err = io.ReadAll(io.LimitReader(r, limit))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	records := strings.Split(strings.TrimSuffix(string(answer), "\x00"), "\x00")
+	if len(records) != len(dirs)+1 || records[len(dirs)] != "end 0" {
+		return treeMoved("", "the folders of the read files cannot be listed", "last", records[len(records)-1])
+	}
+	for i, dir := range dirs {
+		e, err := parseListRecord([]byte(strings.Replace(records[i], " ./", " ", 1)))
+		if err != nil {
+			return err
+		}
+		if e.name != dir || toHostEntry(e) != listed[dir] {
+			return treeMoved(dir, "a folder changed while its files were read")
+		}
+	}
+	return nil
+}
+
 type pulledFile struct {
 	mode   string
+	size   int64
 	mark   int
 	target string
 }
@@ -170,7 +215,7 @@ func pullFiles(lock workspaceLock, j jailSpec, names []string, im *hostexport.Im
 				if hdr.Mode&0o100 != 0 {
 					mode = hostexport.ModeExec
 				}
-				pulled[want] = pulledFile{mode: mode, mark: mark}
+				pulled[want] = pulledFile{mode: mode, size: hdr.Size, mark: mark}
 			case tar.TypeSymlink:
 				if isGitSpecialLinkName(lastPart(want)) && !budget.isCopiedLink(want, hdr.Linkname) {
 					return listingFail("the sandbox has a symlink named like a git control file (.gitmodules, .gitattributes, .gitignore, .mailmap), which bubble does not export as a link: %s", strconv.Quote(want))

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -186,14 +187,26 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 
 	var newGitignores, newOthers []hostexport.Entry
 	for _, e := range plan.New {
-		if hostexport.IsGitignore(e.Name) {
+		if hostexport.IsGitignore(e.Name) && e.Kind == 'f' {
 			newGitignores = append(newGitignores, e)
 		} else {
 			newOthers = append(newOthers, e)
 		}
 	}
-	copiedGitignores := copiedGitignoresAbove(plan, t0, saved)
-	if err := refuseUnreadable(plan.Pull, newGitignores, copiedGitignores); err != nil {
+	var copiedGitignores, unreadRules []hostexport.Entry
+	for _, e := range copiedGitignoresAbove(plan, t0, saved) {
+		if e.Kind == hostexport.KindUnreadable {
+			unreadRules = append(unreadRules, e)
+		} else {
+			copiedGitignores = append(copiedGitignores, e)
+		}
+	}
+	for _, e := range newOthers {
+		if e.Kind == hostexport.KindUnreadable && hostexport.IsGitignore(e.Name) {
+			unreadRules = append(unreadRules, e)
+		}
+	}
+	if err := refuseUnreadable(plan.Pull); err != nil {
 		return err
 	}
 	budget := &pullBudget{known: r.t0Sizes, format: rec.ObjectFormat, copiedLinks: map[string]string{}}
@@ -214,6 +227,7 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	}
 
 	gitignores := map[string]string{}
+	ruleSizes := map[string]int64{}
 	for name, e := range t0 {
 		if !hostexport.IsGitignore(name) {
 			continue
@@ -221,18 +235,21 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 		if _, deleted := changes[name]; deleted {
 			continue
 		}
-		mode, id := e.Mode, e.ID
+		mode, id, size := e.Mode, e.ID, r.t0Sizes[name]
 		if p, ok := firstPulled[name]; ok {
-			mode, id = p.mode, firstIDs[name]
+			mode, id, size = p.mode, firstIDs[name], p.size
 		}
 		if mode != hostexport.ModeLink {
-			gitignores[name] = id
+			gitignores[name], ruleSizes[name] = id, size
 		}
 	}
 	for _, list := range [][]hostexport.Entry{newGitignores, copiedGitignores} {
 		for _, e := range list {
-			gitignores[e.Name] = firstIDs[e.Name]
+			gitignores[e.Name], ruleSizes[e.Name] = firstIDs[e.Name], firstPulled[e.Name].size
 		}
+	}
+	if err := refuseHugeRules(ruleSizes); err != nil {
+		return err
 	}
 	var candidates []string
 	for _, e := range newGitignores {
@@ -264,10 +281,17 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 				}
 			}
 		}
-		if names, err := copyrecord.HostIgnoredNames(t.hostDir, onHost); err == nil {
-			for name := range names {
-				hostIgnored[name] = true
+		for _, name := range plan.LeftOutUntracked {
+			if host.Has(name) {
+				onHost = append(onHost, name)
 			}
+		}
+		names, err := copyrecord.HostIgnoredNames(t.hostDir, onHost)
+		if err != nil {
+			return fmt.Errorf("bubble: error: could not ask git which files the host ignores, so bubble cannot tell which copied files must stay out of the patch, and nothing was written: %s", readout.Inline(err.Error()))
+		}
+		for name := range names {
+			hostIgnored[name] = true
 		}
 	}
 	var copiedIgnored []string
@@ -300,8 +324,20 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	if err := refuseUnreadable(unreadable); err != nil {
 		return err
 	}
+	exported := slices.Clone(second)
+	for _, e := range newGitignores {
+		if !ignored[e.Name] && !hostIgnored[e.Name] {
+			exported = append(exported, e.Name)
+		}
+	}
+	if err := refuseUnreadable(rulesAbove(unreadRules, exported)); err != nil {
+		return err
+	}
 	secondPulled, secondIDs, err := r.pull(lock, j, second, budget)
 	if err != nil {
+		return err
+	}
+	if err := checkParents(lock, j, plan.Listed, first, second); err != nil {
 		return err
 	}
 
@@ -339,11 +375,6 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 		addPulled(name, secondPulled[name], secondIDs[name])
 	}
 
-	t1Tree, err := hostexport.BuildTree(ws, rec.ObjectFormat, rec.Tree, t0, changes)
-	if err != nil {
-		return err
-	}
-	r.t1Tree = t1Tree
 	r.t1 = make(map[string]hostexport.TreeEntry, len(t0)+len(r.added))
 	for name, e := range t0 {
 		r.t1[name] = e
@@ -357,6 +388,14 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 			r.t1[name] = *c
 		}
 	}
+	if err := refuseFileOverFolder(r.t1); err != nil {
+		return err
+	}
+	t1Tree, err := hostexport.BuildTree(ws, rec.ObjectFormat, rec.Tree, t0, changes)
+	if err != nil {
+		return err
+	}
+	r.t1Tree = t1Tree
 	if err := hostexport.CheckAliases(r.t1, t0, r.added, deleted); err != nil {
 		return err
 	}
@@ -401,7 +440,51 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	return nil
 }
 
+const (
+	maxRuleFileBytes  = 1 << 20
+	maxRuleTotalBytes = 64 << 20
+)
+
+func refuseHugeRules(sizes map[string]int64) error {
+	var total int64
+	for _, name := range slices.Sorted(maps.Keys(sizes)) {
+		if sizes[name] > maxRuleFileBytes {
+			return listingFail("the sandbox file %s is larger than %d MiB, the most bubble reads as git ignore rules; nothing was written", strconv.Quote(name), maxRuleFileBytes>>20)
+		}
+		total += sizes[name]
+	}
+	if total > maxRuleTotalBytes {
+		return listingFail("the .gitignore files in the sandbox add up to more than %d MiB, the most bubble reads; nothing was written", maxRuleTotalBytes>>20)
+	}
+	return nil
+}
+
+func rulesAbove(rules []hostexport.Entry, names []string) []hostexport.Entry {
+	var above []hostexport.Entry
+	for _, e := range rules {
+		dir := strings.TrimSuffix(e.Name, ".gitignore")
+		if slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, dir) }) {
+			above = append(above, e)
+		}
+	}
+	return above
+}
+
+func refuseFileOverFolder(t1 map[string]hostexport.TreeEntry) error {
+	for _, name := range slices.Sorted(maps.Keys(t1)) {
+		for i := strings.LastIndexByte(name, '/'); i > 0; i = strings.LastIndexByte(name[:i], '/') {
+			if _, isFile := t1[name[:i]]; isFile {
+				return listingFail("the patch would need %s to be a file and a folder at once: .bubbleignore on the host now hides a file that was copied in there, so that file stays as it was, while the sandbox has something else in its place (%s). Nothing was written. Rename %s in the sandbox, then export again", strconv.Quote(name[:i]), strconv.Quote(name), strconv.Quote(name[:i]))
+			}
+		}
+	}
+	return nil
+}
+
 func copiedGitignoresAbove(plan hostexport.Plan, t0 map[string]hostexport.TreeEntry, saved map[string]hostexport.Entry) []hostexport.Entry {
+	if len(plan.New) == 0 && len(plan.IgnoredChanged) == 0 {
+		return nil
+	}
 	dirs := hostexport.ParentDirs(func(yield func(string) bool) {
 		for _, list := range [][]hostexport.Entry{plan.New, plan.IgnoredChanged} {
 			for _, e := range list {

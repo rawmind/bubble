@@ -59,7 +59,10 @@ func (h *HostNames) Has(name string) bool {
 	for _, part := range strings.Split(name, "/") {
 		names, read := h.dirs[dir]
 		if !read {
-			entries, _ := os.ReadDir(dir)
+			var entries []os.DirEntry
+			if info, err := os.Lstat(dir); err == nil && (info.IsDir() || dir == h.root) {
+				entries, _ = os.ReadDir(dir)
+			}
 			names = make(map[string]struct{}, len(entries))
 			for _, e := range entries {
 				names[e.Name()] = struct{}{}
