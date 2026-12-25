@@ -401,6 +401,10 @@ func onlyVanishedFiles(output []byte, err error) bool {
 	}
 	found := false
 	for _, line := range strings.Split(string(output), "\n") {
+		if exitErr.ExitCode() == 24 && (strings.HasPrefix(line, "file has vanished: ") || strings.HasPrefix(line, "rsync warning: some files vanished before they could be transferred")) {
+			found = true
+			continue
+		}
 		if !strings.Contains(line, "error:") && !strings.Contains(line, "warning:") {
 			continue
 		}
