@@ -32,6 +32,7 @@ type ExportOptions struct {
 	DryRun      bool
 	Merge       bool
 	NoUntracked bool
+	AllowDelete bool
 	Output      string
 	Repo        string
 	InfoWriter  io.Writer

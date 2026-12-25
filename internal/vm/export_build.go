@@ -33,6 +33,7 @@ type builtExport struct {
 	added         []string
 	unrecoverable []hostexport.Unrecoverable
 	newListing    []byte
+	listingSaved  bool
 	notes         []string
 	warnings      []string
 	hidden        func(name string) bool
@@ -434,6 +435,7 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	for _, e := range plan.IgnoredChanged {
 		unread[e.Name] = true
 	}
+	r.listingSaved = saved != nil
 	r.newListing = encodeListing(keptListing(listing, r.t1, saved, unread, hostIgnored))
 	sort.Strings(copiedIgnored)
 	r.describe(plan, ignoredNew, ignoredChanged, unignored, copiedIgnored, specialGone, symlinks, rulesChanged)
