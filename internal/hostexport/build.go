@@ -46,7 +46,7 @@ func gitFailure(ctx context.Context, command string, err error, stderr string) e
 	detail := ""
 	for _, line := range strings.Split(stderr, "\n") {
 		if strings.HasPrefix(line, "fatal: ") || (detail == "" && line != "") {
-			detail = ": " + readout.Inline(line)
+			detail = ": " + strings.ToValidUTF8(readout.Inline(line[:min(len(line), 300)]), "")
 		}
 	}
 	return fmt.Errorf("bubble: error: git %s failed: %w%s", command, err, detail)
@@ -77,8 +77,7 @@ func (im *Importer) Add(r io.Reader, size int64) (int, error) {
 	}
 	im.n++
 	if _, err := fmt.Fprintf(im.w, "blob\nmark :%d\ndata %d\n", im.n, size); err != nil {
-		im.failed = err
-		return 0, err
+		return 0, im.fail(err)
 	}
 	n, err := io.Copy(im.w, io.LimitReader(r, size))
 	if err == nil && n != size {
@@ -88,24 +87,37 @@ func (im *Importer) Add(r io.Reader, size int64) (int, error) {
 		_, err = im.w.WriteString("\n")
 	}
 	if err != nil {
-		if errors.Is(im.ctx.Err(), context.DeadlineExceeded) {
-			err = gitFailure(im.ctx, "fast-import", err, "")
-		}
-		im.failed = err
-		return 0, err
+		return 0, im.fail(err)
 	}
 	return im.n, nil
 }
 
+func (im *Importer) fail(err error) error {
+	if errors.Is(err, syscall.EPIPE) || errors.Is(im.ctx.Err(), context.DeadlineExceeded) {
+		_ = im.stdin.Close()
+		waitErr := im.wait()
+		im.failed = gitFailure(im.ctx, "fast-import", cmp.Or(waitErr, err), im.stderr.String())
+		return im.failed
+	}
+	im.failed = fmt.Errorf("bubble: error: could not pass the files to git fast-import: %w", err)
+	return err
+}
+
+func (im *Importer) wait() error {
+	err := im.cmd.Wait()
+	im.ws.RemoveCrashReport(im.cmd.Process.Pid)
+	return err
+}
+
 func (im *Importer) Abort() {
 	im.cancel()
-	_ = im.cmd.Wait()
+	_ = im.wait()
 }
 
 func (im *Importer) Finish() (map[int]string, error) {
 	if im.failed != nil {
 		im.Abort()
-		return nil, gitFailure(im.ctx, "fast-import", im.failed, im.stderr.String())
+		return nil, im.failed
 	}
 	defer im.cancel()
 	_, writeErr := im.w.WriteString("done\n")
@@ -113,12 +125,11 @@ func (im *Importer) Finish() (map[int]string, error) {
 		writeErr = im.w.Flush()
 	}
 	_ = im.stdin.Close()
-	waitErr := im.cmd.Wait()
+	waitErr := im.wait()
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
 		waitErr = nil
 	}
 	if err := cmp.Or(waitErr, writeErr); err != nil {
-		im.ws.RemoveCrashReport(im.cmd.Process.Pid)
 		return nil, gitFailure(im.ctx, "fast-import", err, im.stderr.String())
 	}
 	data, err := os.ReadFile(im.marks)
@@ -437,8 +448,7 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("bubble: error: could not read the saved git ignore rules: %w", err)
 	}
-	const index = "ignore-index"
-	_ = os.Remove(ws.Path(index))
+	_ = os.Remove(ws.Path(ignoreIndex))
 	tree := ws.Path("ignore-tree")
 	if err := os.RemoveAll(tree); err != nil {
 		return nil, err
@@ -449,41 +459,9 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 	if err := layOutIgnoreTree(ws, tree, src); err != nil {
 		return nil, err
 	}
-	worktree := []string{"--work-tree=" + tree, "-c", "core.bare=false", "-c", "core.excludesFile=" + src.ExcludesFile}
-	var stdin bytes.Buffer
-	sent := make(map[string]string, len(candidates))
-	for _, c := range candidates {
-		full := c
-		if src.Prefix != "" {
-			full = src.Prefix + "/" + c
-		}
-		if strings.HasPrefix(full, ":") {
-			full = "./" + full
-		}
-		sent[full] = c
-		stdin.WriteString(full)
-		stdin.WriteByte(0)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
-	defer cancel()
-	cmd := ws.Command(ctx, index, append(worktree, "check-ignore", "-v", "-z", "--stdin", "--no-index")...)
-	env := cmd.Env[:0]
-	for _, kv := range cmd.Env {
-		if !strings.HasPrefix(kv, "GIT_LITERAL_PATHSPECS=") {
-			env = append(env, kv)
-		}
-	}
-	cmd.Env = env
-	cmd.Stdin = &stdin
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	verdicts, err := checkIgnore(ws, tree, src, candidates)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return ignored, nil
-		}
-		return nil, gitFailure(ctx, "check-ignore", err, stderr.String())
+		return nil, err
 	}
 	exact := make(map[string]string, len(src.Gitignores))
 	for name := range src.Gitignores {
@@ -494,26 +472,128 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 	for dir := range ParentDirs(maps.Keys(src.Gitignores)) {
 		folders[aliasKey(dir)] = dir
 	}
+	root := ""
+	if src.Prefix != "" {
+		root = src.Prefix + "/"
+	}
+	twins := map[string]string{}
+	for c, v := range verdicts {
+		if own, ok := exact[aliasKey(v.source)]; ok && own != v.source {
+			return nil, &AliasError{A: path.Dir(strings.TrimPrefix(own, root)), B: path.Dir(strings.TrimPrefix(v.source, root))}
+		}
+		if dir, ok := folders[aliasKey(c)]; ok && strings.HasSuffix(v.pattern, "/") {
+			twins[c] = dir
+		}
+		if v.ignores() {
+			ignored[c] = true
+		}
+	}
+	return ignored, refuseTwins(ws, tree, src, twins)
+}
+
+func refuseTwins(ws *copyrecord.Workspace, tree string, src IgnoreSource, twins map[string]string) error {
+	if len(twins) == 0 {
+		return nil
+	}
+	parents := map[string]bool{}
+	for c := range twins {
+		if dir := path.Dir(c); dir != "." {
+			parents[dir] = true
+		}
+	}
+	verdicts, err := checkIgnore(ws, tree, src, slices.Sorted(maps.Keys(parents)))
+	if err != nil {
+		return err
+	}
+	for _, c := range slices.Sorted(maps.Keys(twins)) {
+		if !verdicts[path.Dir(c)].ignores() {
+			return &AliasError{A: twins[c], B: c}
+		}
+	}
+	return nil
+}
+
+const (
+	ignoreIndex    = "ignore-index"
+	maxCheckedPath = 1000
+)
+
+type ignoreVerdict struct {
+	source  string
+	pattern string
+}
+
+func (v ignoreVerdict) ignores() bool {
+	return v.pattern != "" && !strings.HasPrefix(v.pattern, "!")
+}
+
+func checkIgnore(ws *copyrecord.Workspace, tree string, src IgnoreSource, names []string) (map[string]ignoreVerdict, error) {
+	verdicts := map[string]ignoreVerdict{}
+	if len(names) == 0 {
+		return verdicts, nil
+	}
+	var stdin bytes.Buffer
+	sent := make(map[string][]string, len(names))
+	var long []string
+	oddNames := false
+	for _, name := range names {
+		full := name
+		if src.Prefix != "" {
+			full = src.Prefix + "/" + name
+		}
+		if strings.HasPrefix(full, ":") {
+			full = "./" + full
+		}
+		if len(full) > maxCheckedPath {
+			long = append(long, name)
+			full = path.Dir(full[:maxCheckedPath])
+		}
+		oddNames = oddNames || strings.Contains(full, "\n")
+		if _, asked := sent[full]; !asked {
+			stdin.WriteString(full)
+			stdin.WriteByte(0)
+		}
+		sent[full] = append(sent[full], name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
+	defer cancel()
+	cmd := ws.Command(ctx, ignoreIndex, "--work-tree="+tree, "-c", "core.bare=false", "-c", "core.excludesFile="+src.ExcludesFile, "check-ignore", "-v", "-z", "--stdin", "--no-index")
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_LITERAL_PATHSPECS=") })
+	cmd.Stdin = &stdin
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return verdicts, refuseLongPaths(long, verdicts)
+		}
+		if oddNames {
+			stderr.Reset()
+		}
+		return nil, gitFailure(ctx, "check-ignore", err, stderr.String())
+	}
 	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	if len(fields)%4 != 0 {
 		return nil, fmt.Errorf("bubble: error: git check-ignore gave output bubble cannot read")
 	}
 	for ; len(fields) > 0; fields = fields[4:] {
-		source, pattern, name := fields[0], fields[2], fields[3]
-		c, ok := sent[name]
+		asked, ok := sent[fields[3]]
 		if !ok {
-			return nil, fmt.Errorf("bubble: error: git check-ignore named a path bubble did not ask about: %s", readout.Inline(strconv.Quote(name)))
+			return nil, fmt.Errorf("bubble: error: git check-ignore named a path bubble did not ask about: %s", readout.Inline(strconv.Quote(fields[3])))
 		}
-		if own, ok := exact[aliasKey(source)]; ok && own != source {
-			root := src.Prefix + "/"
-			return nil, &AliasError{A: path.Dir(strings.TrimPrefix(own, root)), B: path.Dir(strings.TrimPrefix(source, root))}
-		}
-		if dir, ok := folders[aliasKey(c)]; ok && strings.HasSuffix(pattern, "/") {
-			return nil, &AliasError{A: dir, B: c}
-		}
-		if !strings.HasPrefix(pattern, "!") {
-			ignored[c] = true
+		for _, name := range asked {
+			verdicts[name] = ignoreVerdict{source: fields[0], pattern: fields[2]}
 		}
 	}
-	return ignored, nil
+	return verdicts, refuseLongPaths(long, verdicts)
+}
+
+func refuseLongPaths(long []string, verdicts map[string]ignoreVerdict) error {
+	for _, name := range long {
+		if !verdicts[name].ignores() {
+			return fmt.Errorf("bubble: error: the sandbox has a new file whose path is longer than %d bytes, too long for the Mac. It starts with %s. Nothing was written. Shorten or remove it in the sandbox, then export again", maxCheckedPath, strconv.Quote(name[:min(len(name), 80)]))
+		}
+	}
+	return nil
 }

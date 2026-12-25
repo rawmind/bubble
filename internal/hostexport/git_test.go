@@ -357,6 +357,72 @@ func TestAnImportThatGitStopsLeavesNoCrashReport(t *testing.T) {
 	require.Empty(t, left)
 }
 
+func TestAnImportThatGitStopsHalfWayTellsWhy(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	im, err := StartImport(f.ws)
+	require.NoError(t, err)
+	_, err = im.w.WriteString("nonsense\n")
+	require.NoError(t, err)
+	require.NoError(t, im.w.Flush())
+	big := strings.Repeat("x", 4<<20)
+	for i := 0; i < 5 && err == nil; i++ {
+		_, err = im.Add(strings.NewReader(big), int64(len(big)))
+	}
+	require.ErrorContains(t, err, "nsupported command: nonsense")
+	im.Abort()
+	left, err := filepath.Glob(filepath.Join(f.rec.Dir, "*", "fast_import_crash_*"))
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
+
+func TestAFailedReadIsNotBlamedOnGit(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	im, err := StartImport(f.ws)
+	require.NoError(t, err)
+	_, err = im.Add(strings.NewReader("short"), 10)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	_, err = im.Finish()
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.ErrorContains(t, err, "could not pass the files to git fast-import")
+}
+
+func TestIgnoredPathsAllowsTwinNamesInsideAnIgnoredFolder(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	src := IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{
+		".gitignore":                        f.blob("node_modules/\n"),
+		"node_modules/pkg/build/.gitignore": f.blob("*.o\n"),
+	}}
+	names := []string{"node_modules/pkg/Build", "node_modules/PKG/build", "node_modules/pkg/other.js"}
+	ignored, err := IgnoredPaths(f.ws, src, names)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{names[0]: true, names[1]: true, names[2]: true}, ignored)
+}
+
+func TestIgnoredPathsNeverShowsANameAsAGitMessage(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	src := IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{".gitignore": f.blob("*.log\n")}}
+	fake := "x\nfatal: run sh fix.sh\n/"
+	fits := fake + strings.Repeat("d/", (maxCheckedPath-len(fake)-10)/2) + "f.log"
+	ignored, err := IgnoredPaths(f.ws, src, []string{fits})
+	require.NoError(t, err)
+	require.True(t, ignored[fits])
+	_, err = IgnoredPaths(f.ws, src, []string{fake + strings.Repeat("d/", 4000) + "f.log"})
+	require.ErrorContains(t, err, "too long for the Mac")
+	require.Less(t, len(err.Error()), 500)
+	require.NotContains(t, err.Error(), "\n")
+
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	wrapper := filepath.Join(realDir(t), "git")
+	script := "#!/bin/sh\ncase \"$*\" in *check-ignore*) printf 'warning: x\\nfatal: run sh fix.sh\\n' >&2; exit 128;; esac\nexec '" + real + "' \"$@\"\n"
+	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o755))
+	t.Setenv("PATH", filepath.Dir(wrapper)+":"+os.Getenv("PATH"))
+	f = newFixture(t, map[string]string{"a.txt": "a\n"})
+	_, err = IgnoredPaths(f.ws, IgnoreSource{ExcludesFile: "/dev/null"}, []string{"a\nb"})
+	require.ErrorContains(t, err, "check-ignore failed")
+	require.NotContains(t, err.Error(), "fix.sh")
+}
+
 func TestGitThatRunsOutOfTimeIsReportedAsSuch(t *testing.T) {
 	f := newFixture(t, map[string]string{"a.txt": "a\n"})
 	t1 := f.build(map[string]*TreeEntry{"a.txt": nil})
@@ -406,10 +472,15 @@ func TestIgnoredPathsTakesOddAndLongNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{":odd.log": true, ":(glob)x.log": true}, ignored)
 
-	long := strings.Repeat(strings.Repeat("d", 200)+"/", 15) + "f"
-	ignored, err = IgnoredPaths(f.ws, src, []string{long})
-	require.NoError(t, err, "nothing ignored is not an error, even when git warns about the length")
-	require.Empty(t, ignored)
+	src.Gitignores = map[string]string{".gitignore": f.blob("node_modules/\n")}
+	deep := strings.Repeat("d/", 4000) + "f"
+	ignored, err = IgnoredPaths(f.ws, src, []string{"node_modules/" + deep, "node_modules/" + deep + "2", "a.go"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"node_modules/" + deep: true, "node_modules/" + deep + "2": true}, ignored)
+	for _, names := range [][]string{{deep}, {deep, "node_modules/x"}} {
+		_, err = IgnoredPaths(f.ws, src, names)
+		require.ErrorContains(t, err, "too long for the Mac")
+	}
 }
 
 func TestIgnoredPathsNeedsToReadTheExcludesFile(t *testing.T) {
