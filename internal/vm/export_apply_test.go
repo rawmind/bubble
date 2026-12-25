@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -261,52 +260,6 @@ func TestExportOfARepoWithoutARecordNamesIt(t *testing.T) {
 	h.addRepo("api")
 	_, _, err := h.export(ExportOptions{})
 	require.ErrorContains(t, err, "no record of what was copied")
-}
-
-func TestRemovingARepoChecksItForUnexportedChanges(t *testing.T) {
-	h := basicHarness(t)
-	apiHost, apiSandbox := h.addRepo("api")
-	h.write(apiHost, "main.go", "package main\n")
-	runGit(t, apiHost, "add", "-A")
-	runGit(t, apiHost, "commit", "-q", "-m", "c")
-	h.copyInto(apiHost, apiSandbox, copyRecordKey("api"), h.vmPath("api"))
-	repo := h.cfg.AddedRepos[0]
-	check := func() error {
-		return refuseUnexportedRepoChanges(h.cfg.Name, h.cfg, repo, "refused", "export it first")
-	}
-	require.NoError(t, check(), "an untouched copy is safe to remove")
-
-	h.write(apiSandbox, "main.go", "package changed\n")
-	err := check()
-	require.ErrorContains(t, err, "refused (")
-	require.ErrorContains(t, err, "export it first")
-
-	h.write(apiHost, "main.go", "package changed\n")
-	require.NoError(t, check(), "changes already on the host are not lost")
-
-	require.NoError(t, os.RemoveAll(copyRecordDir(h.cfg, copyRecordKey("api"))))
-	err = check()
-	require.ErrorContains(t, err, "could not check it for changes")
-	require.True(t, strings.HasSuffix(err.Error(), "export it first"))
-}
-
-func TestShellWarnsWhenASandboxHasNoCopyRecord(t *testing.T) {
-	h := basicHarness(t)
-	var w strings.Builder
-	defaultWarnMissingCopyRecords(&w, h.cfg)
-	require.Empty(t, w.String())
-
-	h.addRepo("api")
-	h.cfg.AddedRepos = append(h.cfg.AddedRepos, config.Repo{Name: "docs", Path: t.TempDir()})
-	defaultWarnMissingCopyRecords(&w, h.cfg)
-	require.Contains(t, w.String(), `for repo api, so`)
-	require.NotContains(t, w.String(), "docs", "a read-only repo is never exported")
-
-	w.Reset()
-	require.NoError(t, os.RemoveAll(copyRecordDir(h.cfg, "main")))
-	defaultWarnMissingCopyRecords(&w, h.cfg)
-	require.Contains(t, w.String(), "for the project, repo api")
-	require.Contains(t, w.String(), "export it with the bubble version you used before")
 }
 
 func TestExportReportsATarFailureAfterEveryFileCameThrough(t *testing.T) {

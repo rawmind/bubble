@@ -23,7 +23,7 @@ func breakHostGit(t *testing.T) {
 }
 
 func TestBrokenHostGitIsNotAMissingRecord(t *testing.T) {
-	h := basicHarness(t)
+	h := basicVMHarness(t)
 	h.write(h.sandbox, "src/a.go", "package changed\n")
 	breakHostGit(t)
 
@@ -39,7 +39,7 @@ func TestBrokenHostGitIsNotAMissingRecord(t *testing.T) {
 }
 
 func TestCopyInWithBrokenHostGitLeavesTheSandboxAlone(t *testing.T) {
-	h := basicHarness(t)
+	h := basicVMHarness(t)
 	breakHostGit(t)
 	runShellExec = func(_ string, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("the VM must not be touched: %q", args)
@@ -60,7 +60,7 @@ func TestExportSweepsWhatAKilledExportLeft(t *testing.T) {
 }
 
 func TestRunWarnsAboutRecordsOnlyAfterCopyingNewRepos(t *testing.T) {
-	h := basicHarness(t)
+	h := basicVMHarness(t)
 	lib, libSandbox := h.addRepo("lib")
 	h.write(lib, "lib.go", "package lib\n")
 	runGit(t, lib, "add", "-A")

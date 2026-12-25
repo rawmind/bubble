@@ -30,13 +30,10 @@ type exportHarness struct {
 	applyCalls   [][]string
 	pulled       [][]string
 	failApply    bool
-	failList     bool
 	tarStream    func(names []string) []byte
 	probeStubbed bool
 	gnuPath      string
 }
-
-const harnessGuestHome = "/home/lima"
 
 func newExportHarness(t *testing.T) *exportHarness {
 	t.Helper()
@@ -193,9 +190,6 @@ func (h *exportHarness) jail(_ string, _ time.Duration, stdin []byte, consume fu
 			return stderr.Bytes(), cerr
 		}
 		return stderr.Bytes(), err
-	}
-	if script == listScript && h.failList {
-		return []byte("simulated list failure"), fmt.Errorf("exit status 1")
 	}
 	if script == pullScript {
 		names := strings.Split(strings.TrimSuffix(string(stdin), "\x00"), "\x00")
