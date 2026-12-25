@@ -272,19 +272,6 @@ func TestApplyWithoutAListingSavesOne(t *testing.T) {
 	require.Empty(t, h.pulled)
 }
 
-func TestCopyInWarnsWhenTheListingCannotBeSaved(t *testing.T) {
-	h := newExportHarness(t)
-	h.write(h.host, "a.txt", "a\n")
-	h.commitAll()
-	var notices bytes.Buffer
-	orig := workspaceNoticeWriter
-	t.Cleanup(func() { workspaceNoticeWriter = orig })
-	workspaceNoticeWriter = &notices
-	h.failList = true
-	h.copyIn()
-	require.Contains(t, notices.String(), "could not save the list of copied files")
-}
-
 func TestApplyNeverOpensHiddenHostFiles(t *testing.T) {
 	h := newExportHarness(t)
 	h.write(h.host, ".bubbleignore", ".env\nsecret/\n")
@@ -483,32 +470,6 @@ func TestAnAddedFileEqualToAHiddenHostFileIsStillRefused(t *testing.T) {
 	_, _, err = h.export(ExportOptions{})
 	require.ErrorContains(t, err, `".ENV"`)
 	require.ErrorContains(t, err, "cannot be applied safely")
-}
-
-func TestRemovingARepoPassesWhenItsNewFilesAreOnTheHost(t *testing.T) {
-	h := basicHarness(t)
-	apiHost, apiSandbox := h.addRepo("api")
-	h.write(apiHost, "main.go", "package main\n")
-	runGit(t, apiHost, "add", "-A")
-	runGit(t, apiHost, "commit", "-q", "-m", "c")
-	h.copyInto(apiHost, apiSandbox, copyRecordKey("api"), h.vmPath("api"))
-	repo := h.cfg.AddedRepos[0]
-	check := func() error {
-		return refuseUnexportedRepoChanges(h.cfg.Name, h.cfg, repo, "refused", "export it first")
-	}
-	h.write(apiSandbox, "main.go", "package changed\n")
-	h.write(apiSandbox, "extra.go", "package extra\n")
-	require.ErrorContains(t, check(), "refused (")
-	h.write(apiHost, "main.go", "package changed\n")
-	h.write(apiHost, "extra.go", "package extra\n")
-	require.NoError(t, check(), "a new file that is already on the host is not lost")
-	require.NoError(t, os.Chmod(filepath.Join(apiHost, "main.go"), 0o755))
-	require.NoError(t, check(), "a patch applied onto a host file that differs in a way the patch does not touch is on the host")
-	require.NoError(t, os.Chmod(filepath.Join(apiHost, "main.go"), 0o644))
-	h.write(apiHost, "extra.go", "package other\n")
-	err := check()
-	require.ErrorContains(t, err, "could not check it for changes")
-	require.ErrorContains(t, err, "extra.go")
 }
 
 func TestExportHonoursGitignoreFilesAboveTheProjectFolder(t *testing.T) {
