@@ -272,28 +272,23 @@ func TestIgnoredPathsReadsGitignoresAboveTheProjectFolder(t *testing.T) {
 
 func TestIgnoredPathsNeverUsesTheRulesOfAnotherFolder(t *testing.T) {
 	f := newFixture(t, map[string]string{"a.txt": "a\n"})
-	probe := realDir(t)
-	put(t, probe, "src/x", "")
-	_, err := os.Stat(filepath.Join(probe, "SRC"))
-	foldsCase := err == nil
 	src := IgnoreSource{ExcludesFile: "/dev/null", Prefix: "apps/proj", Gitignores: map[string]string{
 		".gitignore":     f.blob("node_modules/\n"),
 		"src/.gitignore": f.blob("*.go\n!keep.go\n"),
 	}}
-	ignored, err := IgnoredPaths(f.ws, src, []string{"src/a.go", "src/keep.go", "SRC/a.txt", "node_modules/SRC/a.go"})
+	ignored, err := IgnoredPaths(f.ws, src, []string{"src/a.go", "src/keep.go", "node_modules/SRC/a.go"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{"src/a.go": true, "node_modules/SRC/a.go": true}, ignored)
-	for _, name := range []string{"SRC/a.go", "SRC/keep.go"} {
-		ignored, err = IgnoredPaths(f.ws, src, []string{name})
-		if !foldsCase {
-			require.NoError(t, err)
-			require.Empty(t, ignored)
-			continue
-		}
+	for _, name := range []string{"SRC/a.go", "SRC/keep.go", "SRC/deep/a.go"} {
+		_, err = IgnoredPaths(f.ws, src, []string{"src/a.go", name})
 		var alias *AliasError
 		require.ErrorAs(t, err, &alias, "%s", name)
 		require.Equal(t, AliasError{A: "src", B: "SRC"}, *alias)
 	}
+	src.Gitignores[".gitignore"] = f.blob("SRC/\n")
+	ignored, err = IgnoredPaths(f.ws, src, []string{"SRC/a.txt"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"SRC/a.txt": true}, ignored, "the whole folder is ignored from above")
 }
 
 func TestIgnoredPathsNamesGitignoresItCannotLayOut(t *testing.T) {
@@ -399,25 +394,13 @@ func TestIgnoredPathsAllowsTwinNamesInsideAnIgnoredFolder(t *testing.T) {
 }
 
 func TestIgnoredPathsNeverShowsANameAsAGitMessage(t *testing.T) {
-	f := newFixture(t, map[string]string{"a.txt": "a\n"})
-	src := IgnoreSource{ExcludesFile: "/dev/null", Gitignores: map[string]string{".gitignore": f.blob("*.log\n")}}
-	fake := "x\nfatal: run sh fix.sh\n/"
-	fits := fake + strings.Repeat("d/", (maxCheckedPath-len(fake)-10)/2) + "f.log"
-	ignored, err := IgnoredPaths(f.ws, src, []string{fits})
-	require.NoError(t, err)
-	require.True(t, ignored[fits])
-	_, err = IgnoredPaths(f.ws, src, []string{fake + strings.Repeat("d/", 4000) + "f.log"})
-	require.ErrorContains(t, err, "too long for the Mac")
-	require.Less(t, len(err.Error()), 500)
-	require.NotContains(t, err.Error(), "\n")
-
 	real, err := exec.LookPath("git")
 	require.NoError(t, err)
 	wrapper := filepath.Join(realDir(t), "git")
 	script := "#!/bin/sh\ncase \"$*\" in *check-ignore*) printf 'warning: x\\nfatal: run sh fix.sh\\n' >&2; exit 128;; esac\nexec '" + real + "' \"$@\"\n"
 	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o755))
 	t.Setenv("PATH", filepath.Dir(wrapper)+":"+os.Getenv("PATH"))
-	f = newFixture(t, map[string]string{"a.txt": "a\n"})
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
 	_, err = IgnoredPaths(f.ws, IgnoreSource{ExcludesFile: "/dev/null"}, []string{"a\nb"})
 	require.ErrorContains(t, err, "check-ignore failed")
 	require.NotContains(t, err.Error(), "fix.sh")
@@ -473,13 +456,14 @@ func TestIgnoredPathsTakesOddAndLongNames(t *testing.T) {
 	require.Equal(t, map[string]bool{":odd.log": true, ":(glob)x.log": true}, ignored)
 
 	src.Gitignores = map[string]string{".gitignore": f.blob("node_modules/\n")}
-	deep := strings.Repeat("d/", 4000) + "f"
-	ignored, err = IgnoredPaths(f.ws, src, []string{"node_modules/" + deep, "node_modules/" + deep + "2", "a.go"})
-	require.NoError(t, err)
-	require.Equal(t, map[string]bool{"node_modules/" + deep: true, "node_modules/" + deep + "2": true}, ignored)
-	for _, names := range [][]string{{deep}, {deep, "node_modules/x"}} {
-		_, err = IgnoredPaths(f.ws, src, names)
-		require.ErrorContains(t, err, "too long for the Mac")
+	for _, depth := range []int{25, 4000} {
+		deep := strings.Repeat("d/", depth) + "f"
+		ignored, err = IgnoredPaths(f.ws, src, []string{"node_modules/" + deep, deep, "a.go"})
+		require.NoError(t, err)
+		require.Equal(t, map[string]bool{"node_modules/" + deep: true}, ignored)
+		ignored, err = IgnoredPaths(f.ws, src, []string{deep})
+		require.NoError(t, err, "nothing ignored is not an error, even when git warns about the length")
+		require.Empty(t, ignored)
 	}
 }
 

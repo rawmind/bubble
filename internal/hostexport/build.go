@@ -439,9 +439,8 @@ func layOutIgnoreTree(ws *copyrecord.Workspace, tree string, src IgnoreSource) e
 }
 
 func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []string) (map[string]bool, error) {
-	ignored := map[string]bool{}
 	if len(candidates) == 0 {
-		return ignored, nil
+		return map[string]bool{}, nil
 	}
 	if f, err := os.Open(src.ExcludesFile); err == nil {
 		f.Close()
@@ -459,82 +458,76 @@ func IgnoredPaths(ws *copyrecord.Workspace, src IgnoreSource, candidates []strin
 	if err := layOutIgnoreTree(ws, tree, src); err != nil {
 		return nil, err
 	}
-	verdicts, err := checkIgnore(ws, tree, src, candidates)
+	ignored, err := checkIgnore(ws, tree, src, candidates)
 	if err != nil {
 		return nil, err
 	}
-	exact := make(map[string]string, len(src.Gitignores))
-	for name := range src.Gitignores {
-		full := path.Join(src.Prefix, name)
-		exact[aliasKey(full)] = full
-	}
+	return ignored, refuseTwinFolders(ws, tree, src, candidates, ignored)
+}
+
+type twin struct {
+	name   string
+	folder string
+	ask    string
+}
+
+func refuseTwinFolders(ws *copyrecord.Workspace, tree string, src IgnoreSource, candidates []string, ignored map[string]bool) error {
 	folders := map[string]string{}
 	for dir := range ParentDirs(maps.Keys(src.Gitignores)) {
 		folders[aliasKey(dir)] = dir
 	}
-	root := ""
-	if src.Prefix != "" {
-		root = src.Prefix + "/"
-	}
-	twins := map[string]string{}
-	for c, v := range verdicts {
-		if own, ok := exact[aliasKey(v.source)]; ok && own != v.source {
-			return nil, &AliasError{A: path.Dir(strings.TrimPrefix(own, root)), B: path.Dir(strings.TrimPrefix(v.source, root))}
+	var twins []twin
+	ask := map[string]bool{}
+	for _, c := range candidates {
+		for end := 0; end < len(c); {
+			if next := strings.IndexByte(c[end+1:], '/'); next < 0 {
+				end = len(c)
+			} else {
+				end += 1 + next
+			}
+			name := c[:end]
+			folder, ok := folders[aliasKey(name)]
+			if !ok {
+				break
+			}
+			if folder == name {
+				continue
+			}
+			t := twin{name: name, folder: folder, ask: name}
+			if name == c {
+				t.ask = path.Dir(name)
+			} else if err := os.MkdirAll(filepath.Join(tree, filepath.FromSlash(src.Prefix), filepath.FromSlash(name)), 0o700); err != nil {
+				return fmt.Errorf("bubble: error: could not lay out a folder for the ignore check: %s", readout.Inline(err.Error()))
+			}
+			if name != c || ignored[c] {
+				twins = append(twins, t)
+				ask[t.ask] = true
+			}
+			break
 		}
-		if dir, ok := folders[aliasKey(c)]; ok && strings.HasSuffix(v.pattern, "/") {
-			twins[c] = dir
-		}
-		if v.ignores() {
-			ignored[c] = true
-		}
 	}
-	return ignored, refuseTwins(ws, tree, src, twins)
-}
-
-func refuseTwins(ws *copyrecord.Workspace, tree string, src IgnoreSource, twins map[string]string) error {
-	if len(twins) == 0 {
-		return nil
-	}
-	parents := map[string]bool{}
-	for c := range twins {
-		if dir := path.Dir(c); dir != "." {
-			parents[dir] = true
-		}
-	}
-	verdicts, err := checkIgnore(ws, tree, src, slices.Sorted(maps.Keys(parents)))
+	delete(ask, ".")
+	outside, err := checkIgnore(ws, tree, src, slices.Sorted(maps.Keys(ask)))
 	if err != nil {
 		return err
 	}
-	for _, c := range slices.Sorted(maps.Keys(twins)) {
-		if !verdicts[path.Dir(c)].ignores() {
-			return &AliasError{A: twins[c], B: c}
+	for _, t := range twins {
+		if !outside[t.ask] {
+			return &AliasError{A: t.folder, B: t.name}
 		}
 	}
 	return nil
 }
 
-const (
-	ignoreIndex    = "ignore-index"
-	maxCheckedPath = 1000
-)
+const ignoreIndex = "ignore-index"
 
-type ignoreVerdict struct {
-	source  string
-	pattern string
-}
-
-func (v ignoreVerdict) ignores() bool {
-	return v.pattern != "" && !strings.HasPrefix(v.pattern, "!")
-}
-
-func checkIgnore(ws *copyrecord.Workspace, tree string, src IgnoreSource, names []string) (map[string]ignoreVerdict, error) {
-	verdicts := map[string]ignoreVerdict{}
+func checkIgnore(ws *copyrecord.Workspace, tree string, src IgnoreSource, names []string) (map[string]bool, error) {
+	ignored := map[string]bool{}
 	if len(names) == 0 {
-		return verdicts, nil
+		return ignored, nil
 	}
 	var stdin bytes.Buffer
-	sent := make(map[string][]string, len(names))
-	var long []string
+	sent := make(map[string]string, len(names))
 	oddNames := false
 	for _, name := range names {
 		full := name
@@ -544,20 +537,14 @@ func checkIgnore(ws *copyrecord.Workspace, tree string, src IgnoreSource, names 
 		if strings.HasPrefix(full, ":") {
 			full = "./" + full
 		}
-		if len(full) > maxCheckedPath {
-			long = append(long, name)
-			full = path.Dir(full[:maxCheckedPath])
-		}
 		oddNames = oddNames || strings.Contains(full, "\n")
-		if _, asked := sent[full]; !asked {
-			stdin.WriteString(full)
-			stdin.WriteByte(0)
-		}
-		sent[full] = append(sent[full], name)
+		sent[full] = name
+		stdin.WriteString(full)
+		stdin.WriteByte(0)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), importTimeout)
 	defer cancel()
-	cmd := ws.Command(ctx, ignoreIndex, "--work-tree="+tree, "-c", "core.bare=false", "-c", "core.excludesFile="+src.ExcludesFile, "check-ignore", "-v", "-z", "--stdin", "--no-index")
+	cmd := ws.Command(ctx, ignoreIndex, "--work-tree="+tree, "-c", "core.bare=false", "-c", "core.excludesFile="+src.ExcludesFile, "check-ignore", "-z", "--stdin", "--no-index")
 	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_LITERAL_PATHSPECS=") })
 	cmd.Stdin = &stdin
 	var stderr bytes.Buffer
@@ -566,34 +553,19 @@ func checkIgnore(ws *copyrecord.Workspace, tree string, src IgnoreSource, names 
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return verdicts, refuseLongPaths(long, verdicts)
+			return ignored, nil
 		}
 		if oddNames {
 			stderr.Reset()
 		}
 		return nil, gitFailure(ctx, "check-ignore", err, stderr.String())
 	}
-	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
-	if len(fields)%4 != 0 {
-		return nil, fmt.Errorf("bubble: error: git check-ignore gave output bubble cannot read")
-	}
-	for ; len(fields) > 0; fields = fields[4:] {
-		asked, ok := sent[fields[3]]
+	for _, full := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		name, ok := sent[full]
 		if !ok {
-			return nil, fmt.Errorf("bubble: error: git check-ignore named a path bubble did not ask about: %s", readout.Inline(strconv.Quote(fields[3])))
+			return nil, fmt.Errorf("bubble: error: git check-ignore named a path bubble did not ask about: %s", readout.Inline(strconv.Quote(full)))
 		}
-		for _, name := range asked {
-			verdicts[name] = ignoreVerdict{source: fields[0], pattern: fields[2]}
-		}
+		ignored[name] = true
 	}
-	return verdicts, refuseLongPaths(long, verdicts)
-}
-
-func refuseLongPaths(long []string, verdicts map[string]ignoreVerdict) error {
-	for _, name := range long {
-		if !verdicts[name].ignores() {
-			return fmt.Errorf("bubble: error: the sandbox has a new file whose path is longer than %d bytes, too long for the Mac. It starts with %s. Nothing was written. Shorten or remove it in the sandbox, then export again", maxCheckedPath, strconv.Quote(name[:min(len(name), 80)]))
-		}
-	}
-	return nil
+	return ignored, nil
 }
