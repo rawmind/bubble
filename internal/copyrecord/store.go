@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,12 +83,16 @@ func writeCopyRecord(dir string, ignoreRules []string, host hostFiles, snap snap
 }
 
 func writeFileAtomic(p string, data []byte) error {
+	return writeAtomicFrom(p, bytes.NewReader(data))
+}
+
+func writeAtomicFrom(p string, r io.Reader) error {
 	tmp, err := os.CreateTemp(filepath.Dir(p), "."+filepath.Base(p)+".tmp-")
 	if err != nil {
 		return err
 	}
 	name := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := io.Copy(tmp, r); err != nil {
 		tmp.Close()
 		os.Remove(name)
 		return err

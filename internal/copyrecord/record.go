@@ -58,13 +58,16 @@ func Open(dir string) (*Record, error) {
 	}
 	var meta copyRecordMeta
 	if err := json.Unmarshal(data, &meta); err != nil {
-		return nil, fmt.Errorf("bubble: error: the copy record %s cannot be read: %v", readout.Inline(filepath.Join(dir, copyRecordFile)), err)
+		return nil, damagedRecord(dir, err.Error())
 	}
-	if meta.Version != 2 && meta.Version != copyRecordVersion {
+	if meta.Version > copyRecordVersion {
+		return nil, fmt.Errorf("bubble: error: the copy record %s was written by a newer bubble (record version %d, this bubble reads %d). The work in the sandbox is untouched; use that version of bubble", readout.Inline(filepath.Join(dir, copyRecordFile)), meta.Version, copyRecordVersion)
+	}
+	if meta.Version != copyRecordVersion {
 		return nil, ErrNoRecord
 	}
-	if (meta.ObjectFormat != "sha1" && meta.ObjectFormat != "sha256") || !isHexID(meta.Tree) {
-		return nil, fmt.Errorf("bubble: error: the copy record %s is damaged", readout.Inline(filepath.Join(dir, copyRecordFile)))
+	if (meta.ObjectFormat != "sha1" && meta.ObjectFormat != "sha256") || len(meta.Tree) != idLength(meta.ObjectFormat) || !isHexID(meta.Tree) {
+		return nil, damagedRecord(dir, "its tree id or object format cannot be read")
 	}
 	gitPath, err := resolveHostGit()
 	if err != nil {
@@ -82,51 +85,53 @@ func Open(dir string) (*Record, error) {
 		Above:        meta.Above,
 		gitPath:      gitPath,
 	}
-	if meta.Version >= 3 {
-		raw, err := os.ReadFile(filepath.Join(dir, dirsFile))
-		if err != nil {
-			return nil, fmt.Errorf("bubble: error: the copy record has no list of copied folders: %w", err)
-		}
-		r.Dirs = map[string]struct{}{}
-		for _, name := range strings.Split(string(raw), "\x00") {
-			if name != "" {
-				r.Dirs[name] = struct{}{}
-			}
+	raw, err := os.ReadFile(filepath.Join(dir, dirsFile))
+	if err != nil {
+		return nil, damagedRecord(dir, "its list of copied folders cannot be read: "+err.Error())
+	}
+	r.Dirs = map[string]struct{}{}
+	for _, name := range strings.Split(string(raw), "\x00") {
+		if name != "" {
+			r.Dirs[name] = struct{}{}
 		}
 	}
-	found, err := r.hasTree()
+	found, err := r.hasTree(r.Tree)
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || CheckGit() != nil) {
+		return nil, fmt.Errorf("bubble: error: the copy record is there, but bubble could not check it: %s. The work in the sandbox is untouched. Check that git works on this Mac (`git --version`), then try again; do not run `bubble reset`, which would discard that work", strings.TrimPrefix(err.Error(), "bubble: error: "))
+	}
 	if err != nil {
-		return nil, fmt.Errorf("bubble: error: the copy record is there, but bubble could not check it: %s. The work in the sandbox is untouched. Check that git works on this Mac (`git --version`) and that you can write to the temp folder ($TMPDIR), then try again; do not run `bubble reset`, which would discard that work", strings.TrimPrefix(err.Error(), "bubble: error: "))
+		return nil, damagedRecord(dir, strings.TrimPrefix(err.Error(), "bubble: error: "))
 	}
 	if !found {
-		return nil, ErrNoRecord
+		return nil, damagedRecord(dir, "its store does not hold the tree it names")
 	}
 	return r, nil
 }
 
-func (r *Record) hasTree() (bool, error) {
-	if _, err := os.ReadDir(filepath.Join(r.storeDir(), "objects")); errors.Is(err, fs.ErrNotExist) {
+func damagedRecord(dir, why string) error {
+	return fmt.Errorf("bubble: error: the copy record %s is damaged: %s. The work in the sandbox is untouched. Do not run `bubble reset`, which would discard that work, before you have copied what you need out of the sandbox", readout.Inline(filepath.Join(dir, copyRecordFile)), readout.Inline(why))
+}
+
+func idLength(objectFormat string) int {
+	if objectFormat == "sha256" {
+		return len(emptyTreeSHA256)
+	}
+	return len(emptyTreeSHA1)
+}
+
+func (r *Record) hasTree(tree string) (bool, error) {
+	if _, err := os.Stat(filepath.Join(r.storeDir(), "objects")); err != nil {
 		return false, nil
-	} else if err != nil {
-		return false, err
 	}
-	ws, err := r.workspaceIn(os.TempDir())
-	if err != nil {
-		return false, err
-	}
-	defer ws.Close()
-	out, err := ws.Git(strings.NewReader(r.Tree+"\n"), "cat-file", "--batch-check=%(objecttype)")
-	if err != nil {
-		return false, err
-	}
-	switch answer := strings.TrimSpace(string(out)); answer {
-	case "tree":
-		return true, nil
-	case r.Tree + " missing":
-		return false, nil
-	default:
-		return false, fmt.Errorf("git gave an answer bubble cannot read: %s", readout.Inline(answer))
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	args := []string{"cat-file", "--batch-check=%(objecttype)"}
+	cmd := boundedCommand(ctx, r.gitPath, append(append([]string{}, storeGitFlags...), args...)...)
+	cmd.Env = r.storeEnv(os.DevNull)
+	cmd.Dir = r.Dir
+	out, err := runGit(ctx, cmd, strings.NewReader(tree+"\n"), args)
+	return strings.TrimSpace(string(out)) == "tree", err
 }
 
 func CheckGit() error {
@@ -182,14 +187,32 @@ func (w *Workspace) Path(name string) string { return filepath.Join(w.tmp, name)
 func (w *Workspace) WorkTree() string { return filepath.Join(w.tmp, "work") }
 
 func (w *Workspace) env(index string) []string {
+	return append(w.rec.storeEnv(filepath.Join(w.tmp, "home")),
+		"GIT_INDEX_FILE="+filepath.Join(w.tmp, index),
+		"GIT_OBJECT_DIRECTORY="+filepath.Join(w.tmp, "objects"),
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES="+quoteAlternate(filepath.Join(w.rec.storeDir(), "objects")),
+	)
+}
+
+func quoteAlternate(p string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(p); i++ {
+		if c := p[i]; c < ' ' || c > '~' || c == '"' || c == '\\' {
+			fmt.Fprintf(&b, "\\%03o", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String() + `"`
+}
+
+func (r *Record) storeEnv(home string) []string {
 	return []string{
 		"PATH=" + copyRecordFixedPath,
-		"HOME=" + filepath.Join(w.tmp, "home"),
+		"HOME=" + home,
 		"LC_ALL=C",
-		"GIT_DIR=" + w.rec.storeDir(),
-		"GIT_INDEX_FILE=" + filepath.Join(w.tmp, index),
-		"GIT_OBJECT_DIRECTORY=" + filepath.Join(w.tmp, "objects"),
-		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + filepath.Join(w.rec.storeDir(), "objects"),
+		"GIT_DIR=" + r.storeDir(),
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_CONFIG_GLOBAL=/dev/null",
@@ -219,7 +242,10 @@ func (w *Workspace) Git(stdin io.Reader, args ...string) ([]byte, error) {
 func (w *Workspace) GitIndex(index string, stdin io.Reader, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	cmd := w.Command(ctx, index, args...)
+	return runGit(ctx, w.Command(ctx, index, args...), stdin, args)
+}
+
+func runGit(ctx context.Context, cmd *exec.Cmd, stdin io.Reader, args []string) ([]byte, error) {
 	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -263,11 +289,12 @@ func (w *Workspace) Keep() error {
 		if _, err := os.Lstat(target); err == nil {
 			return nil
 		}
-		data, err := os.ReadFile(p)
+		f, err := os.Open(p)
 		if err != nil {
 			return err
 		}
-		return writeFileAtomic(target, data)
+		defer f.Close()
+		return writeAtomicFrom(target, f)
 	})
 }
 
@@ -323,7 +350,10 @@ func (r *Record) WriteMarker(tree, patch string) error {
 	if strings.ContainsAny(patch, "\n\x00") {
 		return fmt.Errorf("bubble: error: the patch path %s cannot be recorded", readout.Inline(patch))
 	}
-	return writeFileAtomic(filepath.Join(r.Dir, markerFile), []byte("apply started T1="+tree+" patch="+patch+"\n"))
+	if err := writeFileAtomic(filepath.Join(r.Dir, markerFile), []byte("apply started T1="+tree+" patch="+patch+"\n")); err != nil {
+		return err
+	}
+	return syncDir(r.Dir)
 }
 
 func (r *Record) RemoveMarker() error {
@@ -334,8 +364,13 @@ func (r *Record) RemoveMarker() error {
 }
 
 func (r *Record) Advance(tree string) error {
-	if !isHexID(tree) {
+	if !isHexID(tree) || len(tree) != idLength(r.ObjectFormat) {
 		return fmt.Errorf("bubble: internal error: cannot move the copy record to %q", tree)
+	}
+	if found, err := r.hasTree(tree); err != nil {
+		return err
+	} else if !found {
+		return fmt.Errorf("bubble: error: cannot move the copy record forward: its store does not hold the tree %s", tree)
 	}
 	data, err := os.ReadFile(filepath.Join(r.Dir, copyRecordFile))
 	if err != nil {
@@ -371,9 +406,10 @@ func syncDir(dir string) error {
 		return err
 	}
 	defer f.Close()
-	_ = f.Sync()
-	return nil
+	return syncFile(f)
 }
+
+var syncFile = (*os.File).Sync
 
 func clearExportState(dir string, notices io.Writer) {
 	if data, err := os.ReadFile(filepath.Join(dir, markerFile)); err == nil {

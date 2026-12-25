@@ -459,13 +459,23 @@ func sentOutsideProbe(dir string, sent []string, probe probeResult, host hostFil
 }
 
 func gitIgnoredNames(dir string, names []string) (map[string]struct{}, error) {
-	out, err := runHostRepoGitInput(dir, bytes.NewReader(encodeNames(names)), "check-ignore", "-z", "--stdin")
+	sent := make([]string, len(names))
+	for i, name := range names {
+		sent[i] = name
+		if strings.HasPrefix(name, ":") {
+			sent[i] = "./" + name
+		}
+	}
+	out, err := runHostRepoGitInput(dir, bytes.NewReader(encodeNames(sent)), "check-ignore", "-z", "--stdin")
 	var exitErr *exec.ExitError
 	if err != nil && !(errors.As(err, &exitErr) && exitErr.ExitCode() == 1) {
 		return nil, err
 	}
 	ignored := map[string]struct{}{}
 	for _, name := range strings.Split(string(out), "\x00") {
+		if strings.HasPrefix(name, "./:") {
+			name = name[2:]
+		}
 		if name != "" {
 			ignored[name] = struct{}{}
 		}
