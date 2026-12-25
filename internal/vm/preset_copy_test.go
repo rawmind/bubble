@@ -43,6 +43,33 @@ func TestAMissingPresetFileStopsTheStartBeforeTheVM(t *testing.T) {
 	require.NoError(t, copyPresetFiles(cfg.Name, cfg, nil))
 }
 
+func TestOnlyASessionStartCopiesPresetFiles(t *testing.T) {
+	restoreEnsureVars(t)
+	origInput := runShellInput
+	t.Cleanup(func() { runShellInput = origInput })
+	runList = func(string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runShellExec = func(string, ...string) ([]byte, error) { return []byte("present\n"), nil }
+	var sent [][]byte
+	runShellInput = func(_ string, in []byte, _ ...string) ([]byte, error) { sent = append(sent, in); return nil, nil }
+
+	p := keysPreset(t)
+	cfg := ensureTestConfig(t)
+	cfg.Presets = []preset.Preset{p}
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(markerHashFor(t, cfg)+"\n2026-01-01T00:00:00Z\n"), 0o644))
+	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
+	name := "bubble-ensuretest-0000000000000000"
+
+	require.NoError(t, ensure(name, cfg, false), "an observer does not need the file")
+	require.NoError(t, EnsureExisting(name, cfg))
+	require.Empty(t, sent)
+
+	require.NoError(t, os.WriteFile(p.Copy[0].From, []byte("TOPSECRET"), 0o600))
+	require.NoError(t, Ensure(name, cfg))
+	require.Len(t, sent, 1)
+	require.Contains(t, string(sent[0]), "TOPSECRET")
+}
+
 func TestPresetFilesNeverShowUpInTheCommand(t *testing.T) {
 	origInput := runShellInput
 	t.Cleanup(func() { runShellInput = origInput })
@@ -102,6 +129,12 @@ func TestTheCopyScriptReplacesFilesAndNeverFollowsLinks(t *testing.T) {
 	require.NoError(t, err, out)
 	require.Equal(t, "safe", readFile(t, outside))
 	require.Equal(t, "new", readFile(t, filepath.Join(ssh, "a")))
+
+	require.NoError(t, os.Remove(filepath.Join(ssh, "a")))
+	require.NoError(t, os.MkdirAll(filepath.Join(ssh, "a", "full"), 0o755))
+	out, err = runCopyScript(t, home, files)
+	require.NoError(t, err, out)
+	require.Equal(t, "new", readFile(t, filepath.Join(ssh, "a")), "a folder in its place does not block the start")
 
 	target := filepath.Join(home, "target")
 	require.NoError(t, os.Rename(ssh, target))

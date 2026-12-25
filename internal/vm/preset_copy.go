@@ -68,6 +68,7 @@ func presetCopyScript(name string, cfg config.Config, files []preset.HostFile) s
 		dir := shellSingleQuote(cfg.PresetPath(name, path.Dir(f.To)))
 		target := shellSingleQuote("./" + path.Base(f.To))
 		fmt.Fprintf(&b, "cd %s\n[ \"$(pwd -P)\" = %s ] || { echo 'bubble: refusing to follow symlink' %s >&2; exit 1; }\n", dir, dir, dir)
+		fmt.Fprintf(&b, "[ ! -d %s ] || [ -L %s ] || rm -rf %s\n", target, target, target)
 		fmt.Fprintf(&b, "mv -fT \"$stage/%d\" %s\n", i, target)
 	}
 	return b.String()

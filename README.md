@@ -8,7 +8,8 @@ and work as usual. Your machine stays out of its reach.
 The first `bubble shell` copies your project into the bubble. Later shells pick up where you
 left off (see [The persistent workspace](#the-persistent-workspace)). `--preset` chooses which
 agent tools are installed (see [Tool presets](#tool-presets)). The agent's logins live in the
-VM, are never copied from your machine, and stay there between sessions. When you want the work on
+VM, are never copied from your machine unless one of [your own presets](#copying-files-from-your-mac)
+says so, and stay there between sessions. When you want the work on
 your machine, `bubble export` brings it back as a patch.
 
 ```
@@ -750,11 +751,13 @@ install: |
   git config --global include.path '~/.github_identity'
 
 verify: |
-  command -v ssh ssh-keygen
+  command -v ssh
+  command -v ssh-keygen
 ```
 
 - The files are copied at every `bubble shell` and `bubble run`, so a replaced key arrives
-  with the next start. bubble names each file it copies, never its contents.
+  with the next start. bubble names each file it copies, never its contents. Changing the preset
+  itself rebuilds the image.
 - If a file is missing or cannot be read, bubble says which one and does not start the sandbox.
   Each must be a regular file of at most 1 MiB.
 - A copied file belongs to the sandbox user with mode `0600`. It is never part of the image or
