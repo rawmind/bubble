@@ -8,7 +8,7 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X bubble/internal/version.version=$(VERSION) -X bubble/internal/version.commit=$(COMMIT) -X bubble/internal/version.date=$(DATE)
 
-.PHONY: help build run test test-race test-integration test-compose-parser test-skill fmt vet tidy clean
+.PHONY: help build run test test-race test-integration test-integration-report test-compose-parser test-skill fmt vet tidy clean
 
 help:
 	@echo "Available targets:"
@@ -17,6 +17,7 @@ help:
 	@echo "  make test       - Run unit tests"
 	@echo "  make test-race  - Run tests with the race detector"
 	@echo "  make test-integration - Run the real-VM tests in their own VMs"
+	@echo "  make test-integration-report - Run them and post the result to the commit on GitHub"
 	@echo "  make test-compose-parser - Compare bubble's compose checks with nerdctl's parser"
 	@echo "  make test-skill - Run the bubble-handoff patch safety tests"
 	@echo "  make fmt        - Format Go code"
@@ -39,6 +40,9 @@ test-race:
 
 test-integration:
 	bash tests/integration/run-all.sh
+
+test-integration-report:
+	bash tests/integration/report.sh
 
 test-compose-parser:
 	bash tests/composeparser/run.sh
