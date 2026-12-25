@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -72,8 +73,12 @@ func notAGitRepo(err error) bool {
 	return errors.As(err, &g) && strings.Contains(g.stderr, "not a git repository")
 }
 
+func HostGitEnv() []string { return hostRepoGitEnv() }
+
 type hostFiles struct {
 	git          bool
+	prefix       string
+	above        map[string][]byte
 	objectFormat string
 	commit       string
 	files        map[string]struct{}
@@ -99,6 +104,9 @@ func listHostFiles(dir string) (hostFiles, error) {
 		return hostFiles{}, err
 	}
 	h := hostFiles{git: true, files: map[string]struct{}{}, nfc: map[string]struct{}{}, excludes: excludes}
+	if h.prefix, h.above, err = gitignoresAbove(dir); err != nil {
+		return hostFiles{}, err
+	}
 	format, err := runHostRepoGit(dir, "rev-parse", "--show-object-format")
 	if err != nil {
 		return hostFiles{}, fmt.Errorf("bubble: error: could not read the object format of %s: %v", readout.Inline(dir), err)
@@ -138,6 +146,38 @@ func listHostFiles(dir string) (hostFiles, error) {
 		}
 	}
 	return h, nil
+}
+
+func gitignoresAbove(dir string) (string, map[string][]byte, error) {
+	out, err := runHostRepoGit(dir, "rev-parse", "--show-prefix")
+	if err != nil {
+		return "", nil, fmt.Errorf("bubble: error: could not find where %s sits in its git repo: %v", readout.Inline(dir), err)
+	}
+	prefix := strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "/")
+	if prefix == "" {
+		return "", nil, nil
+	}
+	out, err = runHostRepoGit(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", nil, fmt.Errorf("bubble: error: could not find the top of the git repo around %s: %v", readout.Inline(dir), err)
+	}
+	top := strings.TrimSuffix(string(out), "\n")
+	parts := strings.Split(prefix, "/")
+	above := map[string][]byte{}
+	for i := range parts {
+		rel := strings.Join(parts[:i], "/")
+		p := filepath.Join(top, filepath.FromSlash(rel), ".gitignore")
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := readOptionalFile(p)
+		if err != nil {
+			return "", nil, err
+		}
+		above[rel] = data
+	}
+	return prefix, above, nil
 }
 
 func (h hostFiles) lists(name string) bool {
@@ -228,4 +268,17 @@ func hasGitPart(name string) bool {
 		}
 	}
 	return false
+}
+
+func HostGit(dir string, stdin io.Reader, args ...string) ([]byte, error) {
+	return runHostRepoGitInput(dir, stdin, append([]string{"--literal-pathspecs"}, args...)...)
+}
+
+func IsNotAGitRepo(err error) bool { return notAGitRepo(err) }
+
+func HostIgnoredNames(dir string, names []string) (map[string]struct{}, error) {
+	if len(names) == 0 {
+		return map[string]struct{}{}, nil
+	}
+	return gitIgnoredNames(dir, names)
 }

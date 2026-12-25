@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	copyRecordVersion   = 2
+	copyRecordVersion   = 3
 	copyRecordFile      = "record.json"
 	copyRecordStoreDir  = "git"
 	copyRecordFixedPath = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -56,13 +56,15 @@ type snapshotFile struct {
 }
 
 type copyRecordMeta struct {
-	Version      int      `json:"version"`
-	Tree         string   `json:"tree"`
-	ObjectFormat string   `json:"objectFormat"`
-	Git          bool     `json:"git"`
-	HostCommit   string   `json:"hostCommit,omitempty"`
-	BubbleIgnore []string `json:"bubbleignore"`
-	Time         string   `json:"time"`
+	Version      int               `json:"version"`
+	Tree         string            `json:"tree"`
+	ObjectFormat string            `json:"objectFormat"`
+	Git          bool              `json:"git"`
+	HostCommit   string            `json:"hostCommit,omitempty"`
+	BubbleIgnore []string          `json:"bubbleignore"`
+	Time         string            `json:"time"`
+	Prefix       string            `json:"prefix,omitempty"`
+	Above        map[string][]byte `json:"gitignoresAbove,omitempty"`
 }
 
 type Job struct {
@@ -147,6 +149,7 @@ func Run(job Job, push func() ([]string, error)) error {
 	if err := removeCopyRecordMeta(dir); err != nil {
 		return err
 	}
+	clearExportState(dir, job.Notices)
 	store, err := prepareSnapshotStore(dir, host.objectFormat)
 	if err != nil {
 		return err
@@ -202,7 +205,7 @@ func Run(job Job, push func() ([]string, error)) error {
 		fmt.Fprintf(job.Notices, "bubble: %d file(s) changed on the host during the copy; copying again...\n", len(changed))
 		host = after
 	}
-	return writeCopyRecord(dir, job.IgnoreRules, host, snap)
+	return writeCopyRecord(dir, job.IgnoreRules, host, snap, probe)
 }
 
 func waitPast(t time.Time) {
@@ -456,13 +459,23 @@ func sentOutsideProbe(dir string, sent []string, probe probeResult, host hostFil
 }
 
 func gitIgnoredNames(dir string, names []string) (map[string]struct{}, error) {
-	out, err := runHostRepoGitInput(dir, bytes.NewReader(encodeNames(names)), "check-ignore", "-z", "--stdin")
+	sent := make([]string, len(names))
+	for i, name := range names {
+		sent[i] = name
+		if strings.HasPrefix(name, ":") {
+			sent[i] = "./" + name
+		}
+	}
+	out, err := runHostRepoGitInput(dir, bytes.NewReader(encodeNames(sent)), "check-ignore", "-z", "--stdin")
 	var exitErr *exec.ExitError
 	if err != nil && !(errors.As(err, &exitErr) && exitErr.ExitCode() == 1) {
 		return nil, err
 	}
 	ignored := map[string]struct{}{}
 	for _, name := range strings.Split(string(out), "\x00") {
+		if strings.HasPrefix(name, "./:") {
+			name = name[2:]
+		}
 		if name != "" {
 			ignored[name] = struct{}{}
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,8 +48,17 @@ func hostGlobalExcludes(source string) ([]byte, error) {
 	return readOptionalFile(filepath.Join(base, "git", "ignore"))
 }
 
-func writeCopyRecord(dir string, ignoreRules []string, host hostFiles, snap snapshotResult) error {
+func writeCopyRecord(dir string, ignoreRules []string, host hostFiles, snap snapshotResult, probe probeResult) error {
 	if err := writeFileAtomic(filepath.Join(dir, "excludes"), host.excludes); err != nil {
+		return fmt.Errorf("bubble: error: could not write the copy record: %w", err)
+	}
+	var dirs []string
+	for _, e := range probe.visible {
+		if e.kind == 'd' {
+			dirs = append(dirs, e.name)
+		}
+	}
+	if err := writeFileAtomic(filepath.Join(dir, dirsFile), encodeNames(dirs)); err != nil {
 		return fmt.Errorf("bubble: error: could not write the copy record: %w", err)
 	}
 	meta := copyRecordMeta{
@@ -59,6 +69,8 @@ func writeCopyRecord(dir string, ignoreRules []string, host hostFiles, snap snap
 		HostCommit:   host.commit,
 		BubbleIgnore: append([]string{}, ignoreRules...),
 		Time:         copyRecordNow().UTC().Format(time.RFC3339Nano),
+		Prefix:       host.prefix,
+		Above:        host.above,
 	}
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
@@ -71,12 +83,16 @@ func writeCopyRecord(dir string, ignoreRules []string, host hostFiles, snap snap
 }
 
 func writeFileAtomic(p string, data []byte) error {
+	return writeAtomicFrom(p, bytes.NewReader(data))
+}
+
+func writeAtomicFrom(p string, r io.Reader) error {
 	tmp, err := os.CreateTemp(filepath.Dir(p), "."+filepath.Base(p)+".tmp-")
 	if err != nil {
 		return err
 	}
 	name := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := io.Copy(tmp, r); err != nil {
 		tmp.Close()
 		os.Remove(name)
 		return err
