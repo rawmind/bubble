@@ -16,7 +16,7 @@ type sandboxWorkspace struct {
 	lock      workspaceLock
 }
 
-func ExportChanges(vmName string, cfg config.Config, projectDir string, opts ExportOptions) error {
+func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Options) error {
 	return exportChanges(&sandboxWorkspace{vmName: vmName, cfg: cfg}, cfg, projectDir, opts)
 }
 

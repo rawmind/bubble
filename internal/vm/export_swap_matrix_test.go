@@ -100,7 +100,7 @@ func TestApplyLandsEverySwapOfWhatStandsAtAPath(t *testing.T) {
 			t.Run(from.name+" becomes "+to.name, func(t *testing.T) {
 				h := swapHarness(t, from, to)
 				before := treeOf(t, h.host, true)
-				_, stderr, err := h.export(ExportOptions{Apply: true})
+				_, stderr, err := h.export(Options{Apply: true})
 				_, lerr := os.Lstat(filepath.Join(h.sandbox, "p"))
 				needsEmptyFolderGone := isDir(t, filepath.Join(h.host, "p/empty")) && lerr == nil && !isDir(t, filepath.Join(h.sandbox, "p"))
 				if needsEmptyFolderGone {
@@ -109,11 +109,11 @@ func TestApplyLandsEverySwapOfWhatStandsAtAPath(t *testing.T) {
 					require.NotContains(t, err.Error(), "reset", "an empty folder is no reason to discard the sandbox")
 					require.Equal(t, before, treeOf(t, h.host, true))
 					require.NoError(t, os.Remove(filepath.Join(h.host, "p/empty")))
-					_, stderr, err = h.export(ExportOptions{Apply: true})
+					_, stderr, err = h.export(Options{Apply: true})
 				}
 				require.NoError(t, err, stderr)
 				require.Equal(t, treeOf(t, h.sandbox, false), treeOf(t, h.host, false))
-				info, _, err := h.export(ExportOptions{Apply: true})
+				info, _, err := h.export(Options{Apply: true})
 				require.NoError(t, err, "nothing is left pending")
 				require.Contains(t, info, "no changes found")
 			})
@@ -142,7 +142,7 @@ func TestApplyNeverStopsHalfwayWhenTheHostDrifted(t *testing.T) {
 					h := swapHarness(t, from, to)
 					apply(t, h)
 					before := treeOf(t, h.host, true)
-					_, _, err := h.export(ExportOptions{Apply: true})
+					_, _, err := h.export(Options{Apply: true})
 					after := treeOf(t, h.host, true)
 					if err != nil {
 						require.NotContains(t, err.Error(), "part way")

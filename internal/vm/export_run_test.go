@@ -31,7 +31,7 @@ func TestExportWithoutHostGitStopsBeforeTheVM(t *testing.T) {
 	restoreHostGitLookup(t)
 	lookupHostGit = func(string) (string, error) { return "", errors.New("not found") }
 	ws := &unpreparedWorkspace{}
-	err := exportChanges(ws, config.Config{MainRepo: "proj"}, "/some/project", ExportOptions{})
+	err := exportChanges(ws, config.Config{MainRepo: "proj"}, "/some/project", Options{})
 	require.ErrorContains(t, err, "git not found on PATH")
 	require.False(t, ws.prepared)
 }
