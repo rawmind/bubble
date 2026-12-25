@@ -192,7 +192,8 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 			newOthers = append(newOthers, e)
 		}
 	}
-	if err := refuseUnreadable(plan.Pull, newGitignores); err != nil {
+	copiedGitignores := copiedGitignoresAbove(plan, t0, saved)
+	if err := refuseUnreadable(plan.Pull, newGitignores, copiedGitignores); err != nil {
 		return err
 	}
 	budget := &pullBudget{known: r.t0Sizes, format: rec.ObjectFormat, copiedLinks: map[string]string{}}
@@ -201,12 +202,11 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 			budget.copiedLinks[name] = e.ID
 		}
 	}
-	first := make([]string, 0, len(plan.Pull)+len(newGitignores))
-	for _, e := range plan.Pull {
-		first = append(first, e.Name)
-	}
-	for _, e := range newGitignores {
-		first = append(first, e.Name)
+	first := make([]string, 0, len(plan.Pull)+len(newGitignores)+len(copiedGitignores))
+	for _, list := range [][]hostexport.Entry{plan.Pull, newGitignores, copiedGitignores} {
+		for _, e := range list {
+			first = append(first, e.Name)
+		}
 	}
 	firstPulled, firstIDs, err := r.pull(lock, j, first, budget)
 	if err != nil {
@@ -229,8 +229,10 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 			gitignores[name] = id
 		}
 	}
-	for _, e := range newGitignores {
-		gitignores[e.Name] = firstIDs[e.Name]
+	for _, list := range [][]hostexport.Entry{newGitignores, copiedGitignores} {
+		for _, e := range list {
+			gitignores[e.Name] = firstIDs[e.Name]
+		}
 	}
 	var candidates []string
 	for _, e := range newGitignores {
@@ -254,9 +256,10 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	hostIgnored := map[string]bool{}
 	if saved == nil && rec.Git {
 		var onHost []string
+		host := hostexport.NewHostNames(t.hostDir)
 		for _, list := range [][]hostexport.Entry{newGitignores, newOthers} {
 			for _, e := range list {
-				if !ignored[e.Name] && hostexport.HasExactName(t.hostDir, e.Name) {
+				if host.Has(e.Name) {
 					onHost = append(onHost, e.Name)
 				}
 			}
@@ -392,10 +395,37 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 	for _, e := range plan.IgnoredChanged {
 		unread[e.Name] = true
 	}
-	r.newListing = encodeListing(keptListing(listing, r.t1, saved, unread))
+	r.newListing = encodeListing(keptListing(listing, r.t1, saved, unread, hostIgnored))
 	sort.Strings(copiedIgnored)
 	r.describe(plan, ignoredNew, ignoredChanged, unignored, copiedIgnored, specialGone, symlinks, rulesChanged)
 	return nil
+}
+
+func copiedGitignoresAbove(plan hostexport.Plan, t0 map[string]hostexport.TreeEntry, saved map[string]hostexport.Entry) []hostexport.Entry {
+	dirs := hostexport.ParentDirs(func(yield func(string) bool) {
+		for _, list := range [][]hostexport.Entry{plan.New, plan.IgnoredChanged} {
+			for _, e := range list {
+				if !yield(e.Name) {
+					return
+				}
+			}
+		}
+	})
+	names := []string{".gitignore"}
+	for dir := range dirs {
+		names = append(names, dir+"/.gitignore")
+	}
+	sort.Strings(names)
+	var found []hostexport.Entry
+	for _, name := range names {
+		e, listed := plan.Listed[name]
+		_, wasSaved := saved[name]
+		_, inT0 := t0[name]
+		if listed && wasSaved && !inT0 && (e.Kind == 'f' || e.Kind == hostexport.KindUnreadable) {
+			found = append(found, e)
+		}
+	}
+	return found
 }
 
 func (r *builtExport) hostCheck() hostexport.HostCheck {
@@ -484,7 +514,7 @@ func (r *builtExport) copiedDirs() map[string]struct{} {
 	return dirs
 }
 
-func keptListing(listing []listEntry, t1 map[string]hostexport.TreeEntry, saved map[string]hostexport.Entry, unread map[string]bool) []listEntry {
+func keptListing(listing []listEntry, t1 map[string]hostexport.TreeEntry, saved map[string]hostexport.Entry, unread, hostIgnored map[string]bool) []listEntry {
 	dirs := hostexport.ParentDirs(func(yield func(string) bool) {
 		for name := range t1 {
 			if !yield(name) {
@@ -503,7 +533,7 @@ func keptListing(listing []listEntry, t1 map[string]hostexport.TreeEntry, saved 
 		_, inT1 := t1[e.name]
 		_, isDir := dirs[e.name]
 		_, wasSaved := saved[e.name]
-		if inT1 || (e.kind == 'd' && isDir) || wasSaved {
+		if inT1 || (e.kind == 'd' && isDir) || wasSaved || hostIgnored[e.name] {
 			kept = append(kept, e)
 		}
 	}
