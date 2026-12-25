@@ -328,21 +328,10 @@ func syncWorkspace(lock workspaceLock, vmName string, cfg config.Config, project
 	if err != nil {
 		return err
 	}
-	return syncDir(lock, vmName, cfg, projectDir, workspaceDest, copyRecordKey(""))
+	return syncDir(lock, vmName, cfg, projectDir, workspaceDest, config.CopyRecordKey(""))
 }
 
 var recordedCopy = copyrecord.Run
-
-func copyRecordKey(addedName string) string {
-	if addedName == "" {
-		return "main"
-	}
-	return "repo-" + strings.TrimSuffix(config.PatchFileName(addedName), ".patch")
-}
-
-func copyRecordDir(cfg config.Config, key string) string {
-	return filepath.Join(cfg.SandboxDir, "base", key)
-}
 
 func syncDir(lock workspaceLock, vmName string, cfg config.Config, source, dest, recordKey string) error {
 	ignoreMatcher, err := readBubbleIgnore(source)
@@ -378,7 +367,7 @@ func syncDir(lock workspaceLock, vmName string, cfg config.Config, source, dest,
 	}
 	job := copyrecord.Job{
 		Source:      source,
-		Dir:         copyRecordDir(cfg, recordKey),
+		Dir:         cfg.CopyRecordDir(recordKey),
 		Filters:     ignoreMatcher.toRsyncArgs(),
 		IgnoreRules: ignoreMatcher.rulesInOrder(),
 		Notices:     workspaceNoticeWriter,
@@ -591,7 +580,7 @@ var warnMissingCopyRecords = defaultWarnMissingCopyRecords
 func defaultWarnMissingCopyRecords(w io.Writer, cfg config.Config) {
 	var missing, resets []string
 	check := func(label, key, reset string) {
-		_, err := copyrecord.Open(copyRecordDir(cfg, key))
+		_, err := copyrecord.Open(cfg.CopyRecordDir(key))
 		switch {
 		case errors.Is(err, copyrecord.ErrNoRecord):
 			missing = append(missing, label)
@@ -600,10 +589,10 @@ func defaultWarnMissingCopyRecords(w io.Writer, cfg config.Config) {
 			fmt.Fprintf(w, "bubble: warning: `bubble export` will not work for %s: %s\n", label, strings.TrimPrefix(err.Error(), "bubble: error: "))
 		}
 	}
-	check("the project", copyRecordKey(""), "`bubble reset`")
+	check("the project", config.CopyRecordKey(""), "`bubble reset`")
 	for _, repo := range cfg.AddedRepos {
 		if repo.Writable {
-			check("repo "+readout.Inline(repo.Name), copyRecordKey(repo.Name), "`bubble reset --repo "+readout.Inline(repo.Name)+"`")
+			check("repo "+readout.Inline(repo.Name), config.CopyRecordKey(repo.Name), "`bubble reset --repo "+readout.Inline(repo.Name)+"`")
 		}
 	}
 	if len(missing) == 0 {
