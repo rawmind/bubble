@@ -173,6 +173,19 @@ func TestExportReadsEachRepoThroughItsOwnMount(t *testing.T) {
 	require.Equal(t, "package api\n", readFile(t, filepath.Join(apiHost, "main.go")))
 }
 
+func TestAReaderWithoutTheSandboxHomeReadsNothing(t *testing.T) {
+	h := basicVMHarness(t)
+	runJailCommand = func(string, time.Duration, []byte, func(io.Reader) error, ...string) ([]byte, error) {
+		t.Fatal("the sandbox was read")
+		return nil, nil
+	}
+	ws := &sandboxWorkspace{vmName: h.cfg.Name, cfg: h.cfg}
+	require.NoError(t, ws.Lock(func() error {
+		require.ErrorContains(t, ws.Reader("")(nil, "find .", nil), "home directory is not known yet")
+		return nil
+	}))
+}
+
 func TestExportStopsWhenACopyDidNotFinish(t *testing.T) {
 	h := basicVMHarness(t)
 	h.addRepo("api")

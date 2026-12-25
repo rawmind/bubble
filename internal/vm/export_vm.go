@@ -1,7 +1,9 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"slices"
 
 	"bubble/internal/config"
@@ -44,6 +46,11 @@ func (s *sandboxWorkspace) Lock(run func() error) error {
 }
 
 func (s *sandboxWorkspace) Reader(repo string) export.Reader {
+	if s.guestHome == "" {
+		return func([]byte, string, func(io.Reader) error) error {
+			return errors.New("bubble: error: the sandbox home directory is not known yet, so nothing was read")
+		}
+	}
 	path := s.guestHome + "/" + workspaceRelPathFor(s.vmName, s.cfg)
 	if repo != "" {
 		path, _ = addedRepoPaths(s.guestHome, s.vmName, s.cfg, repo)
