@@ -80,7 +80,7 @@ func TestSyncDirHandsTheJobToTheRecordedCopy(t *testing.T) {
 		_, err := push()
 		return err
 	}
-	require.NoError(t, syncDir("vm", cfg, src, "/dest", copyRecordKey("api")))
+	require.NoError(t, syncDir(lockFor(cfg), "vm", cfg, src, "/dest", copyRecordKey("api")))
 	require.Equal(t, filepath.Join(cfg.SandboxDir, "base", "repo-api"), got.Dir)
 	require.Equal(t, src, got.Source)
 	require.Equal(t, []string{"skip/", "!skip/keep", "*.log"}, got.IgnoreRules)
@@ -129,7 +129,7 @@ func TestSyncDirWritesARecordThroughTheRealStep(t *testing.T) {
 		return out, err
 	}
 	writeRecordTestFile(t, filepath.Join(os.Getenv("HOME"), ".lima", "vm"), "ssh.config", "Host x\n")
-	require.NoError(t, syncDir("vm", cfg, dir, dest, copyRecordKey("")))
+	require.NoError(t, syncDir(lockFor(cfg), "vm", cfg, dir, dest, copyRecordKey("")))
 	requireCopyRecord(t, copyRecordDir(cfg, "main"))
 	require.FileExists(t, filepath.Join(dest, "a"))
 	require.Len(t, calls, 1)
@@ -139,7 +139,7 @@ func TestSyncDirWritesARecordThroughTheRealStep(t *testing.T) {
 	writeRecordTestFile(t, dir, "a", "2")
 	require.NoError(t, os.Chtimes(filepath.Join(dir, "a"), info.ModTime(), info.ModTime()))
 	calls = nil
-	require.NoError(t, syncDir("vm", cfg, dir, dest, copyRecordKey("")))
+	require.NoError(t, syncDir(lockFor(cfg), "vm", cfg, dir, dest, copyRecordKey("")))
 	require.Len(t, calls, 1)
 	data, err := os.ReadFile(filepath.Join(dest, "a"))
 	require.NoError(t, err)
@@ -156,7 +156,7 @@ func TestSyncDirWritesARecordThroughTheRealStep(t *testing.T) {
 			require.NoError(t, os.Remove(filepath.Join(dir, "ghost")))
 		}
 	}
-	require.NoError(t, syncDir("vm", cfg, dir, dest, copyRecordKey("")))
+	require.NoError(t, syncDir(lockFor(cfg), "vm", cfg, dir, dest, copyRecordKey("")))
 	require.GreaterOrEqual(t, len(calls), 2, "syncDir reports what rsync sent, so a file the probe never saw makes bubble copy again")
 	require.NoFileExists(t, filepath.Join(dest, "ghost"))
 
@@ -168,12 +168,12 @@ func TestSyncDirWritesARecordThroughTheRealStep(t *testing.T) {
 		failed := exec.Command("sh", "-c", "exit 23").Run()
 		return append(out, []byte("rsync(1): error: node_modules/x: open (2) in /p: No such file or directory\n")...), failed
 	}
-	require.NoError(t, syncDir("vm", cfg, dir, dest, copyRecordKey("")), "a file that vanished during the push does not fail it")
+	require.NoError(t, syncDir(lockFor(cfg), "vm", cfg, dir, dest, copyRecordKey("")), "a file that vanished during the push does not fail it")
 	runRsyncPush = func(args ...string) ([]byte, error) {
 		failed := exec.Command("sh", "-c", "exit 23").Run()
 		return []byte("rsync(1): error: a: Permission denied\n"), failed
 	}
-	require.ErrorContains(t, syncDir("vm", cfg, dir, dest, copyRecordKey("")), "Failed to sync project into sandbox")
+	require.ErrorContains(t, syncDir(lockFor(cfg), "vm", cfg, dir, dest, copyRecordKey("")), "Failed to sync project into sandbox")
 }
 
 func TestTheDefaultCopyStepIsTheRecordedCopy(t *testing.T) {

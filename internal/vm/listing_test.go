@@ -146,21 +146,18 @@ func TestValidateExportNameAppliesGitsBackslashRule(t *testing.T) {
 	}
 }
 
-func TestParseListingRefusesSymlinksGitWillNotTrack(t *testing.T) {
+func TestLinkNamesGitWillNotTrackAreRecognised(t *testing.T) {
 	for _, name := range []string{".gitmodules", "sub/.gitmodules", ".GitModules", ".gitmodules .", "gitmod~1", "gi7eba~1", ".gitattributes", "gitatt~2", "gi7d29~1", ".gitignore", "gitign~1", "gi250a~1", ".mailmap", "mailma~1", "maba30~1"} {
-		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
-		require.ErrorContains(t, err, "git control file", "%q", name)
+		require.True(t, isGitSpecialLinkName(lastPart(name)), "%q", name)
 	}
 	for _, name := range []string{"gi7eb~12", "gi7e~123", "g~123456", "~1234567", "gitmod~4", "GI250A~9"} {
-		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
-		require.ErrorContains(t, err, "git control file", "%q is a fallback short name git also refuses", name)
+		require.True(t, isGitSpecialLinkName(lastPart(name)), "%q is a fallback short name git also refuses", name)
 	}
-	for _, name := range []string{"github~1", "gitlab~2", "gizmos~1", "gitmod~5", "gi7eba~0", "gi7eb~1x", "gi7eb~123"} {
-		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
-		require.NoError(t, err, "%q is an ordinary link name", name)
+	for _, name := range []string{"github~1", "gitlab~2", "gizmos~1", "gitmod~5", "gi7eba~0", "gi7eb~1x", "gi7eb~123", "gitmodules-link"} {
+		require.False(t, isGitSpecialLinkName(lastPart(name)), "%q is an ordinary link name", name)
 	}
-	entries, err := parseListing(listing("f 644 3 1.0 1.0 .gitmodules", "l 777 3 1.0 1.0 gitmodules-link", "end 0"), maxListEntries, maxListNameBytes)
-	require.NoError(t, err, "a regular .gitmodules and other links are fine")
+	entries, err := parseListing(listing("f 644 3 1.0 1.0 .gitmodules", "l 777 3 1.0 1.0 .gitattributes", "end 0"), maxListEntries, maxListNameBytes)
+	require.NoError(t, err, "the listing takes such a link; reading a new or changed one is what stops the export")
 	require.Len(t, entries, 2)
 }
 
@@ -193,9 +190,8 @@ func TestParseListingRefusesDataAfterTheEndMarker(t *testing.T) {
 	require.ErrorContains(t, err, "data after its end marker")
 }
 
-func TestParseListingRefusesControlNameLinksAfterABackslash(t *testing.T) {
+func TestLinkNamesGitWillNotTrackAreRecognisedAfterABackslash(t *testing.T) {
 	for _, name := range []string{`dir\.gitmodules`, `a/b\.mailmap`, `x\GITMOD~1`} {
-		_, err := parseListing(listing("l 777 3 1.0 1.0 "+name, "end 0"), maxListEntries, maxListNameBytes)
-		require.ErrorContains(t, err, "git control file", "%q", name)
+		require.True(t, isGitSpecialLinkName(lastPart(name)), "%q", name)
 	}
 }
