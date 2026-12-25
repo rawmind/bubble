@@ -65,6 +65,8 @@ func Validate(p Preset, runUser string) error {
 		offenders = append(offenders, pathOffenders(where+" path", m.Path)...)
 	}
 
+	offenders = append(offenders, copyOffenders(p)...)
+
 	for i, entry := range p.Path {
 		offenders = append(offenders, pathOffenders(fmt.Sprintf("path[%d]", i), entry)...)
 	}
