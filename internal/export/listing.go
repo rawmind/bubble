@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"bufio"
@@ -37,17 +37,17 @@ type listEntry struct {
 	name  string
 }
 
-type listingError struct{ msg string }
+type ListingError struct{ msg string }
 
-func (e *listingError) Error() string { return "bubble: error: " + e.msg }
+func (e *ListingError) Error() string { return "bubble: error: " + e.msg }
 
-var errListCutOff = &listingError{msg: "the sandbox file list was cut off before its end marker"}
+var ErrListCutOff = &ListingError{msg: "the sandbox file list was cut off before its end marker"}
 
 func listingFail(format string, args ...any) error {
-	return &listingError{msg: fmt.Sprintf(format, args...)}
+	return &ListingError{msg: fmt.Sprintf(format, args...)}
 }
 
-func listCopy(read sandboxReader) ([]listEntry, error) {
+func listCopy(read Reader) ([]listEntry, error) {
 	var entries []listEntry
 	err := read(nil, listScript, func(r io.Reader) error {
 		var perr error
@@ -112,7 +112,7 @@ func parseListing(r io.Reader, limit, nameBytes int) ([]listEntry, error) {
 		return nil, listingFail("reading the sandbox file list failed: %v", err)
 	}
 	if !ended {
-		return nil, errListCutOff
+		return nil, ErrListCutOff
 	}
 	return entries, nil
 }

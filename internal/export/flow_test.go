@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"os"
@@ -121,7 +121,7 @@ func TestExportToAPathOrStdout(t *testing.T) {
 
 	var stdout, stderr string
 	stdout, stderr = captureOutput(t, func() {
-		err = exportChanges(h, h.cfg, h.host, Options{Output: "-"})
+		err = Changes(h, h.cfg, h.host, Options{Output: "-"})
 	})
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(stdout, "diff --git "), "stdout holds only the patch")

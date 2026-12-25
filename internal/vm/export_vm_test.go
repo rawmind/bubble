@@ -15,6 +15,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/copyrecord"
+	"bubble/internal/export"
 	"bubble/internal/export/exporttest"
 )
 
@@ -128,7 +129,7 @@ func (h *vmHarness) copyInto(source, dest, repo string) {
 	require.NoError(h.t, defaultSaveCopyListing(lockFor(h.cfg), h.cfg.Name, h.cfg, h.vmPath(repo), job.Dir))
 }
 
-func (h *vmHarness) export(opts Options) (string, string, error) {
+func (h *vmHarness) export(opts export.Options) (string, string, error) {
 	h.t.Helper()
 	var info bytes.Buffer
 	opts.InfoWriter = &info
@@ -166,7 +167,7 @@ func TestExportReadsEachRepoThroughItsOwnMount(t *testing.T) {
 	h.copyInto(apiHost, apiSandbox, "api")
 	h.write(h.sandbox, "src/a.go", "package project\n")
 	h.write(apiSandbox, "main.go", "package api\n")
-	_, stderr, err := h.export(Options{Apply: true})
+	_, stderr, err := h.export(export.Options{Apply: true})
 	require.NoError(t, err, stderr)
 	require.Equal(t, "package project\n", readFile(t, filepath.Join(h.host, "src/a.go")))
 	require.Equal(t, "package api\n", readFile(t, filepath.Join(apiHost, "main.go")))
@@ -178,12 +179,12 @@ func TestExportStopsWhenACopyDidNotFinish(t *testing.T) {
 	probeAddedRepos = func(string, config.Config) (map[string]addedRepoState, error) {
 		return map[string]addedRepoState{"api": {copying: true}}, nil
 	}
-	_, _, err := h.export(Options{})
+	_, _, err := h.export(export.Options{})
 	require.ErrorContains(t, err, "repo api is not fully copied")
-	_, _, err = h.export(Options{Repo: "proj"})
+	_, _, err = h.export(export.Options{Repo: "proj"})
 	require.NoError(t, err, "the other repo can still be exported")
 	stubUnfinishedCopy(t, true)
-	_, _, err = h.export(Options{Repo: "proj"})
+	_, _, err = h.export(export.Options{Repo: "proj"})
 	require.ErrorContains(t, err, "did not finish")
 }
 

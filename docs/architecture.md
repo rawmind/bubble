@@ -62,7 +62,7 @@ the agent inside the container (see the credential and privilege notes below).
 
 Every sandbox container runs under the gVisor `runsc` runtime with
 `--security-opt=no-new-privileges` — both flags are applied unconditionally on every
-container bubble starts (`internal/vm/shell.go`, `internal/vm/export.go`). gVisor gives
+container bubble starts (`internal/vm/shell.go`, `internal/vm/jail.go`). gVisor gives
 the agent a user-space kernel: syscalls are serviced by gVisor rather than passed
 straight to the host kernel, and privilege escalation inside the container is blocked.
 On Apple Silicon the nested VM does not expose KVM, so gVisor runs in **ptrace mode** —

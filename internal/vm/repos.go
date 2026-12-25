@@ -10,6 +10,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/copyrecord"
+	"bubble/internal/export"
 	"bubble/internal/readout"
 	"bubble/internal/subprocess"
 )
@@ -235,7 +236,7 @@ var refuseUnexportedRepoChanges = func(vmName string, cfg config.Config, repo co
 	if err := ws.findHome(); err != nil {
 		return err
 	}
-	summary, found, err := unexportedChanges(ws, cfg, repo)
+	summary, found, err := export.Unexported(ws, cfg, repo)
 	if err != nil {
 		return fmt.Errorf("%s: could not check it for changes (%s) — %s", refusal, readout.Inline(lastLine(strings.TrimPrefix(err.Error(), "bubble: error: "))), remedy)
 	}

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"bubble/internal/config"
+	"bubble/internal/export"
 )
 
 var ensureExistingVM = EnsureExisting
@@ -16,8 +17,8 @@ type sandboxWorkspace struct {
 	lock      workspaceLock
 }
 
-func ExportChanges(vmName string, cfg config.Config, projectDir string, opts Options) error {
-	return exportChanges(&sandboxWorkspace{vmName: vmName, cfg: cfg}, cfg, projectDir, opts)
+func ExportChanges(vmName string, cfg config.Config, projectDir string, opts export.Options) error {
+	return export.Changes(&sandboxWorkspace{vmName: vmName, cfg: cfg}, cfg, projectDir, opts)
 }
 
 func (s *sandboxWorkspace) Prepare() error {
@@ -42,7 +43,7 @@ func (s *sandboxWorkspace) Lock(run func() error) error {
 	})
 }
 
-func (s *sandboxWorkspace) Reader(repo string) sandboxReader {
+func (s *sandboxWorkspace) Reader(repo string) export.Reader {
 	path := s.guestHome + "/" + workspaceRelPathFor(s.vmName, s.cfg)
 	if repo != "" {
 		path, _ = addedRepoPaths(s.guestHome, s.vmName, s.cfg, repo)

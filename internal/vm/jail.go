@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"bubble/internal/config"
+	"bubble/internal/export"
 	"bubble/internal/readout"
 	"bubble/internal/subprocess"
 )
@@ -81,7 +82,7 @@ func newJailSpec(vmName string, cfg config.Config, source string) (jailSpec, err
 	}, nil
 }
 
-func copyReader(lock workspaceLock, vmName string, cfg config.Config, source string) sandboxReader {
+func copyReader(lock workspaceLock, vmName string, cfg config.Config, source string) export.Reader {
 	spec := sync.OnceValues(func() (jailSpec, error) { return newJailSpec(vmName, cfg, source) })
 	return func(stdin []byte, script string, consume func(io.Reader) error) error {
 		j, err := spec()
@@ -322,7 +323,7 @@ var runJailCommand = func(vmName string, timeout time.Duration, stdin []byte, co
 	}
 	if consumeErr != nil {
 		var exitErr *exec.ExitError
-		if errors.Is(consumeErr, errListCutOff) && errors.As(waitErr, &exitErr) {
+		if errors.Is(consumeErr, export.ErrListCutOff) && errors.As(waitErr, &exitErr) {
 			return stderr.buf.Bytes(), waitErr
 		}
 		return stderr.buf.Bytes(), consumeErr
@@ -377,7 +378,7 @@ func runJail(lock workspaceLock, j jailSpec, stdin []byte, script string, consum
 	if errors.Is(err, errJailTimeout) || errors.Is(err, errJailKilled) || errors.Is(err, errJailInterrupted) {
 		return fmt.Errorf("bubble: error: %w: %w", errJailFailed, err)
 	}
-	var parseErr *listingError
+	var parseErr *export.ListingError
 	if errors.As(err, &parseErr) {
 		slog.Debug("reading the sandbox copy failed", "err", err, "stderr", string(stderr))
 		return err

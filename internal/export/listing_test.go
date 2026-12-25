@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"bytes"
@@ -69,7 +69,7 @@ func TestParseListingRefusesAnIncompleteOrFailedList(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseListing(strings.NewReader(input), maxListEntries, maxListNameBytes)
 			require.Error(t, err)
-			var le *listingError
+			var le *ListingError
 			require.True(t, errors.As(err, &le), "a listing problem is a listingError: %v", err)
 		})
 	}

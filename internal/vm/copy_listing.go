@@ -4,15 +4,16 @@ import (
 	"errors"
 
 	"bubble/internal/config"
+	"bubble/internal/export"
 )
 
 var saveCopyListing = func(lock workspaceLock, vmName string, cfg config.Config, dest, recordDir string) error {
-	err := listIntoRecord(recordDir, copyReader(lock, vmName, cfg, dest))
+	err := export.SaveListing(recordDir, copyReader(lock, vmName, cfg, dest))
 	if errors.Is(err, errJailInterrupted) {
 		return err
 	}
 	if err != nil {
-		warnNoListing(workspaceNoticeWriter, err)
+		export.WarnNoListing(workspaceNoticeWriter, err)
 	}
 	return nil
 }

@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
-	"bubble/internal/vm"
+	"bubble/internal/export"
 )
 
 func resetExportFlags() {
@@ -26,7 +26,7 @@ func resetExportFlags() {
 
 func swapExportSeams(t *testing.T) *struct {
 	called bool
-	opts   vm.Options
+	opts   export.Options
 } {
 	t.Helper()
 
@@ -43,9 +43,9 @@ func swapExportSeams(t *testing.T) *struct {
 
 	capture := &struct {
 		called bool
-		opts   vm.Options
+		opts   export.Options
 	}{}
-	exportChanges = func(name string, cfg config.Config, projectDir string, opts vm.Options) error {
+	exportChanges = func(name string, cfg config.Config, projectDir string, opts export.Options) error {
 		capture.called = true
 		capture.opts = opts
 		return nil
