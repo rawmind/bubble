@@ -9,30 +9,29 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
 	"bubble/internal/copyrecord"
 	"bubble/internal/export/exporttest"
+	"bubble/internal/hostexport"
 )
 
 type exportHarness struct {
-	t            *testing.T
-	cfg          config.Config
-	host         string
-	sandbox      string
-	sources      map[string]string
-	scripts      []string
-	beforeRead   func(script string, call int)
-	tarExit      int
-	applyCalls   [][]string
-	pulled       [][]string
-	failApply    bool
-	tarStream    func(names []string) []byte
-	probeStubbed bool
-	gnuPath      string
+	t          *testing.T
+	cfg        config.Config
+	host       string
+	sandbox    string
+	sources    map[string]string
+	scripts    []string
+	beforeRead func(script string, call int)
+	tarExit    int
+	applyCalls [][]string
+	pulled     [][]string
+	failApply  bool
+	tarStream  func(names []string) []byte
+	gnuPath    string
 }
 
 func newExportHarness(t *testing.T) *exportHarness {
@@ -49,38 +48,11 @@ func newExportHarness(t *testing.T) *exportHarness {
 	}
 	require.NoError(t, os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644))
 	h := &exportHarness{t: t, cfg: cfg, host: host, sandbox: realTestDir(t), sources: map[string]string{}}
-	h.sources[h.vmPath("")] = h.sandbox
+	h.sources[""] = h.sandbox
 
-	origLookup, origEnsure, origShell, origOut, origJail, origApply := lookupHostGit, ensureExistingVM, runShellExec, runShellOutput, runJailCommand, runHostGitApply
-	t.Cleanup(func() {
-		lookupHostGit, ensureExistingVM, runShellExec, runShellOutput, runJailCommand, runHostGitApply = origLookup, origEnsure, origShell, origOut, origJail, origApply
-	})
-	stubUnfinishedCopy(t, false)
+	origLookup, origApply := lookupHostGit, runHostGitApply
+	t.Cleanup(func() { lookupHostGit, runHostGitApply = origLookup, origApply })
 	lookupHostGit = func(string) (string, error) { return "/usr/bin/git", nil }
-	ensureExistingVM = func(string, config.Config) error { return nil }
-	runShellExec = func(_ string, args ...string) ([]byte, error) {
-		joined := strings.Join(args, " ")
-		switch {
-		case strings.Contains(joined, "nerdctl image inspect"):
-			return nil, nil
-		case joined == "sh -c echo $HOME":
-			return []byte(harnessGuestHome + "\n"), nil
-		}
-		for _, a := range args {
-			switch a {
-			case "jail-check":
-				return []byte("bubble-jail: ok\n"), nil
-			case "jail-rm":
-				return nil, nil
-			}
-		}
-		return nil, fmt.Errorf("unexpected VM call: %q", args)
-	}
-	runShellOutput = func(name string, args ...string) ([]byte, []byte, error) {
-		out, err := runShellExec(name, args...)
-		return out, nil, err
-	}
-	runJailCommand = h.jail
 	runHostGitApply = func(projectDir string, patch []byte, args ...string) ([]byte, error) {
 		h.applyCalls = append(h.applyCalls, append([]string{projectDir}, args...))
 		if h.failApply && !slices.Contains(args, "--check") {
@@ -89,14 +61,6 @@ func newExportHarness(t *testing.T) *exportHarness {
 		return origApply(projectDir, patch, args...)
 	}
 	return h
-}
-
-func (h *exportHarness) vmPath(added string) string {
-	if added == "" {
-		return harnessGuestHome + "/" + workspaceRelPathFor(h.cfg.Name, h.cfg)
-	}
-	dest, _ := addedRepoPaths(harnessGuestHome, h.cfg.Name, h.cfg, added)
-	return dest
 }
 
 func (h *exportHarness) write(dir, name, content string) {
@@ -112,28 +76,29 @@ func (h *exportHarness) commitAll() {
 
 func (h *exportHarness) copyIn() {
 	h.t.Helper()
-	h.copyInto(h.host, h.sandbox, copyRecordKey(""), h.vmPath(""))
+	h.copyInto(h.host, h.sandbox, "")
 }
 
-func (h *exportHarness) copyInto(source, dest, key, vmPath string) {
+func (h *exportHarness) copyInto(source, dest, repo string) {
 	h.t.Helper()
-	ignore, err := readBubbleIgnore(source)
+	rules, err := hostexport.ReadRules(source)
 	require.NoError(h.t, err)
+	filters := rsyncFilters(rules)
 	job := copyrecord.Job{
 		Source:      source,
-		Dir:         copyRecordDir(h.cfg, key),
-		Filters:     ignore.toRsyncArgs(),
-		IgnoreRules: ignore.rulesInOrder(),
+		Dir:         copyRecordDir(h.cfg, copyRecordKey(repo)),
+		Filters:     filters,
+		IgnoreRules: rules,
 		Notices:     io.Discard,
 	}
 	push := func() ([]string, error) {
-		args := append([]string{"-a", "--delete", "--delete-excluded"}, ignore.toRsyncArgs()...)
+		args := append([]string{"-a", "--delete", "--delete-excluded"}, filters...)
 		args = append(append(args, copyrecord.PushFlags()...), source+"/", dest+"/")
 		out, err := exec.Command("rsync", args...).CombinedOutput()
 		return copyrecord.PushResult(out, err)
 	}
 	require.NoError(h.t, copyrecord.Run(job, push))
-	defaultSaveCopyListing(lockFor(h.cfg), h.cfg.Name, h.cfg, vmPath, job.Dir)
+	require.NoError(h.t, listIntoRecord(job.Dir, h.Reader(repo)))
 }
 
 func (h *exportHarness) export(opts ExportOptions) (string, string, error) {
@@ -144,7 +109,7 @@ func (h *exportHarness) export(opts ExportOptions) (string, string, error) {
 	}
 	var err error
 	_, stderr := captureOutput(h.t, func() {
-		err = ExportChanges(h.cfg.Name, h.cfg, h.host, opts)
+		err = exportChanges(h, h.cfg, h.host, opts)
 	})
 	return info.String(), stderr, err
 }
@@ -158,51 +123,67 @@ func (h *exportHarness) patch(opts ExportOptions) string {
 	return string(data)
 }
 
-func (h *exportHarness) sourceOf(args []string) string {
-	for _, a := range args {
-		if rest, ok := strings.CutPrefix(a, "type=bind,src="); ok {
-			src, _, _ := strings.Cut(rest, ",")
-			return h.sources[src]
+func rsyncFilters(rules []string) []string {
+	var includes, excludes []string
+	for _, r := range rules {
+		if rest, ok := strings.CutPrefix(r, "!"); ok {
+			includes = append(includes, "--include", rest)
+		} else {
+			excludes = append(excludes, "--exclude", r)
 		}
 	}
-	return ""
+	return append(includes, excludes...)
 }
 
-func (h *exportHarness) jail(_ string, _ time.Duration, stdin []byte, consume func(io.Reader) error, args ...string) ([]byte, error) {
-	script := args[len(args)-1]
-	h.scripts = append(h.scripts, script)
-	if h.beforeRead != nil {
-		h.beforeRead(script, len(h.scripts))
-	}
-	root := h.sourceOf(args)
-	if root == "" {
-		return nil, fmt.Errorf("no sandbox folder for %q", args)
-	}
-	if h.gnuPath != "" {
-		cmd := exec.Command("/bin/sh", "-c", script)
-		cmd.Dir = root
-		cmd.Env = []string{"PATH=" + h.gnuPath + ":/usr/bin:/bin", "LC_ALL=C", "TZ=UTC"}
-		cmd.Stdin = bytes.NewReader(stdin)
-		var out, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &stderr
-		err := cmd.Run()
-		if cerr := consume(&out); cerr != nil {
-			return stderr.Bytes(), cerr
+func (h *exportHarness) Prepare() error { return nil }
+
+func (h *exportHarness) Lock(run func() error) error { return run() }
+
+func (h *exportHarness) CheckCopied([]string) error { return nil }
+
+func (h *exportHarness) Reader(repo string) sandboxReader {
+	root := h.sources[repo]
+	return func(stdin []byte, script string, consume func(io.Reader) error) error {
+		h.scripts = append(h.scripts, script)
+		if h.beforeRead != nil {
+			h.beforeRead(script, len(h.scripts))
 		}
-		return stderr.Bytes(), err
-	}
-	if script == pullScript {
-		names := strings.Split(strings.TrimSuffix(string(stdin), "\x00"), "\x00")
-		h.pulled = append(h.pulled, names)
-		if h.tarStream != nil {
-			return nil, consume(bytes.NewReader(h.tarStream(names)))
+		if root == "" {
+			return fmt.Errorf("no sandbox folder for repo %q", repo)
 		}
+		if h.gnuPath != "" {
+			return h.runScript(root, stdin, script, consume)
+		}
+		if script == pullScript {
+			names := strings.Split(strings.TrimSuffix(string(stdin), "\x00"), "\x00")
+			h.pulled = append(h.pulled, names)
+			if h.tarStream != nil {
+				return consume(bytes.NewReader(h.tarStream(names)))
+			}
+		}
+		out, err := exporttest.Answer(root, script, stdin, h.tarExit)
+		if err != nil {
+			return err
+		}
+		return consume(bytes.NewReader(out))
 	}
-	out, err := exporttest.Answer(root, script, stdin, h.tarExit)
+}
+
+func (h *exportHarness) runScript(root string, stdin []byte, script string, consume func(io.Reader) error) error {
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + h.gnuPath + ":/usr/bin:/bin", "LC_ALL=C", "TZ=UTC"}
+	cmd.Stdin = bytes.NewReader(stdin)
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	err := cmd.Run()
+	if cerr := consume(&out); cerr != nil {
+		return cerr
+	}
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("%w: %s", err, stderr.String())
 	}
-	return nil, consume(bytes.NewReader(out))
+	return nil
 }
 
 func (h *exportHarness) count(script string) int {

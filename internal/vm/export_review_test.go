@@ -299,11 +299,9 @@ func TestApplyRechecksDeletionsJustBeforeApplying(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(h.sandbox, "src/b.go")))
 	targets, _, err := exportTargets(h.cfg, h.host, "")
 	require.NoError(t, err)
-	ws := &sandboxWorkspace{vmName: h.cfg.Name, cfg: h.cfg}
-	require.NoError(t, ws.findHome())
+	attachReaders(h, targets)
 	_, stderr := captureOutput(t, func() {
-		err = ws.Lock(func() error {
-			attachReaders(ws, targets)
+		err = h.Lock(func() error {
 			r, berr := buildExportRetrying(targets[0], false, false)
 			if berr != nil {
 				return berr
@@ -543,12 +541,7 @@ func TestExportAcceptsACopiedSymlinkNamedLikeAGitControlFile(t *testing.T) {
 	require.NoError(t, os.Symlink("shared/attrs", filepath.Join(h.host, ".gitattributes")))
 	require.NoError(t, os.Symlink("../shared/attrs", filepath.Join(h.host, "shared/.gitignore")))
 	h.commitAll()
-	var notices bytes.Buffer
-	orig := workspaceNoticeWriter
-	t.Cleanup(func() { workspaceNoticeWriter = orig })
-	workspaceNoticeWriter = &notices
 	h.copyIn()
-	require.Empty(t, notices.String(), "the listing of such a copy is saved")
 	_, ok := savedListingFor(t, h)
 	require.True(t, ok)
 
