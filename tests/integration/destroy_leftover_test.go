@@ -48,6 +48,7 @@ func TestIntegration_DestroyLeftoverVMKeepsSharedSandbox(t *testing.T) {
 	session := bubbleRunCmd(bin, proj, "", "--shared", "--", "sleep", "300")
 	var sessionErr bytes.Buffer
 	session.Stderr = &sessionErr
+	session.WaitDelay = time.Second
 	require.NoError(t, session.Start())
 	t.Cleanup(func() { _ = session.Process.Kill(); _ = session.Wait() })
 	require.Eventually(t, func() bool { return len(liveRunContainers(t, "bubble-shared", name)) == 1 }, 3*time.Minute, time.Second, sessionErr.String())
