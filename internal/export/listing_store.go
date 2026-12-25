@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"bytes"
@@ -31,7 +31,7 @@ func decodeListing(data []byte) ([]listEntry, error) {
 	return parseListing(bytes.NewReader(data), maxListEntries, maxListNameBytes)
 }
 
-func listIntoRecord(recordDir string, read sandboxReader) error {
+func SaveListing(recordDir string, read Reader) error {
 	rec, err := copyrecord.Open(recordDir)
 	if errors.Is(err, copyrecord.ErrNoRecord) {
 		slog.Debug("no copy record to save a listing into", "dir", recordDir)
@@ -47,6 +47,6 @@ func listIntoRecord(recordDir string, read sandboxReader) error {
 	return rec.SaveListing(encodeListing(entries))
 }
 
-func warnNoListing(w io.Writer, err error) {
+func WarnNoListing(w io.Writer, err error) {
 	fmt.Fprintf(w, "bubble: warning: could not save the list of copied files (%s); each export will read every copied file from the sandbox, which is slower\n", readout.Inline(err.Error()))
 }

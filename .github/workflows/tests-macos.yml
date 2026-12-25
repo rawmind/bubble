@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - internal/copyrecord/**
+      - internal/export/**
       - internal/hostexport/**
       - internal/preset/**
       - internal/vm/**

@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"bytes"
@@ -98,7 +98,7 @@ func (h *exportHarness) copyInto(source, dest, repo string) {
 		return copyrecord.PushResult(out, err)
 	}
 	require.NoError(h.t, copyrecord.Run(job, push))
-	require.NoError(h.t, listIntoRecord(job.Dir, h.Reader(repo)))
+	require.NoError(h.t, SaveListing(job.Dir, h.Reader(repo)))
 }
 
 func (h *exportHarness) export(opts Options) (string, string, error) {
@@ -109,7 +109,7 @@ func (h *exportHarness) export(opts Options) (string, string, error) {
 	}
 	var err error
 	_, stderr := captureOutput(h.t, func() {
-		err = exportChanges(h, h.cfg, h.host, opts)
+		err = Changes(h, h.cfg, h.host, opts)
 	})
 	return info.String(), stderr, err
 }
@@ -141,7 +141,7 @@ func (h *exportHarness) Lock(run func() error) error { return run() }
 
 func (h *exportHarness) CheckCopied([]string) error { return nil }
 
-func (h *exportHarness) Reader(repo string) sandboxReader {
+func (h *exportHarness) Reader(repo string) Reader {
 	root := h.sources[repo]
 	return func(stdin []byte, script string, consume func(io.Reader) error) error {
 		h.scripts = append(h.scripts, script)

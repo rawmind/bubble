@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"fmt"
@@ -24,7 +24,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts Options, infoW
 	for _, r := range results {
 		if len(r.patch) == 0 && !r.listingSaved {
 			if err := r.rec.SaveListing(r.newListing); err != nil {
-				warnNoListing(os.Stderr, err)
+				WarnNoListing(os.Stderr, err)
 			}
 		}
 	}

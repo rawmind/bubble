@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
+	"bubble/internal/export"
 )
 
 func TestValidateHostHEAD(t *testing.T) {
@@ -161,7 +162,7 @@ func TestExportChanges_EnsureExistingFailureReturnsImmediately(t *testing.T) {
 	revParseCalls := 0
 	runHostGitRevParse = func(projectDir string) ([]byte, error) { revParseCalls++; return nil, nil }
 
-	err := ExportChanges("sandbox", cfg, "/some/project", Options{})
+	err := ExportChanges("sandbox", cfg, "/some/project", export.Options{})
 	require.ErrorIs(t, err, wantErr)
 	require.Equal(t, 0, shellExecCalls)
 	require.Equal(t, 0, revParseCalls)
@@ -175,7 +176,7 @@ func TestExportChanges_MergeWithoutApplyErrors(t *testing.T) {
 	shellExecCalls := 0
 	runShellExec = func(name string, args ...string) ([]byte, error) { shellExecCalls++; return nil, nil }
 
-	err := ExportChanges("sandbox", cfg, "/some/project", Options{Merge: true})
+	err := ExportChanges("sandbox", cfg, "/some/project", export.Options{Merge: true})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "--merge is only valid together with --apply")
 	require.Equal(t, 0, shellExecCalls, "the merge-without-apply guard must fire before any container work")

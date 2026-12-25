@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"archive/tar"
@@ -22,7 +22,7 @@ var (
 
 const maxLinkTarget = 4096
 
-var errTreeMoved = &listingError{msg: "the sandbox copy changed while bubble read it"}
+var errTreeMoved = &ListingError{msg: "the sandbox copy changed while bubble read it"}
 
 type treeMovedError struct{ name string }
 
@@ -77,7 +77,7 @@ func jailPathList(names []string) []byte {
 	return b.Bytes()
 }
 
-func secondLook(read sandboxReader, names []string) (string, error) {
+func secondLook(read Reader, names []string) (string, error) {
 	if len(names) == 0 {
 		return "", nil
 	}
@@ -100,7 +100,7 @@ func secondLook(read sandboxReader, names []string) (string, error) {
 	return letters, nil
 }
 
-func checkParents(read sandboxReader, listed map[string]hostexport.Entry, pulls ...[]string) error {
+func checkParents(read Reader, listed map[string]hostexport.Entry, pulls ...[]string) error {
 	dirs := slices.Sorted(maps.Keys(hostexport.ParentDirs(func(yield func(string) bool) {
 		for _, names := range pulls {
 			for _, name := range names {
@@ -178,7 +178,7 @@ func fromHostEntry(e hostexport.Entry) listEntry {
 	}
 }
 
-func pullFiles(read sandboxReader, names []string, im *hostexport.Importer, budget *pullBudget) (map[string]pulledFile, error) {
+func pullFiles(read Reader, names []string, im *hostexport.Importer, budget *pullBudget) (map[string]pulledFile, error) {
 	pulled := make(map[string]pulledFile, len(names))
 	if len(names) == 0 {
 		return pulled, nil

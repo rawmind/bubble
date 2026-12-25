@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
+	"bubble/internal/export"
 )
 
 func testJail() jailSpec {
@@ -34,10 +35,30 @@ func testJail() jailSpec {
 	}
 }
 
-func readerFor(lock workspaceLock, j jailSpec) sandboxReader {
+func readerFor(lock workspaceLock, j jailSpec) export.Reader {
 	return func(stdin []byte, script string, consume func(io.Reader) error) error {
 		return runJail(lock, j, stdin, script, consume)
 	}
+}
+
+func readListing(r io.Reader) (string, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasSuffix(string(data), "end 0\x00") {
+		return "", export.ErrListCutOff
+	}
+	return string(data), nil
+}
+
+func listCopy(read export.Reader) (listing string, err error) {
+	err = read(nil, "find .", func(r io.Reader) error {
+		var perr error
+		listing, perr = readListing(r)
+		return perr
+	})
+	return listing, err
 }
 
 func testLock() workspaceLock {
@@ -127,7 +148,7 @@ func TestRunJailReportsListingAndCommandFailures(t *testing.T) {
 	}
 	entries, err := listCopy(readerFor(testLock(), testJail()))
 	require.NoError(t, err)
-	require.Equal(t, []listEntry{{kind: 'f', mode: 0o644, size: 1, mtime: fileTime{sec: 1}, ctime: fileTime{sec: 1}, name: "a"}}, entries)
+	require.Equal(t, "f 644 1 1.0 1.0 a\x00end 0\x00", entries)
 
 	runShellExec = func(string, ...string) ([]byte, error) {
 		return []byte("bubble-jail: not a real directory: /x"), errors.New("exit status 3")
@@ -281,7 +302,7 @@ func TestRunJailCommandEndsWhenTheConsumerStopsEarly(t *testing.T) {
 func TestRunJailCommandReportsAKilledCommand(t *testing.T) {
 	fakeJailCommand(t, "printf 'f 644 1 1.0 1.0 a\\000'; exit 137")
 	_, err := runJailCommand("vm", 3*time.Second, nil, func(r io.Reader) error {
-		_, e := parseListing(r, maxListEntries, maxListNameBytes)
+		_, e := readListing(r)
 		return e
 	}, "x")
 	require.ErrorIs(t, err, errJailKilled, "a list cut off by a kill is reported as a kill, not as a cut-off list")

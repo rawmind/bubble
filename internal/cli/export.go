@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"bubble/internal/config"
+	"bubble/internal/export"
 	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
@@ -147,7 +148,7 @@ exists yet, run "bubble shell" first.`,
 			vmName = vm.SharedVMName
 		}
 
-		return exportChanges(vmName, cfg, cwd, vm.Options{
+		return exportChanges(vmName, cfg, cwd, export.Options{
 			Apply:       exportApply,
 			DryRun:      exportDryRun,
 			Merge:       exportMerge,

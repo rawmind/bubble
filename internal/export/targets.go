@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"fmt"
@@ -8,11 +8,11 @@ import (
 	"bubble/internal/config"
 )
 
-type exportWorkspace interface {
+type Workspace interface {
 	Prepare() error
 	Lock(run func() error) error
 	CheckCopied(repos []string) error
-	Reader(repo string) sandboxReader
+	Reader(repo string) Reader
 }
 
 func exportTargets(cfg config.Config, projectDir, only string) ([]exportTarget, bool, error) {
@@ -56,13 +56,13 @@ func (t exportTarget) addedName() string {
 	return ""
 }
 
-func attachReaders(ws exportWorkspace, targets []exportTarget) {
+func attachReaders(ws Workspace, targets []exportTarget) {
 	for i := range targets {
 		targets[i].read = ws.Reader(targets[i].addedName())
 	}
 }
 
-func unexportedChanges(ws exportWorkspace, cfg config.Config, repo config.Repo) (summary string, found bool, err error) {
+func Unexported(ws Workspace, cfg config.Config, repo config.Repo) (summary string, found bool, err error) {
 	err = ws.Lock(func() error {
 		targets := []exportTarget{addedExportTarget(cfg, repo)}
 		attachReaders(ws, targets)
@@ -78,7 +78,7 @@ func unexportedChanges(ws exportWorkspace, cfg config.Config, repo config.Repo) 
 	return summary, found, err
 }
 
-func exportChanges(ws exportWorkspace, cfg config.Config, projectDir string, opts Options) error {
+func Changes(ws Workspace, cfg config.Config, projectDir string, opts Options) error {
 	if err := validateExportOptions(opts); err != nil {
 		return err
 	}

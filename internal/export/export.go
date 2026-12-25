@@ -1,4 +1,4 @@
-package vm
+package export
 
 import (
 	"bytes"
@@ -114,7 +114,7 @@ func ensureExportOutputDir(cfg config.Config) error {
 	return nil
 }
 
-type sandboxReader func(stdin []byte, script string, consume func(io.Reader) error) error
+type Reader func(stdin []byte, script string, consume func(io.Reader) error) error
 
 type exportTarget struct {
 	name        string
@@ -122,7 +122,7 @@ type exportTarget struct {
 	hostDir     string
 	defaultPath string
 	recordDir   string
-	read        sandboxReader
+	read        Reader
 }
 
 func validateExportOptions(opts Options) error {
