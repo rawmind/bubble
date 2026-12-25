@@ -23,11 +23,15 @@ func TestAliasKeyFoldsWhatAPFSTreatsAsOneName(t *testing.T) {
 		{"\u212a", "k"},
 		{"caf\u00e9", "cafe\u0301"},
 		{"Dir/A.txt", "dir/a.TXT"},
+		{"\u13a0", "\uab70"},
+		{"\u13f0", "\u13f8"},
 	}
 	for _, p := range pairs {
 		require.Equal(t, aliasKey(p[0]), aliasKey(p[1]), "%q and %q", p[0], p[1])
 	}
 	require.NotEqual(t, aliasKey("a/b"), aliasKey("a.b"))
+	require.NotEqual(t, aliasKey("cafe"), aliasKey("caf\u00e9"))
+	require.NotEqual(t, aliasKey("i"), aliasKey("\u0131"), "a dotless i is its own letter")
 }
 
 func TestCheckAliasesRefusesTwoNamesForOneHostFile(t *testing.T) {

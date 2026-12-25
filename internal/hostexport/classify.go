@@ -174,7 +174,7 @@ func Classify(in Input) Plan {
 			plan.Special = append(plan.Special, name)
 			continue
 		}
-		if saved, ok := in.Saved[name]; ok && saved.Kind != 'd' && saved.Kind != 'g' {
+		if saved, ok := in.Saved[name]; ok && saved.exportable() {
 			if !saved.sameStat(e) {
 				plan.IgnoredChanged = append(plan.IgnoredChanged, e)
 			}

@@ -117,6 +117,15 @@ func TestClassifyTreatsAFolderTurnedIntoAFileAsNew(t *testing.T) {
 	require.Empty(t, plan.IgnoredChanged)
 }
 
+func TestClassifyTakesAFileThatReplacedASpecialFileAsNew(t *testing.T) {
+	plan := Classify(Input{
+		Saved:   map[string]Entry{"pipe": {Kind: 'p', Name: "pipe"}},
+		Listing: []Entry{file("pipe", 1, 10)},
+	})
+	require.Equal(t, []string{"pipe"}, names(plan.New))
+	require.Empty(t, plan.IgnoredChanged)
+}
+
 func TestClassifyNoUntrackedListsWhatItLeavesOut(t *testing.T) {
 	in := classifyFixture()
 	in.NoUntracked = true

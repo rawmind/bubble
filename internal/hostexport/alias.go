@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -15,9 +16,17 @@ var folder = cases.Fold()
 func aliasKey(name string) string {
 	parts := strings.Split(name, "/")
 	for i, p := range parts {
-		parts[i] = norm.NFD.String(folder.String(norm.NFD.String(p)))
+		parts[i] = norm.NFD.String(strings.Map(smallestCase, folder.String(norm.NFD.String(p))))
 	}
 	return strings.Join(parts, "/")
+}
+
+func smallestCase(r rune) rune {
+	least := r
+	for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+		least = min(least, next)
+	}
+	return least
 }
 
 func IsBubbleIgnore(name string) bool {

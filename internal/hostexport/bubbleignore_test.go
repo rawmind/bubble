@@ -53,10 +53,7 @@ func TestRuleSetAgreesWithTheHostRsync(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("bubble follows the rsync that comes with macOS")
 	}
-	rsync, err := exec.LookPath("rsync")
-	if err != nil {
-		t.Skip("no rsync on this host")
-	}
+	const rsync = "/usr/bin/rsync"
 	src := t.TempDir()
 	for _, p := range ignoreSamplePaths {
 		full := filepath.Join(src, p)
@@ -91,11 +88,39 @@ func TestSameRulesIgnoresCommentsAndBlankLines(t *testing.T) {
 	require.False(t, SameRules([]string{"a"}, []string{"a", "b"}))
 }
 
-func TestARuleRsyncCannotReadHidesNothing(t *testing.T) {
-	for _, rule := range []string{"file[z-a].txt", "q[[:bogus:]]", "p[a-[:digit:]]", "!file[z-a].txt"} {
-		rs := NewRuleSet([]string{rule})
-		require.True(t, rs.Empty(), "%s", rule)
-		require.False(t, rs.Hides("file[z-a].txt"), "%s", rule)
+func TestRulesThatRsyncReadsInItsOwnWay(t *testing.T) {
+	cases := []struct {
+		rule  string
+		hides []string
+		keeps []string
+	}{
+		{"café.env", []string{"café.env", "sub/café.env"}, []string{"cafe.env"}},
+		{"/日本/", []string{"日本/a"}, []string{"sub/日本/a"}},
+		{".env**", []string{".env.local", "sub/.env.local"}, nil},
+		{"secrets/**", []string{"secrets/a\nb"}, []string{"sub/secrets/a"}},
+		{"cache/***", []string{"cache/a", "sub/cache/a", "sub/cache"}, []string{"cached/a"}},
+		{"a[/]c", nil, []string{"a/c"}},
+		{"build[!0-9]*", []string{"buildx"}, []string{"build/x", "build1"}},
+		{`my\ file`, []string{`my\ file`}, []string{"my file"}},
+		{"- old", []string{"old"}, []string{"- old"}},
+		{"x[z-ab]", []string{"xb"}, []string{"xa", "xz"}},
+		{"//top", nil, []string{"top", "sub/top"}},
+	}
+	for _, c := range cases {
+		rs := NewRuleSet([]string{c.rule})
+		for _, p := range c.hides {
+			require.True(t, rs.Hides(p), "%q hides %q", c.rule, p)
+		}
+		for _, p := range c.keeps {
+			require.False(t, rs.Hides(p), "%q does not hide %q", c.rule, p)
+		}
+	}
+	require.False(t, NewRuleSet([]string{"!+ keep.log", "*.log"}).Hides("keep.log"))
+}
+
+func TestABracketThatRsyncCannotReadHidesNothing(t *testing.T) {
+	for rule, name := range map[string]string{"file[z-a].txt": "file[z-a].txt", "q[[:bogus:]]": "qb", "p[a-[:digit:]]": "p1"} {
+		require.False(t, NewRuleSet([]string{rule}).Hides(name), "%s", rule)
 	}
 	require.True(t, NewRuleSet([]string{"open[bracket"}).Hides("open[bracket"), "an unclosed bracket is a plain character")
 }
