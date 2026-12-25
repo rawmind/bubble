@@ -137,9 +137,11 @@ A new or changed file has permissions that keep the sandbox user from reading it
 owns it. bubble names such files and writes nothing, so that the patch never silently
 leaves out work.
 
-**Fix:** in the sandbox, run `chmod u+r <file>`, delete the file, or add it to `.gitignore`,
-then export again. If root owns it, starting `bubble shell` gives it back to the sandbox
-user.
+**Fix:** in the sandbox, run `chmod u+r <file>`, then export again. A new file you do not need
+can also be deleted or added to `.gitignore`. That does not work for a file that was copied
+in: `.gitignore` has no effect on it, and deleting it puts the deletion in the patch. If root
+owns a file of the project, starting `bubble shell` gives it back to the sandbox user. It
+does not do that for repos added to the project.
 
 ## `bubble export` refuses: the patch cannot be applied safely
 
@@ -159,8 +161,8 @@ The message names the path. There are four causes, with different fixes:
 - **The sandbox holds two names that are the same file on the Mac** (`README.md` and
   `readme.md`). Rename or remove one of them in the sandbox, then export again.
 - **The agent replaced a folder with a file or a symlink, and that folder on the host still
-  holds an empty folder.** Git cannot delete it as part of a patch. Delete the empty folder
-  the message names, then export again.
+  holds a folder with no files in it.** Git cannot delete it as part of a patch. Delete the
+  folder the message names, with any empty folders in it, then export again.
 
 ## `bubble export --apply` refuses: the patch changes `.bubbleignore`
 

@@ -49,7 +49,7 @@ func refuseUnreadable(entries ...[]hostexport.Entry) error {
 	if len(names) == 0 {
 		return nil
 	}
-	return listingFail("the sandbox user cannot read these files, so bubble cannot export them, and nothing was written: %s. In the sandbox, make them readable (`chmod u+r <file>`), delete them, or have git ignore them, then export again. If root owns them, starting `bubble shell` gives them back to the sandbox user", quoteNames(names))
+	return listingFail("the sandbox user cannot read these files, so bubble cannot export them, and nothing was written: %s. In the sandbox, make them readable (`chmod u+r <file>`), then export again; new files you do not need can also be deleted or added to .gitignore. If root owns files of this project, starting `bubble shell` gives them back to the sandbox user; it does not do that for repos added to the project", quoteNames(names))
 }
 
 const secondLookScript = `xargs -0 -r sh -c 'for p; do r=${p#./}; d=.; bad=; while :; do case $r in */*) d=$d/${r%%/*}; r=${r#*/}; if [ -L "$d" ] || [ ! -d "$d" ]; then bad=1; break; fi ;; *) break ;; esac; done; if [ -n "$bad" ]; then printf x; elif [ -L "$p" ]; then printf l; elif [ -f "$p" ]; then printf f; elif [ -d "$p" ]; then printf d; elif [ -e "$p" ]; then printf o; else printf x; fi; done' sh; printf ' end %d' "$?"`

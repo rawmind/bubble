@@ -231,7 +231,7 @@ func (h HostCheck) Check(changes []Change) error {
 					continue
 				}
 				if werr == nil && isFolder {
-					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds the empty folder %s, which a patch cannot delete. Delete that empty folder on the host, then export again", strconv.Quote(left))}
+					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds the folder %s, which has no files in it, so a patch cannot delete it. Delete it on the host, with any empty folders in it, then export again", strconv.Quote(left))}
 				}
 				if werr == nil {
 					return &HostCheckError{Name: c.Name, Reason: fmt.Sprintf("is a new file in the sandbox where the host has a folder, and that folder still holds %s, which the patch does not delete. %s", strconv.Quote(left), addConflictRemedy)}

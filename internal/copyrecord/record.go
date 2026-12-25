@@ -96,7 +96,7 @@ func Open(dir string) (*Record, error) {
 	}
 	found, err := r.hasTree()
 	if err != nil {
-		return nil, fmt.Errorf("bubble: error: the copy record is there, but bubble could not check it: %s. The work in the sandbox is untouched. Check that git works on this Mac (`git --version`), then try again; do not run `bubble reset`, which would discard that work", strings.TrimPrefix(err.Error(), "bubble: error: "))
+		return nil, fmt.Errorf("bubble: error: the copy record is there, but bubble could not check it: %s. The work in the sandbox is untouched. Check that git works on this Mac (`git --version`) and that you can write to the temp folder ($TMPDIR), then try again; do not run `bubble reset`, which would discard that work", strings.TrimPrefix(err.Error(), "bubble: error: "))
 	}
 	if !found {
 		return nil, ErrNoRecord
@@ -164,12 +164,12 @@ func (r *Record) SweepWorkspaces() { sweepWorkspaces(r.Dir) }
 func (r *Record) workspaceIn(parent string) (*Workspace, error) {
 	tmp, err := os.MkdirTemp(parent, workspacePrefix)
 	if err != nil {
-		return nil, fmt.Errorf("bubble: error: could not create a temp folder in the copy record: %w", err)
+		return nil, fmt.Errorf("bubble: error: could not create a temp folder in %s: %w", parent, err)
 	}
 	for _, sub := range []string{"home", "objects", "work"} {
 		if err := os.MkdirAll(filepath.Join(tmp, sub), 0o700); err != nil {
 			os.RemoveAll(tmp)
-			return nil, fmt.Errorf("bubble: error: could not create a temp folder in the copy record: %w", err)
+			return nil, fmt.Errorf("bubble: error: could not create a temp folder in %s: %w", parent, err)
 		}
 	}
 	return &Workspace{rec: r, tmp: tmp}, nil

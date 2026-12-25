@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -299,7 +300,7 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 		return err
 	}
 
-	var symlinks []string
+	var symlinks []symlinkChange
 	for _, e := range plan.Pull {
 		p := firstPulled[e.Name]
 		next := hostexport.TreeEntry{Mode: p.mode, ID: firstIDs[e.Name]}
@@ -308,14 +309,14 @@ func (r *builtExport) build(lock workspaceLock, vmName string, cfg config.Config
 		}
 		changes[e.Name] = &next
 		if p.mode == hostexport.ModeLink {
-			symlinks = append(symlinks, strconv.Quote(e.Name)+" -> "+strconv.Quote(p.target))
+			symlinks = append(symlinks, symlinkChange{e.Name, p.target})
 		}
 	}
 	addPulled := func(name string, p pulledFile, id string) {
 		changes[name] = &hostexport.TreeEntry{Mode: p.mode, ID: id}
 		r.added = append(r.added, name)
 		if p.mode == hostexport.ModeLink {
-			symlinks = append(symlinks, strconv.Quote(name)+" -> "+strconv.Quote(p.target))
+			symlinks = append(symlinks, symlinkChange{name, p.target})
 		}
 	}
 	for _, e := range newGitignores {
@@ -507,7 +508,29 @@ func keptListing(listing []listEntry, t1 map[string]hostexport.TreeEntry, saved 
 	return kept
 }
 
-func (r *builtExport) describe(plan hostexport.Plan, ignoredNew, ignoredChanged int, unignored, copiedIgnored, specialGone, symlinks []string, rulesChanged bool) {
+type symlinkChange struct {
+	name   string
+	target string
+}
+
+func (l symlinkChange) mayLeaveRepo() bool {
+	return strings.HasPrefix(l.target, "/") || slices.Contains(strings.Split(l.target, "/"), "..")
+}
+
+func outsideLinksFirst(links []symlinkChange) []string {
+	var first, rest []string
+	for _, l := range links {
+		text := strconv.Quote(l.name) + " -> " + strconv.Quote(l.target)
+		if l.mayLeaveRepo() {
+			first = append(first, text)
+		} else {
+			rest = append(rest, text)
+		}
+	}
+	return append(first, rest...)
+}
+
+func (r *builtExport) describe(plan hostexport.Plan, ignoredNew, ignoredChanged int, unignored, copiedIgnored, specialGone []string, symlinks []symlinkChange, rulesChanged bool) {
 	var left []string
 	if plan.NestedEntries > 0 {
 		left = append(left, fmt.Sprintf("%d in nested repos (%s)", plan.NestedEntries, quoteNames(plan.NestedDirs)))
@@ -550,7 +573,7 @@ func (r *builtExport) describe(plan hostexport.Plan, ignoredNew, ignoredChanged 
 		r.notes = append(r.notes, msg+". After this export, `bubble run --sync` brings the sandbox in line with the new rules; it copies the host over the sandbox, so it discards whatever the sandbox has that the host does not")
 	}
 	if len(symlinks) > 0 {
-		r.notes = append(r.notes, "the patch adds or changes symlinks: "+joinCapped(symlinks))
+		r.notes = append(r.notes, "the patch adds or changes symlinks: "+joinCapped(outsideLinksFirst(symlinks)))
 	}
 	if r.rec.HostCommit != "" && len(r.patch) > 0 {
 		if head, err := hostGitHEAD(r.target.hostDir); err == nil && head != r.rec.HostCommit {
