@@ -55,7 +55,7 @@ func TestIntegration_CopyRecord(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	lib := scratchProject(t)
 
 	require.NoError(t, os.WriteFile(filepath.Join(proj, ".gitignore"), []byte("node_modules/\n"), 0o644))
@@ -82,13 +82,6 @@ func TestIntegration_CopyRecord(t *testing.T) {
 	require.NoError(t, err)
 	cfg, err := config.New(name)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
-
 	stdout, stderr, code := runBubbleRun(t, bin, proj, "", "--with", lib+"=lib", "--", "true")
 	require.Equal(t, 0, code, "stdout: %s\nstderr: %s", stdout, stderr)
 

@@ -17,6 +17,9 @@ func TestMain(m *testing.M) {
 	before := snapshotBubbleInstances()
 	code := m.Run()
 	reapSuiteInstances(before)
+	if reusedRoot != "" {
+		_ = os.RemoveAll(reusedRoot)
+	}
 	os.Exit(code)
 }
 

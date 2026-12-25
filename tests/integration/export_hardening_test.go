@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,19 +19,12 @@ func TestIntegration_ExportRunsNoSandboxGitCode(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
 	cfg, err := config.New(name)
 	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	secretDir := t.TempDir()
 	secret := filepath.Join(secretDir, "id_ed25519")
