@@ -33,7 +33,7 @@ have not exported. `bubble shell` warns on a sandbox that still needs this.
 
 - A built-in `github-cli` preset: the agent can work with issues and pull requests through `gh`,
   with a token made for the sandbox.
-- A built-in `github-ssh` preset: the agent can push to GitHub and sign commits with SSH keys
+- A built-in `git-ssh` preset: the agent can push to GitHub and sign commits with SSH keys
   made for the sandbox.
 - A preset in `~/.config/bubble/presets/` can copy files from your Mac into the sandbox at every
   start with `copy:`, for example an SSH key made for the sandbox. Presets in a project may not.

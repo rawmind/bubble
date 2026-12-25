@@ -168,7 +168,7 @@ func TestCopyEntriesAreValidated(t *testing.T) {
 
 func TestTheBuiltinGitHubPresetCopiesOnlyItsOwnFiles(t *testing.T) {
 	home, _, project := copyTestDirs(t)
-	presets, err := Resolve(project, []string{"github-ssh"})
+	presets, err := Resolve(project, []string{"git-ssh"})
 	require.NoError(t, err)
 	_, err = HostFiles(presets)
 	require.ErrorContains(t, err, "bubble-sandbox_auth")
@@ -184,10 +184,10 @@ func TestTheBuiltinGitHubPresetCopiesOnlyItsOwnFiles(t *testing.T) {
 		require.True(t, strings.HasPrefix(f.From, "~/.ssh/bubble-sandbox_"), f.From)
 	}
 
-	writeIn(t, project, "github-ssh.yaml", strings.ReplaceAll(copyPresetYAML, "name: keys", "name: github-ssh"))
-	_, err = Resolve(project, []string{"github-ssh"})
+	writeIn(t, project, "git-ssh.yaml", strings.ReplaceAll(copyPresetYAML, "name: keys", "name: git-ssh"))
+	_, err = Resolve(project, []string{"git-ssh"})
 	require.ErrorContains(t, err, "may not replace")
-	_, err = Resolve(project, []string{"./github-ssh.yaml"})
+	_, err = Resolve(project, []string{"./git-ssh.yaml"})
 	require.ErrorContains(t, err, "Only built-in presets")
 }
 
@@ -202,12 +202,12 @@ func TestOnlyTheseBuiltinsCopyHostFiles(t *testing.T) {
 	}
 	require.Equal(t, map[string][]string{
 		"github-cli": {"~/.config/bubble/gh/hosts.yml"},
-		"github-ssh": {"~/.ssh/bubble-sandbox_auth", "~/.ssh/bubble-sandbox_signing", "~/.ssh/bubble-sandbox_identity"},
+		"git-ssh": {"~/.ssh/bubble-sandbox_auth", "~/.ssh/bubble-sandbox_signing", "~/.ssh/bubble-sandbox_identity"},
 	}, got)
 }
 
 func TestTheGitHubPresetTrustsOnlyGitHubsPublishedKey(t *testing.T) {
-	p, err := LoadBuiltin("github-ssh")
+	p, err := LoadBuiltin("git-ssh")
 	require.NoError(t, err)
 	for _, want := range []string{
 		"echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts",

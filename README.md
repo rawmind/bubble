@@ -619,8 +619,8 @@ status:
 NAME           FROM      STATUS  PATH
 claude-code    built-in  used    -
 cursor-agent   built-in  used    -
+git-ssh        built-in  used    -
 github-cli     built-in  used    -
-github-ssh     built-in  used    -
 terraform-aws  user      used    /Users/you/.config/bubble/presets/terraform-aws.yaml
 ```
 
@@ -692,7 +692,7 @@ user-authored file, so read them rather than trusting a paraphrase:
 - [`internal/preset/builtin/cursor-agent.yaml`](internal/preset/builtin/cursor-agent.yaml)
   — mounts plus a `path:` entry, because its installer drops a binary somewhere not
   already on `PATH`.
-- [`internal/preset/builtin/github-ssh.yaml`](internal/preset/builtin/github-ssh.yaml) and
+- [`internal/preset/builtin/git-ssh.yaml`](internal/preset/builtin/git-ssh.yaml) and
   [`github-cli.yaml`](internal/preset/builtin/github-cli.yaml)
   — copy keys or a token from your Mac with `copy:`.
 
@@ -722,9 +722,10 @@ in with rsync, and presets do not weaken that.
 Paths are also restricted to plain ASCII `[A-Za-z0-9._/-]` (plus `_`), because they are
 interpolated into a provisioning script that runs as root inside the VM.
 
-### Pushing and signing commits with `github-ssh`
+### Pushing and signing commits with `git-ssh`
 
-The built-in `github-ssh` preset lets the agent push to GitHub over SSH and sign its commits.
+The built-in `git-ssh` preset lets the agent push to GitHub over SSH and sign its commits. It is
+set up for GitHub only.
 It uses keys made only for the sandbox. Create them once on your Mac, without a passphrase:
 
 ```
@@ -739,7 +740,7 @@ On GitHub, add `bubble-sandbox_auth.pub` as an **Authentication Key** and
 account. Then select the preset:
 
 ```
-bubble shell --preset claude-code --preset github-ssh
+bubble shell --preset claude-code --preset git-ssh
 ```
 
 With your own Dockerfile (`-f`), the image needs git 2.34 or newer, and either an SSH client or
@@ -774,12 +775,12 @@ pbpaste | GH_CONFIG_DIR=~/.config/bubble/gh gh auth login --with-token --insecur
 where bubble could not read it. Your own `gh` login does not change. Then select both presets:
 
 ```
-bubble shell --preset claude-code --preset github-ssh --preset github-cli
+bubble shell --preset claude-code --preset git-ssh --preset github-cli
 ```
 
 > **The agent, and any code it runs, can read this token and act on GitHub in your name.** With
 > *Contents: Read-only* the token itself cannot push or merge; pushing goes through the
-> `github-ssh` key. To revoke the token, delete it on GitHub.
+> `git-ssh` key. To revoke the token, delete it on GitHub.
 
 ### Copying files from your Mac
 
@@ -798,7 +799,7 @@ copy:
     to: .my-tool/token
 ```
 
-Among the built-ins, only [`github-ssh`](internal/preset/builtin/github-ssh.yaml) and
+Among the built-ins, only [`git-ssh`](internal/preset/builtin/git-ssh.yaml) and
 [`github-cli`](internal/preset/builtin/github-cli.yaml) do this.
 
 - The files are copied at every `bubble shell` and `bubble run`, so a replaced key arrives
@@ -996,7 +997,7 @@ which is macOS-native.
 - **Unsigned binary.** The v1 binary is unsigned; you clear Gatekeeper with
   `xattr -d com.apple.quarantine <binary>` (see Installation).
 - **No tooling by default.** A sandbox with no `--preset` has no agent installed and no
-  credential mounts. Four built-in presets ship (`claude-code`, `cursor-agent`, `github-cli`, `github-ssh`); anything
+  credential mounts. Four built-in presets ship (`claude-code`, `cursor-agent`, `git-ssh`, `github-cli`); anything
   else you write yourself. See [Tool presets](#tool-presets).
 - **A preset is code you are trusting.** `install:`/`verify:` are arbitrary shell run at
   image build time inside the VM. bubble does not inspect them.

@@ -1,4 +1,4 @@
-name: github-ssh
+name: git-ssh
 
 mounts:
   - path: .ssh
@@ -20,7 +20,7 @@ install: |
     elif command -v dnf >/dev/null; then sudo dnf install -y openssh-clients
     elif command -v zypper >/dev/null; then sudo zypper --non-interactive install openssh-clients
     elif command -v pacman >/dev/null; then sudo pacman -Sy --noconfirm openssh
-    else echo 'github-ssh: add an SSH client to your Dockerfile' >&2; exit 1
+    else echo 'git-ssh: add an SSH client to your Dockerfile' >&2; exit 1
     fi
   fi
   echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts
