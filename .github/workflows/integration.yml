@@ -10,6 +10,9 @@ on:
         type: string
         default: self-hosted
 
+permissions:
+  contents: read
+
 concurrency:
   group: integration-tests
   cancel-in-progress: false
