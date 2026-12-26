@@ -63,7 +63,7 @@ Examples:
   bubble run --ws acme -- make test`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		target, err := prepareSandbox()
+		target, err := prepareSandbox(cmd)
 		if err != nil {
 			return err
 		}

@@ -27,9 +27,9 @@ type sandboxRequest struct {
 	workspace  *workspace.Workspace
 }
 
-func newSandboxRequest(cwd string) (sandboxRequest, error) {
+func newSandboxRequest(cwd string, useWorkspace bool) (sandboxRequest, error) {
 	req := sandboxRequest{projectDir: cwd, callerDir: cwd, shared: sharedFlag, as: asFlag, withs: withFlag}
-	if workspaceFlag == "" {
+	if !useWorkspace {
 		return req, nil
 	}
 	w, err := workspace.Load(workspaceFlag)
@@ -74,7 +74,11 @@ func (r sandboxRequest) explain(err error) error {
 	if err == nil || r.workspace == nil {
 		return err
 	}
-	return fmt.Errorf("%w (while starting workspace %s from %q)", err, r.workspace.Name, r.workspace.File)
+	where := ""
+	if strings.Contains(err.Error(), "`bubble repo ") {
+		where = fmt.Sprintf("; run `bubble repo` commands in %q", r.projectDir)
+	}
+	return fmt.Errorf("%w (while starting workspace %s from %q%s)", err, r.workspace.Name, r.workspace.File, where)
 }
 
 func (r sandboxRequest) presets() ([]preset.Preset, error) {
@@ -105,9 +109,6 @@ func (r sandboxRequest) noteUnlistedRepos(cfg config.Config) {
 }
 
 func hintWorkspace() {
-	if workspaceFlag != "" {
-		return
-	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return

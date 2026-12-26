@@ -66,9 +66,11 @@ With --ws <name> it starts a named workspace instead, from any folder. The file
 
 Relative paths in --with, --preset and -f still start at the current folder.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		hintWorkspace()
+		if !cmd.Flags().Changed("ws") {
+			hintWorkspace()
+		}
 
-		target, err := prepareSandbox()
+		target, err := prepareSandbox(cmd)
 		if err != nil {
 			return err
 		}
@@ -97,7 +99,7 @@ type sandboxTarget struct {
 	shared bool
 }
 
-func prepareSandbox() (sandboxTarget, error) {
+func prepareSandbox(cmd *cobra.Command) (sandboxTarget, error) {
 	if err := checkPreflight(); err != nil {
 		return sandboxTarget{}, err
 	}
@@ -107,7 +109,7 @@ func prepareSandbox() (sandboxTarget, error) {
 		return sandboxTarget{}, fmt.Errorf("bubble: error: could not determine current directory: %w", err)
 	}
 
-	req, err := newSandboxRequest(cwd)
+	req, err := newSandboxRequest(cwd, cmd.Flags().Changed("ws"))
 	if err != nil {
 		return sandboxTarget{}, err
 	}

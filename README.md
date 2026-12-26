@@ -563,6 +563,8 @@ bubble run --ws acme -- make test
 - This is the sandbox that `bubble shell` in the `main` folder uses. Write `main` as you
   would type it after `cd`, because the sandbox is named after that path. Two workspaces
   cannot have the same `main`; other repos can be in several.
+- `main` cannot be your home folder, a folder around it, or one that holds bubble's settings
+  or is inside them.
 - `as:` names the main repo, like `--as`. `shared: true` uses the shared VM, like `--shared`.
 - `repos:` follow the rules of `--with`, and are read-only without `writable: true`.
 - Paths must start with `/` or `~/`. A preset name is looked up in

@@ -26,6 +26,8 @@ func workspaceFixture(t *testing.T, body string) (home string, starts *[]workspa
 	t.Cleanup(func() {
 		ensureVM, enterVMShell = origEnsure, origEnter
 		workspaceFlag, withFlag, asFlag = "", nil, ""
+		shellCmd.Flags().Lookup("ws").Changed = false
+		runCmd.Flags().Lookup("ws").Changed = false
 	})
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -227,4 +229,31 @@ func TestShellHintSaysWhenMainIsSpelledDifferently(t *testing.T) {
 	})
 	require.Contains(t, out, "uses a different sandbox")
 	require.Contains(t, out, filepath.Join(home, "link"))
+}
+
+func TestAnEmptyWorkspaceNameIsRefused(t *testing.T) {
+	_, starts := workspaceFixture(t, "main: ~/app\n")
+	runVMCommand = func(string, config.Config, string, string, []string, vm.WorkspaceMode) error {
+		t.Fatal("an empty --ws must not start the current folder")
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"shell", "--ws", ""})
+	require.ErrorContains(t, err, "is not allowed")
+	_, err = execRoot(t, []string{"run", "--ws", "", "--", "true"})
+	require.ErrorContains(t, err, "is not allowed")
+	require.Empty(t, *starts)
+}
+
+func TestWorkspaceErrorsSayWhereToRemoveARepo(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\nrepos: [{path: ~/lib, name: acme-lib}]\n")
+	name, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{{Name: "lib", Path: filepath.Join(home, "lib")}}}))
+
+	_, err = execRoot(t, []string{"shell", "--ws", "acme"})
+	require.ErrorContains(t, err, "bubble repo rm lib")
+	require.ErrorContains(t, err, "commands in \""+filepath.Join(home, "app")+"\"")
 }
