@@ -6,7 +6,7 @@ mounts:
     mode: "0700"
 
 copy:
-  - from: ~/.config/bubble/gh/hosts.yml
+  - from: ~/.config/bubble/sandbox-github-token.yml
     to: .config/gh/hosts.yml
 
 path:

@@ -768,11 +768,14 @@ the agent works on, with *Pull requests: Read and write*, *Issues: Read and writ
 *Contents: Read-only*. Copy it, then store it once on your Mac in a file of its own:
 
 ```
-pbpaste | GH_CONFIG_DIR=~/.config/bubble/gh gh auth login --with-token --insecure-storage --git-protocol ssh
+dir=$(mktemp -d)
+pbpaste | GH_CONFIG_DIR=$dir gh auth login --with-token --insecure-storage --git-protocol ssh &&
+  mv $dir/hosts.yml ~/.config/bubble/sandbox-github-token.yml
+rm -rf $dir
 ```
 
-`--insecure-storage` puts the token in `~/.config/bubble/gh/hosts.yml` and not in the Keychain,
-where bubble could not read it. Your own `gh` login does not change. Then select both presets:
+`--insecure-storage` puts the token in that file and not in the Keychain, where bubble could not
+read it. Your own `gh` login does not change. Then select both presets:
 
 ```
 bubble shell --preset claude-code --preset git-ssh --preset github-cli
