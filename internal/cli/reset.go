@@ -99,7 +99,7 @@ project's reset.`,
 		if _, hasRepos, err := config.ReadRepos(cfg); err != nil {
 			return err
 		} else if hasRepos {
-			if err := loadRepos(&cfg, cwd, nil, ""); err != nil {
+			if err := loadRepos(&cfg, cwd, cwd, nil, ""); err != nil {
 				return err
 			}
 		}

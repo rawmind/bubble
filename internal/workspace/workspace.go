@@ -216,6 +216,11 @@ func (w *Workspace) normalize() error {
 	if w.Main, err = fullPath(home, w.Main); err != nil {
 		return fmt.Errorf("main: %w", err)
 	}
+	if w.As != "" {
+		if err := config.ValidRepoName(w.As); err != nil {
+			return fmt.Errorf("as: %w", err)
+		}
+	}
 	for i := range w.Repos {
 		r := &w.Repos[i]
 		if r.Path, err = fullPath(home, r.Path); err != nil {
@@ -256,18 +261,31 @@ func (w Workspace) checkMain() error {
 	if err != nil {
 		return fmt.Errorf("could not resolve home directory: %w", err)
 	}
-	if resolved, err := filepath.EvalSymlinks(home); err == nil {
-		home = resolved
+	if within(home, w.Main) {
+		return fmt.Errorf("main: %q is your home folder or a folder around it, not a project", w.Main)
 	}
-	for dir := home; ; dir = filepath.Dir(dir) {
-		if sameFolder(w.Main, dir) {
-			return fmt.Errorf("main: %q is your home folder or a folder around it, not a project", w.Main)
-		}
-		if dir == filepath.Dir(dir) {
-			break
-		}
+	base, err := config.BaseDir()
+	if err != nil {
+		return err
+	}
+	if within(base, w.Main) || within(w.Main, base) {
+		return fmt.Errorf("main: %q holds bubble's own settings, or is inside them (%q); an exported patch could change your workspaces and presets", w.Main, base)
 	}
 	return nil
+}
+
+func within(inner, outer string) bool {
+	if resolved, err := filepath.EvalSymlinks(inner); err == nil {
+		inner = resolved
+	}
+	for dir := inner; ; dir = filepath.Dir(dir) {
+		if sameFolder(dir, outer) {
+			return true
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+	}
 }
 
 func fullPath(home, p string) (string, error) {

@@ -6,6 +6,11 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Named workspaces: `bubble shell --ws <name>` and `bubble run --ws <name>` start the main repo,
+  other repos and presets listed in `~/.config/bubble/workspaces/<name>.yaml`, from any folder.
+
 ## [0.4.0] - 2026-12-26
 
 **Sandboxes set up by bubble 0.3.x or older cannot be exported by this version.** Before you

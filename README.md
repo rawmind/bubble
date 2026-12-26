@@ -181,6 +181,7 @@ path, so re-running `bubble shell` from the same project resumes the same sandbo
 ```
 bubble shell                       # per-project sandbox, no agent tooling (default)
 bubble shell --preset claude-code  # install a tool preset into the sandbox image
+bubble shell --ws acme             # start a named workspace, from any folder
 bubble shell --shared              # run inside the single global shared VM
 bubble shell --network mynet       # attach the container to a specific CNI network
 bubble shell -f ./Dockerfile.dev   # build the sandbox image from a custom Dockerfile
@@ -538,6 +539,44 @@ In the sandbox this gives `~/bubble/app` (writable, where the shell starts),
   read-only, and `bubble repo rm` of a writable repo, are refused while its copy has
   changes that are not on the host; `bubble repo rm --force` drops them. `bubble reset
   --repo <name>` of a writable repo asks first, as `bubble reset` does.
+
+### Named workspaces
+
+To start the same repos and presets every time, from any folder, write them to
+`~/.config/bubble/workspaces/<name>.yaml`:
+
+```yaml
+main: ~/work/app
+presets: [claude-code, git-ssh]
+repos:
+  - path: ~/work/acme/lib
+    name: acme-lib
+    writable: true
+  - path: ~/shared/c
+```
+
+```
+bubble shell --ws acme
+bubble run --ws acme -- make test
+```
+
+- This is the sandbox that `bubble shell` in the `main` folder uses. Write `main` as you
+  would type it after `cd`, because the sandbox is named after that path. Two workspaces
+  cannot have the same `main`; other repos can be in several.
+- `main` cannot be your home folder, a folder around it, or one that holds bubble's settings
+  or is inside them.
+- `as:` names the main repo, like `--as`. `shared: true` uses the shared VM, like `--shared`.
+- `repos:` follow the rules of `--with`, and are read-only without `writable: true`.
+- Paths must start with `/` or `~/`. A preset name is looked up in
+  `~/.config/bubble/presets/` and the built-ins, never in the current folder.
+- Other flags can be added. A relative path in `--with`, `--preset` or `-f` starts at the
+  folder you are in.
+- Taking a repo out of the file does not remove it from the sandbox, because its copy may
+  hold work. bubble prints the `bubble repo rm` command to run.
+- Only `shell` and `run` take `--ws`. Run the other commands, such as `bubble export`, in the
+  `main` folder.
+- bubble never reads a workspace file from a project, so an exported patch cannot add a
+  repo or a preset to your next sandbox.
 
 ### Exporting several repos
 

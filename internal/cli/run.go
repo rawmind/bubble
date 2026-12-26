@@ -21,6 +21,8 @@ func runWorkspaceMode() vm.WorkspaceMode {
 }
 
 func init() {
+	runCmd.Flags().StringVar(&workspaceFlag, "ws", "", workspaceFlagUsage)
+	_ = runCmd.RegisterFlagCompletionFunc("ws", completeWorkspaceNames)
 	runCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	runCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset by name (current folder, then ~/.config/bubble/presets/, then built-ins) or by path (repeatable; order is install order)")
 	_ = runCmd.RegisterFlagCompletionFunc("preset", completePresetNames)
@@ -57,15 +59,16 @@ host project into the workspace. Its output was produced inside the sandbox and 
 Examples:
   bubble run --preset claude-code -- claude -p "Do the task in .handoff/TASK.md"
   bubble run --sync -- make test
-  bubble run -- git status --short`,
+  bubble run -- git status --short
+  bubble run --ws acme -- make test`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		target, err := prepareSandbox()
+		target, err := prepareSandbox(cmd)
 		if err != nil {
 			return err
 		}
 
-		if err := recordSharedBinding(target.cfg); err != nil {
+		if err := recordSharedBinding(target); err != nil {
 			return err
 		}
 
