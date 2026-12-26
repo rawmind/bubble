@@ -3,13 +3,13 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"bubble/internal/config"
+	"bubble/internal/naming"
 	"bubble/internal/preset"
 	"bubble/internal/workspace"
 )
@@ -42,19 +42,32 @@ func newSandboxRequest(cwd string) (sandboxRequest, error) {
 	if req.as == "" {
 		req.as = w.As
 	}
-	req.withs = w.WithArgs()
-	for _, raw := range withFlag {
-		req.withs = append(req.withs, withFromDir(cwd, raw))
+	if err := checkNotInWorkspace(w, cwd, withFlag); err != nil {
+		return sandboxRequest{}, err
 	}
+	req.withs = append(w.WithArgs(), withFlag...)
 	return req, nil
 }
 
-func withFromDir(dir, raw string) string {
-	spec, err := parseWithFlag(raw)
-	if err != nil || filepath.IsAbs(spec.path) || spec.path == "~" || strings.HasPrefix(spec.path, "~/") {
-		return raw
+func checkNotInWorkspace(w workspace.Workspace, callerDir string, withs []string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
 	}
-	return dir + "/" + raw
+	for _, raw := range withs {
+		spec, err := parseWithFlag(raw)
+		if err != nil {
+			return err
+		}
+		path, err := resolveRepoPath(spec.path, callerDir, home)
+		if err != nil {
+			return fmt.Errorf("bubble: error: --with %s: %w", raw, err)
+		}
+		if slices.ContainsFunc(w.Repos, func(r workspace.Repo) bool { return samePath(r.Path, path) }) {
+			return fmt.Errorf("bubble: error: --with %s: this repo is already in workspace %s; leave out --with, and to change its name or mode edit name: or writable: in %q", raw, w.Name, w.File)
+		}
+	}
+	return nil
 }
 
 func (r sandboxRequest) explain(err error) error {
@@ -101,6 +114,22 @@ func hintWorkspace() {
 	}
 	names, err := workspace.FindByMain(cwd)
 	if err != nil || len(names) == 0 {
+		return
+	}
+	w, err := workspace.Load(names[0])
+	if err != nil {
+		return
+	}
+	here, err := naming.NameWithPostfix(cwd)
+	if err != nil {
+		return
+	}
+	there, err := naming.NameWithPostfix(w.Main)
+	if err != nil {
+		return
+	}
+	if here != there {
+		fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s, but the workspace file spells it %q, so `bubble shell -w %s` uses a different sandbox than this one; to use one sandbox, set main: to %q\n", w.Name, w.Main, w.Name, cwd)
 		return
 	}
 	fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s; use `bubble shell -w %s` to start with its repos and presets\n", names[0], names[0])

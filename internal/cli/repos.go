@@ -145,11 +145,11 @@ func defaultRepoName(path, flagHint string) (string, error) {
 }
 
 func resolveRepos(cwd, home string, stored config.Repos, withs []string, as string) (config.Repos, error) {
-	repos, _, err := resolveReposRequested(cwd, home, stored, withs, as)
+	repos, _, err := resolveReposRequested(cwd, cwd, home, stored, withs, as)
 	return repos, err
 }
 
-func resolveReposRequested(cwd, home string, stored config.Repos, withs []string, as string) (config.Repos, []config.RepoAdd, error) {
+func resolveReposRequested(cwd, callerDir, home string, stored config.Repos, withs []string, as string) (config.Repos, []config.RepoAdd, error) {
 	projectDir, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
 		projectDir = cwd
@@ -187,7 +187,7 @@ func resolveReposRequested(cwd, home string, stored config.Repos, withs []string
 		if err != nil {
 			return config.Repos{}, nil, err
 		}
-		path, err := resolveRepoPath(spec.path, cwd, home)
+		path, err := resolveRepoPath(spec.path, callerDir, home)
 		if err != nil {
 			return config.Repos{}, nil, fmt.Errorf("bubble: error: --with %s: %v", raw, err)
 		}
@@ -255,7 +255,7 @@ func findRepoIndexByPath(repos []config.Repo, path string) (int, bool) {
 	return -1, false
 }
 
-func loadRepos(cfg *config.Config, cwd string, withs []string, as string) error {
+func loadRepos(cfg *config.Config, cwd, callerDir string, withs []string, as string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("bubble: error: could not resolve home directory: %w", err)
@@ -264,7 +264,7 @@ func loadRepos(cfg *config.Config, cwd string, withs []string, as string) error 
 	if err != nil {
 		return err
 	}
-	repos, requested, err := resolveReposRequested(cwd, home, stored, withs, as)
+	repos, requested, err := resolveReposRequested(cwd, callerDir, home, stored, withs, as)
 	if err != nil {
 		return err
 	}

@@ -10,6 +10,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/vm"
 )
 
 type workspaceStart struct {
@@ -148,4 +149,82 @@ func TestShellHintsAtTheWorkspaceOfThisFolder(t *testing.T) {
 	t.Chdir(filepath.Join(home, "app"))
 	require.Contains(t, start("shell"), "bubble shell -w acme")
 	require.NotContains(t, start("shell", "-w", "acme"), "main repo of workspace")
+}
+
+func TestWorkspaceRunUsesTheMainRepo(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	var gotVM, gotDir string
+	runVMCommand = func(vmName string, cfg config.Config, projectDir string, networkName string, command []string, mode vm.WorkspaceMode) error {
+		gotVM, gotDir = vmName, projectDir
+		require.Equal(t, []string{"make", "-w"}, command)
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"run", "-w", "acme", "--", "make", "-w"})
+	require.NoError(t, err)
+	want, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	require.Equal(t, want, gotVM)
+	require.Equal(t, filepath.Join(home, "app"), gotDir)
+}
+
+func TestWorkspaceAsAndItsOverride(t *testing.T) {
+	_, starts := workspaceFixture(t, "main: ~/app\nas: api\n")
+
+	_, err := execRoot(t, []string{"shell", "-w", "acme"})
+	require.NoError(t, err)
+	_, err = execRoot(t, []string{"shell", "-w", "acme", "--as", "web"})
+	require.NoError(t, err)
+	require.Equal(t, "api", (*starts)[0].cfg.MainRepo)
+	require.Equal(t, "web", (*starts)[1].cfg.MainRepo)
+}
+
+func TestWorkspaceFlagsStartAtTheCurrentFolder(t *testing.T) {
+	home, starts := workspaceFixture(t, "main: ~/app\n")
+	odd := filepath.Join(home, "a=b")
+	require.NoError(t, os.MkdirAll(odd, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(odd, "Dockerfile.dev"), []byte("FROM scratch\n"), 0o600))
+	t.Chdir(odd)
+
+	_, err := execRoot(t, []string{"shell", "-w", "acme", "-f", "Dockerfile.dev", "--with", "../docs"})
+	require.NoError(t, err)
+	got := (*starts)[0].cfg
+	require.Equal(t, filepath.Join(odd, "Dockerfile.dev"), got.DockerfilePath)
+	require.Equal(t, []config.Repo{{Name: "docs", Path: filepath.Join(home, "docs")}}, got.AddedRepos)
+}
+
+func TestWorkspaceSetsAStoredWritableRepoBackToReadOnly(t *testing.T) {
+	home, starts := workspaceFixture(t, "main: ~/app\nrepos: [{path: ~/lib}]\n")
+	name, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	lib := config.Repo{Name: "lib", Path: filepath.Join(home, "lib"), Writable: true}
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{lib}}))
+
+	_, err = execRoot(t, []string{"shell", "-w", "acme"})
+	require.NoError(t, err)
+	lib.Writable = false
+	require.Equal(t, []config.RepoAdd{{Repo: lib, SetMode: true}}, (*starts)[0].cfg.RepoAdds)
+}
+
+func TestWorkspaceRefusesARepoInTheFileAndInWith(t *testing.T) {
+	_, starts := workspaceFixture(t, "main: ~/app\nrepos: [{path: ~/lib}]\n")
+
+	_, err := execRoot(t, []string{"shell", "-w", "acme", "--with", "../lib:rw"})
+	require.ErrorContains(t, err, "--with ../lib:rw: this repo is already in workspace acme")
+	require.Empty(t, *starts)
+}
+
+func TestShellHintSaysWhenMainIsSpelledDifferently(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/link\n")
+	require.NoError(t, os.Symlink(filepath.Join(home, "app"), filepath.Join(home, "link")))
+	t.Chdir(filepath.Join(home, "app"))
+
+	out := stderrOf(t, func() {
+		_, err := execRoot(t, []string{"shell"})
+		require.NoError(t, err)
+	})
+	require.Contains(t, out, "uses a different sandbox")
+	require.Contains(t, out, filepath.Join(home, "link"))
 }
