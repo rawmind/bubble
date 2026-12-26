@@ -1,13 +1,13 @@
 name: github-cli
 
 mounts:
-  - path: .config/gh
+  - path: .github-token
     kind: dir
     mode: "0700"
 
 copy:
-  - from: ~/.config/bubble/sandbox-github-token.yml
-    to: .config/gh/hosts.yml
+  - from: ~/.config/bubble/sandbox-github-token
+    to: .github-token/token
 
 path:
   - .local/bin
@@ -23,9 +23,15 @@ install: |
   curl -fsSL -o "$dir/gh.tar.gz" "https://github.com/cli/cli/releases/download/v${version}/gh_${version}_linux_${arch}.tar.gz"
   echo "$sum  $dir/gh.tar.gz" | sha256sum -c -
   tar -xzf "$dir/gh.tar.gz" -C "$dir"
-  mkdir -p ~/.local/bin
-  mv "$dir/gh_${version}_linux_${arch}/bin/gh" ~/.local/bin/gh
+  mkdir -p ~/.local/bin ~/.local/lib/gh
+  mv "$dir/gh_${version}_linux_${arch}/bin/gh" ~/.local/lib/gh/gh
   rm -rf "$dir"
+  cat > ~/.local/bin/gh <<'EOF'
+  #!/bin/sh
+  GH_TOKEN=$(cat ~/.github-token/token) exec ~/.local/lib/gh/gh "$@"
+  EOF
+  chmod 0755 ~/.local/bin/gh
 
 verify: |
-  ~/.local/bin/gh --version
+  ~/.local/lib/gh/gh --version
+  test -x ~/.local/bin/gh

@@ -762,20 +762,19 @@ The preset installs git and an SSH client if the image lacks them. With your own
 
 ### Issues and pull requests with `github-cli`
 
-The built-in `github-cli` preset adds GitHub's `gh` command. `gh` cannot use an SSH key, so it
-needs a token. On GitHub, create a **fine-grained** token with an expiry date, only for the repos
-the agent works on, with *Pull requests: Read and write*, *Issues: Read and write* and
-*Contents: Read-only*. Copy it, then store it once on your Mac in a file of its own:
+The built-in `github-cli` preset adds GitHub's `gh` command, for example to open pull requests.
+You do not need it to push or sign commits. `gh` cannot use an SSH key, so it needs a token:
 
-```
-dir=$(mktemp -d)
-pbpaste | GH_CONFIG_DIR=$dir gh auth login --with-token --insecure-storage --git-protocol ssh &&
-  mv $dir/hosts.yml ~/.config/bubble/sandbox-github-token.yml
-rm -rf $dir
-```
+1. [Create a fine-grained token](https://github.com/settings/personal-access-tokens/new) with an
+   expiry date, only for the repos the agent works on. Give it *Pull requests: Read and write*,
+   *Issues: Read and write* and *Contents: Read-only*.
+2. Copy the token and save it on your Mac:
 
-`--insecure-storage` puts the token in that file and not in the Keychain, where bubble could not
-read it. Your own `gh` login does not change. Then select both presets:
+   ```
+   pbpaste | install -m 600 /dev/stdin ~/.config/bubble/sandbox-github-token
+   ```
+
+Do the same when the token expires; the next start picks up the new one. Then select both presets:
 
 ```
 bubble shell --preset claude-code --preset git-ssh --preset github-cli
