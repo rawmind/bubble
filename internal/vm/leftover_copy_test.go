@@ -46,6 +46,16 @@ func TestSyncDirStopsALeftoverCopyBeforeItPushes(t *testing.T) {
 	require.Equal(t, []string{"stop /dest"}, steps, "two copies must never write to one folder")
 }
 
+func TestThePushKeepsTheTargetFolderOnTheServerCommandLine(t *testing.T) {
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "rsync"), []byte("#!/bin/sh\nprintf %s \"$RSYNC_PROTECT_ARGS\"\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("RSYNC_PROTECT_ARGS", "1")
+	out, err := runRsyncPush("-a")
+	require.NoError(t, err)
+	require.Equal(t, "0", string(out))
+}
+
 func TestStopLeftoverCopyScriptStopsOnlyCopiesIntoThatFolder(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("needs /proc")
@@ -64,7 +74,7 @@ func TestStopLeftoverCopyScriptStopsOnlyCopiesIntoThatFolder(t *testing.T) {
 	others := []chan error{
 		start("--server", "-r", ".", "/home/me/work space/api/"),
 		start("--server", "-r", ".", "/home/me/work"),
-		start("-r", ".", "/home/me/work space/"),
+		start("--server-x", "-r", ".", "/home/me/work space/"),
 	}
 
 	run := func() {

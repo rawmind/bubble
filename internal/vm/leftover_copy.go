@@ -26,7 +26,7 @@ exit 1`
 var stopLeftoverCopy = func(vmName, dest string) error {
 	out, err := runShellExec(vmName, "sudo", "sh", "-c", stopLeftoverCopyScript, "bubble-stop-copy", strings.TrimSuffix(dest, "/"))
 	if err != nil {
-		return subprocess.WrapExitError("Failed to stop an earlier copy into the sandbox that did not finish", out, err)
+		return subprocess.WrapExitError("Failed to make sure that no earlier copy into the sandbox is still running", out, err)
 	}
 	return nil
 }

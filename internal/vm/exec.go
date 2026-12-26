@@ -217,6 +217,7 @@ var runRsyncPush = func(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultSubprocessTimeout)
 	defer cancel()
 	cmd := boundedCommand(ctx, "rsync", args...)
+	cmd.Env = append(os.Environ(), "RSYNC_PROTECT_ARGS=0")
 	slog.Debug("exec", "argv", cmd.Args)
 	out, err := cmd.CombinedOutput()
 	return out, explainTimeout(ctx, defaultSubprocessTimeout, err)
