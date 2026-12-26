@@ -54,10 +54,7 @@ itself failed (for example, limactl is unavailable).`,
 				marker = "* "
 			}
 			sizing := fmt.Sprintf("%s CPU / %s", orUnknown(f.CPUs), orUnknown(f.Memory))
-			named := workspaces[f.Name]
-			if f.Name == vm.SharedVMName {
-				named = sharedWorkspaces(workspaces)
-			}
+			named := workspacesOnVM(f.Name, workspaces)
 			if named != "" {
 				named = "\tworkspace: " + named
 			}
@@ -79,7 +76,11 @@ itself failed (for example, limactl is unavailable).`,
 				continue
 			}
 
-			renderContainerTree(w, rows, workspaces)
+			if f.Name == vm.SharedVMName {
+				renderContainerTree(w, rows, workspaces)
+			} else {
+				renderContainerTree(w, rows, nil)
+			}
 		}
 		w.Flush()
 
@@ -105,41 +106,42 @@ func renderContainerTree(w io.Writer, rows []vm.ContainerRow, workspaces map[str
 	sort.Strings(projects)
 
 	for _, project := range projects {
-		fmt.Fprintf(w, "    %s\n", withWorkspace(sanitizeInline(project), workspaces[project]))
+		heading := sanitizeInline(project)
+		if named := workspaces[project]; named != "" {
+			heading += " (workspace: " + named + ")"
+		}
+		fmt.Fprintf(w, "    %s\n", heading)
 		for _, r := range byProject[project] {
 			label := r.Service
 			if label == "" {
 				label = r.Name
 			}
-			writeChildRow(w, label, r)
+			writeChildRow(w, label, "", r)
 		}
 	}
 
 	if len(sessionRows) > 0 {
 		fmt.Fprintln(w, "    session")
 		for _, r := range sessionRows {
-			writeChildRow(w, withWorkspace("session", workspaces[r.Session]), r)
+			writeChildRow(w, "session", workspaces[r.Session], r)
 		}
 	}
 }
 
-func withWorkspace(label, named string) string {
-	if named == "" {
-		return label
+func writeChildRow(w io.Writer, label, named string, r vm.ContainerRow) {
+	if named != "" {
+		named = "\tworkspace: " + named
 	}
-	return label + " (workspace: " + named + ")"
-}
-
-func writeChildRow(w io.Writer, label string, r vm.ContainerRow) {
 	ports := r.Ports
 	if ports == "" {
 		ports = "-"
 	}
-	fmt.Fprintf(w, "      %s\t%s\t%s\t%s\n",
+	fmt.Fprintf(w, "      %s\t%s\t%s\t%s%s\n",
 		sanitizeInline(label),
 		sanitizeInline(r.Image),
 		sanitizeInline(r.Status),
-		sanitizeInline(ports))
+		sanitizeInline(ports),
+		named)
 }
 
 func currentFleetVM() string {
