@@ -1,14 +1,17 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
+	"bubble/internal/export"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
 )
@@ -26,8 +29,7 @@ func workspaceFixture(t *testing.T, body string) (home string, starts *[]workspa
 	t.Cleanup(func() {
 		ensureVM, enterVMShell = origEnsure, origEnter
 		workspaceFlag, withFlag, asFlag = "", nil, ""
-		shellCmd.Flags().Lookup("ws").Changed = false
-		runCmd.Flags().Lookup("ws").Changed = false
+		forgetWorkspaceFlag(rootCmd)
 	})
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -46,6 +48,15 @@ func workspaceFixture(t *testing.T, body string) (home string, starts *[]workspa
 		return nil
 	}
 	return home, starts
+}
+
+func forgetWorkspaceFlag(cmd *cobra.Command) {
+	if f := cmd.Flags().Lookup("ws"); f != nil {
+		f.Changed = false
+	}
+	for _, sub := range cmd.Commands() {
+		forgetWorkspaceFlag(sub)
+	}
 }
 
 func stderrOf(t *testing.T, fn func()) string {
@@ -134,7 +145,7 @@ func TestWorkspaceNamesStoredReposItDoesNotList(t *testing.T) {
 		_, err = execRoot(t, []string{"shell", "--ws", "acme"})
 	})
 	require.NoError(t, err)
-	require.Contains(t, out, "bubble repo rm docs")
+	require.Contains(t, out, "bubble repo rm docs --ws acme")
 	require.NotContains(t, out, "bubble repo rm lib")
 }
 
@@ -255,5 +266,149 @@ func TestWorkspaceErrorsSayWhereToRemoveARepo(t *testing.T) {
 
 	_, err = execRoot(t, []string{"shell", "--ws", "acme"})
 	require.ErrorContains(t, err, "bubble repo rm lib")
-	require.ErrorContains(t, err, "commands in \""+filepath.Join(home, "app")+"\"")
+	require.ErrorContains(t, err, "add --ws acme to the bubble commands")
+}
+
+func stubVar[T any](t *testing.T, target *T, value T) {
+	t.Helper()
+	orig := *target
+	*target = value
+	t.Cleanup(func() { *target = orig })
+}
+
+func TestOtherCommandsActOnTheWorkspace(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	app := filepath.Join(home, "app")
+	require.NoError(t, os.WriteFile(filepath.Join(app, "compose.yaml"), []byte("services:\n  db:\n    image: postgres\n"), 0o600))
+	want, err := naming.NameWithPostfix(app)
+	require.NoError(t, err)
+	cfg, err := config.New(want)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app"}))
+
+	destroySharedFlag = false
+	destroyCmd.Flags().Lookup("shared").Changed = false
+
+	var names, dirs []string
+	saw := func(name, dir string) error {
+		names, dirs = append(names, name), append(dirs, dir)
+		return nil
+	}
+	stop := errors.New("stop here")
+	stubVar(t, &exportChanges, func(name string, _ config.Config, dir string, _ export.Options) error { return saw(name, dir) })
+	stubVar(t, &destroyVM, func(name string) error { return saw(name, app) })
+	stubVar(t, &ensureExistingSandbox, func(string, config.Config) error { return nil })
+	stubVar(t, &resetWorkspace, func(name string, _ config.Config, dir string, _ bool) error { return saw(name, dir) })
+	stubVar(t, &sandboxVMExists, func(string) (bool, error) { return false, nil })
+	stubVar(t, &removeRepo, func(name string, _ config.Config, _ string, _, _ bool) error { return saw(name, app) })
+	stubVar(t, &inspectVM, func(name string) (vm.Instance, error) { return vm.Instance{}, errors.Join(saw(name, app), stop) })
+	stubVar(t, &ensureVMObserving, func(name string, _ config.Config) error { return errors.Join(saw(name, app), stop) })
+
+	for _, args := range [][]string{
+		{"export"}, {"destroy"}, {"reset"}, {"status"}, {"repo", "rm", "lib"},
+		{"compose", "up"}, {"compose", "down"}, {"compose", "logs"}, {"compose", "ps"}, {"compose", "restart"},
+	} {
+		names, dirs = nil, nil
+		if _, err := execRoot(t, append(args, "--ws", "acme")); err != nil {
+			require.ErrorIs(t, err, stop, args)
+		}
+		require.Equal(t, []string{want}, names, args)
+		require.Equal(t, []string{app}, dirs, args)
+
+		names = nil
+		_, err := execRoot(t, append(args, "--ws", ""))
+		require.ErrorContains(t, err, "is not allowed", args)
+		require.Empty(t, names, args)
+	}
+
+	out, err := execRoot(t, []string{"repo", "ls", "--ws", "acme"})
+	require.NoError(t, err)
+	require.Contains(t, out, app)
+}
+
+func TestDestroyRefusesSharedWithAWorkspace(t *testing.T) {
+	workspaceFixture(t, "main: ~/app\n")
+	t.Cleanup(func() {
+		destroySharedFlag = false
+		destroyCmd.Flags().Lookup("shared").Changed = false
+	})
+	stubVar(t, &destroyShared, func(bool) error {
+		t.Fatal("the shared VM must not be destroyed")
+		return nil
+	})
+
+	_, err := execRoot(t, []string{"destroy", "--shared", "--ws", "acme"})
+	require.ErrorContains(t, err, "[shared ws]")
+}
+
+func TestComposeFileStartsAtTheCurrentFolder(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	t.Cleanup(func() { composeFileFlag = "" })
+	require.NoError(t, os.WriteFile(filepath.Join(home, "app", "dev.yaml"), []byte("services:\n  db:\n    image: postgres\n"), 0o600))
+	stubVar(t, &ensureVMObserving, func(string, config.Config) error { return nil })
+	var file string
+	stubVar(t, &composeUp, func(_ string, _ config.Config, _ string, rel string, _ []string) error {
+		file = rel
+		return nil
+	})
+
+	_, err := execRoot(t, []string{"compose", "up", "--ws", "acme", "-f", "../app/dev.yaml"})
+	require.NoError(t, err)
+	require.Equal(t, "dev.yaml", file)
+	_, err = execRoot(t, []string{"compose", "up", "--ws", "acme", "-f", "dev.yaml"})
+	require.ErrorContains(t, err, filepath.Join(home, "elsewhere", "dev.yaml"))
+}
+
+func TestWorkspaceErrorsKeepTheirType(t *testing.T) {
+	workspaceFixture(t, "main: ~/app\n")
+	cause := errors.New("run `bubble export --pending=applied`")
+	stubVar(t, &exportChanges, func(string, config.Config, string, export.Options) error { return cause })
+
+	_, err := execRoot(t, []string{"export", "--ws", "acme"})
+	require.ErrorIs(t, err, cause)
+	require.ErrorContains(t, err, "add --ws acme")
+}
+
+func TestDestroyWorksWithoutTheMainFolder(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	want, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(filepath.Join(home, "app")))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "bubble", "workspaces", "twin.yaml"), []byte("main: ~/app\n"), 0o600))
+	destroySharedFlag = false
+	destroyCmd.Flags().Lookup("shared").Changed = false
+	var destroyed string
+	stubVar(t, &destroyVM, func(name string) error {
+		destroyed = name
+		return nil
+	})
+
+	_, err = execRoot(t, []string{"destroy", "--ws", "acme"})
+	require.NoError(t, err)
+	require.Equal(t, want, destroyed)
+}
+
+func TestRepoCommandsNameTheWorkspaceInTheirHints(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\nrepos: [{path: ~/lib}]\n")
+	out, err := execRoot(t, []string{"repo", "ls", "--ws", "acme"})
+	require.NoError(t, err)
+	require.Contains(t, out, "`bubble shell --ws acme`")
+
+	name, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{
+		{Name: "lib", Path: filepath.Join(home, "lib")},
+		{Name: "docs", Path: filepath.Join(home, "docs")},
+	}}))
+	stubVar(t, &sandboxVMExists, func(string) (bool, error) { return false, nil })
+	stubVar(t, &removeRepo, func(string, config.Config, string, bool, bool) error { return nil })
+
+	out, err = execRoot(t, []string{"repo", "rm", "lib", "--ws", "acme"})
+	require.NoError(t, err)
+	require.Contains(t, out, "workspace acme still lists this repo")
+	out, err = execRoot(t, []string{"repo", "rm", "docs", "--ws", "acme"})
+	require.NoError(t, err)
+	require.NotContains(t, out, "still lists")
 }

@@ -14,6 +14,7 @@ import (
 	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
+	"bubble/internal/workspace"
 )
 
 var destroyVM = vm.DestroyVM
@@ -25,6 +26,8 @@ var destroySharedFlag bool
 
 func init() {
 	destroyCmd.Flags().BoolVar(&destroySharedFlag, "shared", false, "destroy the single global shared VM (bubble-shared)")
+	addWorkspaceFlag(destroyCmd)
+	destroyCmd.MarkFlagsMutuallyExclusive("shared", "ws")
 }
 
 var destroyCmd = &cobra.Command{
@@ -36,9 +39,9 @@ var destroyCmd = &cobra.Command{
 			return err
 		}
 
-		cwd, err := os.Getwd()
+		cwd, err := destroyFolder(cmd)
 		if err != nil {
-			return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+			return err
 		}
 
 		name, err := naming.NameWithPostfix(cwd)
@@ -80,6 +83,13 @@ var destroyCmd = &cobra.Command{
 
 		return destroyVM(name)
 	},
+}
+
+func destroyFolder(cmd *cobra.Command) (string, error) {
+	if cmd.Flags().Changed("ws") {
+		return workspace.MainFolder(workspaceFlag)
+	}
+	return projectFolder(cmd)
 }
 
 func runSharedDestroy(cmd *cobra.Command) error {

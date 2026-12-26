@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"log/slog"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -110,9 +109,9 @@ exists yet, run "bubble shell" first.`,
 			return err
 		}
 
-		cwd, err := os.Getwd()
+		cwd, err := projectFolder(cmd)
 		if err != nil {
-			return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+			return err
 		}
 
 		name, err := naming.NameWithPostfix(cwd)
@@ -162,6 +161,7 @@ exists yet, run "bubble shell" first.`,
 }
 
 func init() {
+	addWorkspaceFlag(exportCmd)
 	exportCmd.Flags().BoolVar(&exportApply, "apply", false, "apply the patch to the host working tree (terminal; keeps the index clean, never auto-commits)")
 	exportCmd.Flags().BoolVar(&exportMerge, "merge", false, "not available in this version yet")
 	exportCmd.Flags().BoolVar(&exportAllowDelete, "allow-delete", false, "with --apply, also delete files that git cannot bring back on the host")
