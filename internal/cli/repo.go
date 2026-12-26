@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"log/slog"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -24,10 +23,10 @@ type projectSandbox struct {
 	cwd    string
 }
 
-func lookupProjectSandbox() (projectSandbox, error) {
-	cwd, err := os.Getwd()
+func lookupProjectSandbox(cmd *cobra.Command) (projectSandbox, error) {
+	cwd, err := projectFolder(cmd)
 	if err != nil {
-		return projectSandbox{}, fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+		return projectSandbox{}, err
 	}
 	name, err := naming.NameWithPostfix(cwd)
 	if err != nil {
@@ -67,7 +66,7 @@ var repoLsCmd = &cobra.Command{
 	Short: "List the repos in this project's sandbox workspace",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		target, err := lookupProjectSandbox()
+		target, err := lookupProjectSandbox(cmd)
 		if err != nil {
 			return err
 		}
@@ -100,7 +99,7 @@ A writable repo whose copy has changes that are not on the host is kept, unless
 "bubble export --repo <name> --apply".`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		target, err := lookupProjectSandbox()
+		target, err := lookupProjectSandbox(cmd)
 		if err != nil {
 			return err
 		}
@@ -135,6 +134,8 @@ A writable repo whose copy has changes that are not on the host is kept, unless
 }
 
 func init() {
+	addWorkspaceFlag(repoLsCmd)
+	addWorkspaceFlag(repoRmCmd)
 	repoRmCmd.Flags().BoolVarP(&repoRmForce, "force", "f", false, "remove a writable repo even if its copy has changes that are not on the host")
 	repoCmd.AddCommand(repoLsCmd)
 	repoCmd.AddCommand(repoRmCmd)

@@ -21,8 +21,7 @@ func runWorkspaceMode() vm.WorkspaceMode {
 }
 
 func init() {
-	runCmd.Flags().StringVar(&workspaceFlag, "ws", "", workspaceFlagUsage)
-	_ = runCmd.RegisterFlagCompletionFunc("ws", completeWorkspaceNames)
+	addWorkspaceFlag(runCmd)
 	runCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	runCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset by name (current folder, then ~/.config/bubble/presets/, then built-ins) or by path (repeatable; order is install order)")
 	_ = runCmd.RegisterFlagCompletionFunc("preset", completePresetNames)

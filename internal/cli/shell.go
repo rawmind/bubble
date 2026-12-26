@@ -31,8 +31,7 @@ var networkFlag string
 var presetFlag []string
 
 func init() {
-	shellCmd.Flags().StringVar(&workspaceFlag, "ws", "", workspaceFlagUsage)
-	_ = shellCmd.RegisterFlagCompletionFunc("ws", completeWorkspaceNames)
+	addWorkspaceFlag(shellCmd)
 	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	shellCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset by name (current folder, then ~/.config/bubble/presets/, then built-ins) or by path (repeatable; order is install order)")
 	_ = shellCmd.RegisterFlagCompletionFunc("preset", completePresetNames)

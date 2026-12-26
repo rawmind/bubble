@@ -25,6 +25,8 @@ var destroySharedFlag bool
 
 func init() {
 	destroyCmd.Flags().BoolVar(&destroySharedFlag, "shared", false, "destroy the single global shared VM (bubble-shared)")
+	addWorkspaceFlag(destroyCmd)
+	destroyCmd.MarkFlagsMutuallyExclusive("shared", "ws")
 }
 
 var destroyCmd = &cobra.Command{
@@ -36,9 +38,9 @@ var destroyCmd = &cobra.Command{
 			return err
 		}
 
-		cwd, err := os.Getwd()
+		cwd, err := projectFolder(cmd)
 		if err != nil {
-			return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+			return err
 		}
 
 		name, err := naming.NameWithPostfix(cwd)

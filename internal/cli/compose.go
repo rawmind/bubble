@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -87,6 +86,9 @@ func init() {
 	composeLogsCmd.Flags().IntVar(&composeLogsTail, "tail", 0, "number of trailing lines to show per service (0 shows all)")
 	composePsCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")
 	composeRestartCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")
+	for _, cmd := range []*cobra.Command{composeUpCmd, composeDownCmd, composeLogsCmd, composePsCmd, composeRestartCmd} {
+		addWorkspaceFlag(cmd)
+	}
 	composeCmd.AddCommand(composeUpCmd)
 	composeCmd.AddCommand(composeDownCmd)
 	composeCmd.AddCommand(composeLogsCmd)
@@ -105,14 +107,24 @@ func resolveComposeVM(cfg config.Config, name string) (string, error) {
 	return name, nil
 }
 
+func composeFileFromCaller(cmd *cobra.Command) string {
+	if composeFileFlag == "" || filepath.IsAbs(composeFileFlag) || !cmd.Flags().Changed("ws") {
+		return composeFileFlag
+	}
+	if abs, err := filepath.Abs(composeFileFlag); err == nil {
+		return abs
+	}
+	return composeFileFlag
+}
+
 func runComposeUp(cmd *cobra.Command, args []string) error {
 	if err := checkPreflight(); err != nil {
 		return err
 	}
 
-	cwd, err := os.Getwd()
+	cwd, err := projectFolder(cmd)
 	if err != nil {
-		return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+		return err
 	}
 
 	name, err := naming.NameWithPostfix(cwd)
@@ -129,7 +141,7 @@ func runComposeUp(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	resolved, err := composeResolveFile(cwd, composeFileFlag)
+	resolved, err := composeResolveFile(cwd, composeFileFromCaller(cmd))
 	if err != nil {
 		return err
 	}
@@ -164,9 +176,9 @@ func runComposeDown(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cwd, err := os.Getwd()
+	cwd, err := projectFolder(cmd)
 	if err != nil {
-		return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+		return err
 	}
 
 	name, err := naming.NameWithPostfix(cwd)
@@ -183,7 +195,7 @@ func runComposeDown(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	resolved, err := composeResolveFile(cwd, composeFileFlag)
+	resolved, err := composeResolveFile(cwd, composeFileFromCaller(cmd))
 	if err != nil {
 		return err
 	}
@@ -210,9 +222,9 @@ func runComposeLogs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cwd, err := os.Getwd()
+	cwd, err := projectFolder(cmd)
 	if err != nil {
-		return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+		return err
 	}
 
 	name, err := naming.NameWithPostfix(cwd)
@@ -229,7 +241,7 @@ func runComposeLogs(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	resolved, err := composeResolveFile(cwd, composeFileFlag)
+	resolved, err := composeResolveFile(cwd, composeFileFromCaller(cmd))
 	if err != nil {
 		return err
 	}
@@ -261,9 +273,9 @@ func runComposePs(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cwd, err := os.Getwd()
+	cwd, err := projectFolder(cmd)
 	if err != nil {
-		return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+		return err
 	}
 
 	name, err := naming.NameWithPostfix(cwd)
@@ -280,7 +292,7 @@ func runComposePs(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	resolved, err := composeResolveFile(cwd, composeFileFlag)
+	resolved, err := composeResolveFile(cwd, composeFileFromCaller(cmd))
 	if err != nil {
 		return err
 	}
@@ -307,9 +319,9 @@ func runComposeRestart(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cwd, err := os.Getwd()
+	cwd, err := projectFolder(cmd)
 	if err != nil {
-		return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+		return err
 	}
 
 	name, err := naming.NameWithPostfix(cwd)
@@ -326,7 +338,7 @@ func runComposeRestart(cmd *cobra.Command, args []string) error {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
 	}
 
-	resolved, err := composeResolveFile(cwd, composeFileFlag)
+	resolved, err := composeResolveFile(cwd, composeFileFromCaller(cmd))
 	if err != nil {
 		return err
 	}

@@ -14,9 +14,41 @@ import (
 	"bubble/internal/workspace"
 )
 
-const workspaceFlagUsage = "use the named workspace from ~/.config/bubble/workspaces/<name>.yaml, from any folder: its main repo, added repos and presets"
+const workspaceFlagUsage = "use the named workspace from ~/.config/bubble/workspaces/<name>.yaml, from any folder"
 
 var workspaceFlag string
+
+func addWorkspaceFlag(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&workspaceFlag, "ws", "", workspaceFlagUsage)
+	_ = cmd.RegisterFlagCompletionFunc("ws", completeWorkspaceNames)
+	run := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		err := run(cmd, args)
+		if err == nil || !cmd.Flags().Changed("ws") || !strings.Contains(err.Error(), "`bubble ") {
+			return err
+		}
+		return fmt.Errorf("%w\nbubble: note: this is about workspace %s, so add%s to the bubble commands above", err, workspaceFlag, workspaceArg(cmd))
+	}
+}
+
+func workspaceArg(cmd *cobra.Command) string {
+	if !cmd.Flags().Changed("ws") {
+		return ""
+	}
+	return " --ws " + workspaceFlag
+}
+
+func projectFolder(cmd *cobra.Command) (string, error) {
+	if cmd.Flags().Changed("ws") {
+		w, err := workspace.Load(workspaceFlag)
+		return w.Main, err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+	}
+	return cwd, nil
+}
 
 type sandboxRequest struct {
 	projectDir string
@@ -74,11 +106,7 @@ func (r sandboxRequest) explain(err error) error {
 	if err == nil || r.workspace == nil {
 		return err
 	}
-	where := ""
-	if strings.Contains(err.Error(), "`bubble repo ") {
-		where = fmt.Sprintf("; run `bubble repo` commands in %q", r.projectDir)
-	}
-	return fmt.Errorf("%w (while starting workspace %s from %q%s)", err, r.workspace.Name, r.workspace.File, where)
+	return fmt.Errorf("%w (while starting workspace %s from %q)", err, r.workspace.Name, r.workspace.File)
 }
 
 func (r sandboxRequest) presets() ([]preset.Preset, error) {
@@ -103,7 +131,7 @@ func (r sandboxRequest) noteUnlistedRepos(cfg config.Config) {
 	for _, repo := range cfg.AddedRepos {
 		requested := slices.ContainsFunc(cfg.RepoAdds, func(add config.RepoAdd) bool { return add.Name == repo.Name })
 		if !requested {
-			fmt.Fprintf(os.Stderr, "bubble: note: repo %s is still in the sandbox but not in workspace %s; to remove it, run `bubble repo rm %s` in %s\n", repo.Name, r.workspace.Name, repo.Name, sanitizeInline(r.projectDir))
+			fmt.Fprintf(os.Stderr, "bubble: note: repo %s is still in the sandbox but not in workspace %s; to remove it, run `bubble repo rm %s --ws %s`\n", repo.Name, r.workspace.Name, repo.Name, r.workspace.Name)
 		}
 	}
 }

@@ -573,8 +573,10 @@ bubble run --ws acme -- make test
   folder you are in.
 - Taking a repo out of the file does not remove it from the sandbox, because its copy may
   hold work. bubble prints the `bubble repo rm` command to run.
-- Only `shell` and `run` take `--ws`. Run the other commands, such as `bubble export`, in the
-  `main` folder.
+- `export`, `status`, `reset`, `repo`, `compose` and `destroy` take `--ws` too, so
+  `bubble export --ws acme --apply` works from any folder. They act on the sandbox as it is:
+  a repo you just added to the file is copied in by the next `shell` or `run`. A relative
+  path in `export -o` or `compose -f` starts at the folder you are in.
 - bubble never reads a workspace file from a project, so an exported patch cannot add a
   repo or a preset to your next sandbox.
 

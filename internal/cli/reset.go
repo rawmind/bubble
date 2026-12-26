@@ -26,6 +26,7 @@ var resetRepoFlag string
 var resetRepo = vm.ResetRepo
 
 func init() {
+	addWorkspaceFlag(resetCmd)
 	resetCmd.Flags().BoolVarP(&resetForce, "force", "y", false, "skip the confirmation prompt and reset the workspace immediately")
 	resetCmd.Flags().StringVar(&resetRepoFlag, "repo", "", "copy only this added repo in again from the host; the rest of the workspace is kept")
 }
@@ -67,9 +68,9 @@ project's reset.`,
 			return err
 		}
 
-		cwd, err := os.Getwd()
+		cwd, err := projectFolder(cmd)
 		if err != nil {
-			return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+			return err
 		}
 
 		name, err := naming.NameWithPostfix(cwd)
@@ -111,13 +112,14 @@ project's reset.`,
 		reset := func(confirmed bool) error {
 			return resetWorkspace(vmName, cfg, cwd, confirmed)
 		}
-		prompt := "bubble: this discards everything in the sandbox workspace that is not in the host project, including unexported agent changes — run `bubble export` first to keep them. Continue? [y/N] "
+		ws := workspaceArg(cmd)
+		prompt := "bubble: this discards everything in the sandbox workspace that is not in the host project, including unexported agent changes — run `bubble export" + ws + "` first to keep them. Continue? [y/N] "
 		aborted := "bubble: aborted; the sandbox workspace was not reset"
 		if resetRepoFlag != "" {
 			reset = func(confirmed bool) error {
 				return resetRepo(vmName, cfg, resetRepoFlag, confirmed)
 			}
-			prompt = fmt.Sprintf("bubble: this discards everything in the sandbox copy of repo %s that is not in its host folder, including unexported agent changes — run `bubble export --repo %s` first to keep them. Continue? [y/N] ", resetRepoFlag, resetRepoFlag)
+			prompt = fmt.Sprintf("bubble: this discards everything in the sandbox copy of repo %s that is not in its host folder, including unexported agent changes — run `bubble export --repo %s%s` first to keep them. Continue? [y/N] ", resetRepoFlag, resetRepoFlag, ws)
 			aborted = fmt.Sprintf("bubble: aborted; repo %s was not reset", resetRepoFlag)
 		}
 

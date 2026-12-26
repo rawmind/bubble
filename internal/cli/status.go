@@ -35,6 +35,7 @@ const statusUnknown = "unknown"
 const statusNone = "none"
 
 func init() {
+	addWorkspaceFlag(statusCmd)
 	statusCmd.Flags().BoolVar(&statusLogFlag, "log", false, "also print host log files (bubble.log, setup.log, build.log) and, when running, a tail of in-VM logs")
 }
 
@@ -56,9 +57,9 @@ a read-only tail of the VM console and this project's container logs.`,
 			return err
 		}
 
-		cwd, err := os.Getwd()
+		cwd, err := projectFolder(cmd)
 		if err != nil {
-			return fmt.Errorf("bubble: error: could not determine current directory: %w", err)
+			return err
 		}
 
 		name, err := naming.NameWithPostfix(cwd)
