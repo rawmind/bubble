@@ -339,6 +339,9 @@ func syncDir(lock workspaceLock, vmName string, cfg config.Config, source, dest,
 		return err
 	}
 
+	if err := stopLeftoverCopy(vmName, dest); err != nil {
+		return err
+	}
 	if out, err := runShellExec(vmName, "mkdir", "-p", dest); err != nil {
 		return subprocess.WrapExitError("Failed to prepare sandbox workspace directory", out, err)
 	}
