@@ -50,8 +50,12 @@ func TestLoadRefusals(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
 		"empty file":          {"", "main: is missing"},
 		"relative main":       {"main: app", "not a full path"},
-		"missing main folder": {"main: ~/gone", "no such file"},
-		"home as main":        {"main: ~/", "root or home folder"},
+		"missing main folder": {"main: ~/gone", "does not exist"},
+		"home as main":        {"main: ~/", "home folder or a folder around it"},
+		"parent of home":      {"main: " + filepath.Dir(home), "home folder or a folder around it"},
+		"root as main":        {"main: /", "home folder or a folder around it"},
+		"second document":     {"main: ~/app\n---\nrepos: [{path: ~/lib}]", "more after the first YAML document"},
+		"garbage after ---":   {"main: ~/app\n---\n][", "more after the first YAML document"},
 		"unknown field":       {"main: ~/app\nrepo: []", "field repo not found"},
 		"relative repo":       {"main: ~/app\nrepos: [{path: ../lib}]", "not a full path"},
 		"mode in repo path":   {"main: ~/app\nrepos: [{path: '~/lib:rw'}]", "contains ':' or '='"},
@@ -62,6 +66,8 @@ func TestLoadRefusals(t *testing.T) {
 			write(t, home, "acme", tc.body)
 			_, err := Load("acme")
 			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, err.Error(), "workspace.")
+			require.NotContains(t, err.Error(), "\n")
 		})
 	}
 
@@ -81,7 +87,20 @@ func TestLoadRefusesTwoWorkspacesWithOneMain(t *testing.T) {
 
 	write(t, home, "beta", "main: ~/link")
 	_, err = Load("acme")
-	require.ErrorContains(t, err, "workspace beta has the same main folder")
+	require.ErrorContains(t, err, "the same folder as the main of workspace beta")
+	require.ErrorContains(t, err, filepath.Join(home, "link"))
+}
+
+func TestNamesListsOnlyWorkspaceFiles(t *testing.T) {
+	home := setup(t)
+	write(t, home, "One", "main: ~/app")
+	write(t, home, "two", "main: ~/app")
+	write(t, home, "not_a_name", "main: ~/app")
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "bubble", "workspaces", "notes.txt"), nil, 0o600))
+
+	names, err := Names()
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"one", "two"}, names, "macOS opens One.yaml for the name one, so it must be listed")
 }
 
 func TestFindByMainWithoutWorkspaces(t *testing.T) {
