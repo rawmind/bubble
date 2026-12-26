@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -25,11 +27,33 @@ func addWorkspaceFlag(cmd *cobra.Command) {
 	run := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		err := run(cmd, args)
-		if err == nil || !cmd.Flags().Changed("ws") || !strings.Contains(err.Error(), "`bubble ") {
+		if !cmd.Flags().Changed("ws") || !hasAdvice(err) {
 			return err
 		}
-		return fmt.Errorf("%w\nbubble: note: this is about workspace %s, so add%s to the bubble commands above", err, workspaceFlag, workspaceArg(cmd))
+		return fmt.Errorf("%w\n%s", err, workspaceAdvice(cmd))
 	}
+}
+
+const adviceMark = "`bubble "
+
+func hasAdvice(err error) bool {
+	return err != nil && strings.Contains(err.Error(), adviceMark)
+}
+
+func workspaceAdvice(cmd *cobra.Command) string {
+	return fmt.Sprintf("bubble: note: this is about workspace %s, so add%s to the bubble commands above", workspaceFlag, workspaceArg(cmd))
+}
+
+type adviceWatcher struct {
+	out  io.Writer
+	seen *bool
+}
+
+func (w adviceWatcher) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(adviceMark)) {
+		*w.seen = true
+	}
+	return w.out.Write(p)
 }
 
 func workspaceArg(cmd *cobra.Command) string {

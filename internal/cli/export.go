@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -147,7 +148,7 @@ exists yet, run "bubble shell" first.`,
 			vmName = vm.SharedVMName
 		}
 
-		return exportChanges(vmName, cfg, cwd, export.Options{
+		opts := export.Options{
 			Apply:       exportApply,
 			DryRun:      exportDryRun,
 			Merge:       exportMerge,
@@ -156,7 +157,19 @@ exists yet, run "bubble shell" first.`,
 			Pending:     exportPending,
 			Output:      output,
 			Repo:        exportRepo,
-		})
+		}
+		if !cmd.Flags().Changed("ws") {
+			return exportChanges(vmName, cfg, cwd, opts)
+		}
+
+		var advised bool
+		opts.InfoWriter = adviceWatcher{out: os.Stdout, seen: &advised}
+		opts.NoteWriter = adviceWatcher{out: os.Stderr, seen: &advised}
+		err = exportChanges(vmName, cfg, cwd, opts)
+		if advised && !hasAdvice(err) {
+			fmt.Fprintln(os.Stderr, workspaceAdvice(cmd))
+		}
+		return err
 	},
 }
 

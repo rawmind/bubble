@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -481,4 +482,55 @@ func TestRepoCommandsNameTheWorkspaceInTheirHints(t *testing.T) {
 	out, err = execRoot(t, []string{"repo", "rm", "docs", "--ws", "acme"})
 	require.NoError(t, err)
 	require.NotContains(t, out, "still lists")
+}
+
+func TestAddedReposMayNotHoldTheSettings(t *testing.T) {
+	home, starts := workspaceFixture(t, "main: ~/app\nrepos: [{path: ~/.config, name: conf}]\n")
+	makeGitRepo(t, filepath.Join(home, ".config"))
+
+	_, err := execRoot(t, []string{"shell", "--ws", "acme"})
+	require.ErrorContains(t, err, "holds bubble's own settings")
+
+	forgetWorkspaceFlag(rootCmd)
+	for _, mode := range []string{":ro", ":rw"} {
+		withFlag = nil
+		_, err = execRoot(t, []string{"shell", "--with", "~/.config=conf" + mode})
+		require.ErrorContains(t, err, "holds bubble's own settings")
+	}
+	require.Empty(t, *starts)
+}
+
+func TestExportNotesSayToAddTheWorkspace(t *testing.T) {
+	workspaceFixture(t, "main: ~/app\n")
+	note, info := "", ""
+	var fail error
+	stubVar(t, &exportChanges, func(_ string, _ config.Config, _ string, opts export.Options) error {
+		fmt.Fprintln(opts.NoteWriter, note)
+		fmt.Fprintln(opts.InfoWriter, info)
+		return fail
+	})
+	run := func() (string, error) {
+		var err error
+		out := stderrOf(t, func() { _, err = execRoot(t, []string{"export", "--ws", "acme"}) })
+		return out, err
+	}
+
+	out, err := run()
+	require.NoError(t, err)
+	require.NotContains(t, out, "add --ws acme")
+
+	note = "run `bubble run --sync`"
+	out, err = run()
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(out, "add --ws acme"))
+
+	fail = errors.New("then `bubble export`")
+	out, err = run()
+	require.ErrorContains(t, err, "add --ws acme")
+	require.NotContains(t, out, "add --ws acme", "the error already says it")
+
+	note, info, fail = "", "run `bubble export --apply`", nil
+	out, err = run()
+	require.NoError(t, err)
+	require.Contains(t, out, "add --ws acme")
 }

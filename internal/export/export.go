@@ -38,6 +38,14 @@ type Options struct {
 	Output      string
 	Repo        string
 	InfoWriter  io.Writer
+	NoteWriter  io.Writer
+}
+
+func (o Options) notes() io.Writer {
+	if o.NoteWriter == nil {
+		return os.Stderr
+	}
+	return o.NoteWriter
 }
 
 var runHostGitApply = func(projectDir string, patch []byte, args ...string) ([]byte, error) {
@@ -164,7 +172,7 @@ func runExport(cfg config.Config, targets []exportTarget, multi bool, opts Optio
 		results = append(results, r)
 	}
 	for _, r := range results {
-		r.printNotes(os.Stderr, multi)
+		r.printNotes(opts.notes(), multi)
 	}
 	if opts.DryRun {
 		printDryRun(infoW, results, multi)
@@ -174,7 +182,7 @@ func runExport(cfg config.Config, targets []exportTarget, multi bool, opts Optio
 		return applyExports(cfg, results, opts, infoW, multi)
 	}
 	for _, r := range results {
-		printUnrecoverable(os.Stderr, r, multi, false)
+		printUnrecoverable(opts.notes(), r, multi, false)
 	}
 	if len(results) == 1 {
 		if err := writeSingleExport(cfg, results[0], opts, infoW, multi); err != nil {
@@ -192,13 +200,13 @@ func runExport(cfg config.Config, targets []exportTarget, multi bool, opts Optio
 		} else {
 			noteOtherPatches(cfg, results[0].target.defaultPath, infoW)
 		}
-		rememberPatches(os.Stderr, results, multi)
+		rememberPatches(opts.notes(), results, multi)
 		return nil
 	}
 	if err := writeMultiExport(cfg, results, infoW); err != nil {
 		return err
 	}
-	rememberPatches(os.Stderr, results, multi)
+	rememberPatches(opts.notes(), results, multi)
 	return nil
 }
 

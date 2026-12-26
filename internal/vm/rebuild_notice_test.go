@@ -268,3 +268,12 @@ func TestEnsureRunningAndReady_ObserverPathKeepsGenericWording(t *testing.T) {
 
 	require.Equal(t, rebuildNoticeGeneric+"\n", capture.finish())
 }
+
+func TestImageNotice_FirstBuildIsNotCalledAnUpdate(t *testing.T) {
+	cfg := testConfig(t)
+	require.Equal(t, buildNoticeFirst, imageNotice(cfg, true))
+	require.Equal(t, buildNoticeFirst, imageNotice(cfg, false))
+
+	writeMarkerFor(t, cfg.ImageBuiltMarkerPath(), cfg)
+	require.Equal(t, rebuildNoticeGeneric, imageNotice(cfg, true))
+}

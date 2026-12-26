@@ -222,11 +222,7 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale, announc
 		}
 		if !current {
 			// The marker read MUST happen here, before buildImage overwrites it
-			prior, known := markerSelectionRefs(cfg)
-			if !announceSelection {
-				known = false
-			}
-			fmt.Fprintln(os.Stderr, rebuildNotice(prior, known, selectionRefs(cfg.Presets)))
+			fmt.Fprintln(os.Stderr, imageNotice(cfg, announceSelection))
 			if err := buildImage(name, cfg); err != nil {
 				return err
 			}

@@ -3,7 +3,6 @@ package export
 import (
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,7 +23,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts Options, infoW
 	for _, r := range results {
 		if len(r.patch) == 0 && !r.listingSaved {
 			if err := r.rec.SaveListing(r.newListing); err != nil {
-				WarnNoListing(os.Stderr, err)
+				WarnNoListing(opts.notes(), err)
 			}
 		}
 	}
@@ -55,7 +54,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts Options, infoW
 		refused := false
 		for _, r := range pending {
 			if len(r.unrecoverable) > 0 {
-				printUnrecoverable(os.Stderr, r, multi, true)
+				printUnrecoverable(opts.notes(), r, multi, true)
 				refused = true
 			}
 		}
@@ -81,7 +80,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts Options, infoW
 				return err
 			}
 			if len(r.unrecoverable) > 0 {
-				printUnrecoverable(os.Stderr, r, multi, true)
+				printUnrecoverable(opts.notes(), r, multi, true)
 				refusals = append(refusals, label+"the patch now deletes files that git cannot bring back on the host (see above); run `bubble export"+repoArg+" --apply --allow-delete` to apply anyway")
 				continue
 			}
@@ -95,7 +94,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts Options, infoW
 		}
 	}
 	if len(refusals) > 0 {
-		rememberPatches(os.Stderr, pending, multi)
+		rememberPatches(opts.notes(), pending, multi)
 		return fmt.Errorf("bubble: error: cannot apply cleanly — no host repo was changed. The patches are saved in %s:\n%s", cfg.OutputDir(), strings.Join(refusals, "\n"))
 	}
 	var applied []string
@@ -121,7 +120,7 @@ func applyExports(cfg config.Config, results []*builtExport, opts Options, infoW
 			for _, left := range pending[i+1:] {
 				rest = append(rest, left.target.name)
 			}
-			rememberPatches(os.Stderr, pending[i+1:], multi)
+			rememberPatches(opts.notes(), pending[i+1:], multi)
 			flag := repoFlag(r.target, multi)
 			return fmt.Errorf("bubble: error: applying the patch to %s failed part way: %s\n%s\nbubble: the patch is %s. Finish it by hand and run `bubble export%s --pending=applied`, or undo what it changed (`git apply -R` where it applies) and run `bubble export%s --pending=dropped`. Applied before it: %s; not applied: %s",
 				readout.Inline(r.target.hostDir), readout.Field(strings.TrimSpace(string(out))), r.hostStates(), readout.Inline(r.target.defaultPath), flag, flag, listOrNone(applied), listOrNone(rest))
