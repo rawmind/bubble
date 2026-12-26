@@ -129,10 +129,10 @@ func hintWorkspace() {
 		return
 	}
 	if here != there {
-		fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s, but the workspace file spells it %q, so `bubble shell -w %s` uses a different sandbox than this one; to use one sandbox, set main: to %q\n", w.Name, w.Main, w.Name, cwd)
+		fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s, but the workspace file spells it %q, so `bubble shell --ws %s` uses a different sandbox than this one; to use one sandbox, set main: to %q\n", w.Name, w.Main, w.Name, cwd)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s; use `bubble shell -w %s` to start with its repos and presets\n", names[0], names[0])
+	fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s; use `bubble shell --ws %s` to start with its repos and presets\n", names[0], names[0])
 }
 
 func completeWorkspaceNames(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

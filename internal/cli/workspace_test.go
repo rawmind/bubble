@@ -63,7 +63,7 @@ func stderrOf(t *testing.T, fn func()) string {
 func TestWorkspaceShellStartsTheMainRepoFromAnyFolder(t *testing.T) {
 	home, starts := workspaceFixture(t, "main: ~/app\npresets: [claude-code]\nrepos:\n  - path: ~/lib\n    writable: true\n")
 
-	_, err := execRoot(t, []string{"shell", "-w", "acme", "--with", "../docs", "--preset", "github-cli"})
+	_, err := execRoot(t, []string{"shell", "--ws", "acme", "--with", "../docs", "--preset", "github-cli"})
 	require.NoError(t, err)
 	require.Len(t, *starts, 1)
 	got := (*starts)[0]
@@ -84,7 +84,7 @@ func TestWorkspaceShellStartsTheMainRepoFromAnyFolder(t *testing.T) {
 func TestWorkspaceSharedIsRecordedForTheMainFolder(t *testing.T) {
 	home, starts := workspaceFixture(t, "main: ~/app\nshared: true\n")
 
-	_, err := execRoot(t, []string{"shell", "-w", "acme"})
+	_, err := execRoot(t, []string{"shell", "--ws", "acme"})
 	require.NoError(t, err)
 	require.Equal(t, "bubble-shared", (*starts)[0].vmName)
 
@@ -103,7 +103,7 @@ func TestWorkspacePresetsIgnoreTheCurrentFolder(t *testing.T) {
 	writePreset(t, filepath.Join(home, "elsewhere"), "my-agent.yaml", minimalPresetBody)
 	writePreset(t, filepath.Join(home, "app"), "my-agent.yaml", minimalPresetBody)
 
-	_, err := execRoot(t, []string{"shell", "-w", "acme"})
+	_, err := execRoot(t, []string{"shell", "--ws", "acme"})
 	require.ErrorContains(t, err, "unknown preset")
 	require.ErrorContains(t, err, "acme.yaml")
 	require.Empty(t, *starts)
@@ -112,7 +112,7 @@ func TestWorkspacePresetsIgnoreTheCurrentFolder(t *testing.T) {
 func TestWorkspaceRefusesAPresetGivenTwice(t *testing.T) {
 	_, starts := workspaceFixture(t, "main: ~/app\npresets: [claude-code]\n")
 
-	_, err := execRoot(t, []string{"shell", "-w", "acme", "--preset", "claude-code"})
+	_, err := execRoot(t, []string{"shell", "--ws", "acme", "--preset", "claude-code"})
 	require.ErrorContains(t, err, "already part of the workspace")
 	require.Empty(t, *starts)
 }
@@ -129,7 +129,7 @@ func TestWorkspaceNamesStoredReposItDoesNotList(t *testing.T) {
 	}}))
 
 	out := stderrOf(t, func() {
-		_, err = execRoot(t, []string{"shell", "-w", "acme"})
+		_, err = execRoot(t, []string{"shell", "--ws", "acme"})
 	})
 	require.NoError(t, err)
 	require.Contains(t, out, "bubble repo rm docs")
@@ -147,8 +147,8 @@ func TestShellHintsAtTheWorkspaceOfThisFolder(t *testing.T) {
 
 	require.NotContains(t, start("shell"), "main repo of workspace")
 	t.Chdir(filepath.Join(home, "app"))
-	require.Contains(t, start("shell"), "bubble shell -w acme")
-	require.NotContains(t, start("shell", "-w", "acme"), "main repo of workspace")
+	require.Contains(t, start("shell"), "bubble shell --ws acme")
+	require.NotContains(t, start("shell", "--ws", "acme"), "main repo of workspace")
 }
 
 func TestWorkspaceRunUsesTheMainRepo(t *testing.T) {
@@ -160,7 +160,7 @@ func TestWorkspaceRunUsesTheMainRepo(t *testing.T) {
 		return nil
 	}
 
-	_, err := execRoot(t, []string{"run", "-w", "acme", "--", "make", "-w"})
+	_, err := execRoot(t, []string{"run", "--ws", "acme", "--", "make", "-w"})
 	require.NoError(t, err)
 	want, err := naming.NameWithPostfix(filepath.Join(home, "app"))
 	require.NoError(t, err)
@@ -171,9 +171,9 @@ func TestWorkspaceRunUsesTheMainRepo(t *testing.T) {
 func TestWorkspaceAsAndItsOverride(t *testing.T) {
 	_, starts := workspaceFixture(t, "main: ~/app\nas: api\n")
 
-	_, err := execRoot(t, []string{"shell", "-w", "acme"})
+	_, err := execRoot(t, []string{"shell", "--ws", "acme"})
 	require.NoError(t, err)
-	_, err = execRoot(t, []string{"shell", "-w", "acme", "--as", "web"})
+	_, err = execRoot(t, []string{"shell", "--ws", "acme", "--as", "web"})
 	require.NoError(t, err)
 	require.Equal(t, "api", (*starts)[0].cfg.MainRepo)
 	require.Equal(t, "web", (*starts)[1].cfg.MainRepo)
@@ -186,7 +186,7 @@ func TestWorkspaceFlagsStartAtTheCurrentFolder(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(odd, "Dockerfile.dev"), []byte("FROM scratch\n"), 0o600))
 	t.Chdir(odd)
 
-	_, err := execRoot(t, []string{"shell", "-w", "acme", "-f", "Dockerfile.dev", "--with", "../docs"})
+	_, err := execRoot(t, []string{"shell", "--ws", "acme", "-f", "Dockerfile.dev", "--with", "../docs"})
 	require.NoError(t, err)
 	got := (*starts)[0].cfg
 	require.Equal(t, filepath.Join(odd, "Dockerfile.dev"), got.DockerfilePath)
@@ -202,7 +202,7 @@ func TestWorkspaceSetsAStoredWritableRepoBackToReadOnly(t *testing.T) {
 	lib := config.Repo{Name: "lib", Path: filepath.Join(home, "lib"), Writable: true}
 	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{lib}}))
 
-	_, err = execRoot(t, []string{"shell", "-w", "acme"})
+	_, err = execRoot(t, []string{"shell", "--ws", "acme"})
 	require.NoError(t, err)
 	lib.Writable = false
 	require.Equal(t, []config.RepoAdd{{Repo: lib, SetMode: true}}, (*starts)[0].cfg.RepoAdds)
@@ -211,7 +211,7 @@ func TestWorkspaceSetsAStoredWritableRepoBackToReadOnly(t *testing.T) {
 func TestWorkspaceRefusesARepoInTheFileAndInWith(t *testing.T) {
 	_, starts := workspaceFixture(t, "main: ~/app\nrepos: [{path: ~/lib}]\n")
 
-	_, err := execRoot(t, []string{"shell", "-w", "acme", "--with", "../lib:rw"})
+	_, err := execRoot(t, []string{"shell", "--ws", "acme", "--with", "../lib:rw"})
 	require.ErrorContains(t, err, "--with ../lib:rw: this repo is already in workspace acme")
 	require.Empty(t, *starts)
 }

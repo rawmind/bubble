@@ -8,7 +8,7 @@ All notable changes to bubble are documented here. The format follows
 
 ### Added
 
-- Named workspaces: `bubble shell -w <name>` and `bubble run -w <name>` start the main repo,
+- Named workspaces: `bubble shell --ws <name>` and `bubble run --ws <name>` start the main repo,
   other repos and presets listed in `~/.config/bubble/workspaces/<name>.yaml`, from any folder.
 
 ## [0.4.0] - 2026-12-26

@@ -31,8 +31,8 @@ var networkFlag string
 var presetFlag []string
 
 func init() {
-	shellCmd.Flags().StringVarP(&workspaceFlag, "workspace", "w", "", workspaceFlagUsage)
-	_ = shellCmd.RegisterFlagCompletionFunc("workspace", completeWorkspaceNames)
+	shellCmd.Flags().StringVar(&workspaceFlag, "ws", "", workspaceFlagUsage)
+	_ = shellCmd.RegisterFlagCompletionFunc("ws", completeWorkspaceNames)
 	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	shellCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset by name (current folder, then ~/.config/bubble/presets/, then built-ins) or by path (repeatable; order is install order)")
 	_ = shellCmd.RegisterFlagCompletionFunc("preset", completePresetNames)
@@ -55,7 +55,7 @@ The sandbox is named deterministically from the current directory's
 absolute path, so re-running "bubble shell" from the same project resumes
 the same sandbox.
 
-With -w <name> it starts a named workspace instead, from any folder. The file
+With --ws <name> it starts a named workspace instead, from any folder. The file
 ~/.config/bubble/workspaces/<name>.yaml gives its main repo, other repos and presets:
 
   main: ~/work/app

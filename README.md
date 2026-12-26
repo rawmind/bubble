@@ -181,7 +181,7 @@ path, so re-running `bubble shell` from the same project resumes the same sandbo
 ```
 bubble shell                       # per-project sandbox, no agent tooling (default)
 bubble shell --preset claude-code  # install a tool preset into the sandbox image
-bubble shell -w acme               # start a named workspace, from any folder
+bubble shell --ws acme             # start a named workspace, from any folder
 bubble shell --shared              # run inside the single global shared VM
 bubble shell --network mynet       # attach the container to a specific CNI network
 bubble shell -f ./Dockerfile.dev   # build the sandbox image from a custom Dockerfile
@@ -556,8 +556,8 @@ repos:
 ```
 
 ```
-bubble shell -w acme
-bubble run -w acme -- make test
+bubble shell --ws acme
+bubble run --ws acme -- make test
 ```
 
 - This is the sandbox that `bubble shell` in the `main` folder uses. Write `main` as you
@@ -571,7 +571,7 @@ bubble run -w acme -- make test
   folder you are in.
 - Taking a repo out of the file does not remove it from the sandbox, because its copy may
   hold work. bubble prints the `bubble repo rm` command to run.
-- Only `shell` and `run` take `-w`. Run the other commands, such as `bubble export`, in the
+- Only `shell` and `run` take `--ws`. Run the other commands, such as `bubble export`, in the
   `main` folder.
 - bubble never reads a workspace file from a project, so an exported patch cannot add a
   repo or a preset to your next sandbox.
