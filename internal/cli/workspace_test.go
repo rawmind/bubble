@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -481,4 +482,99 @@ func TestRepoCommandsNameTheWorkspaceInTheirHints(t *testing.T) {
 	out, err = execRoot(t, []string{"repo", "rm", "docs", "--ws", "acme"})
 	require.NoError(t, err)
 	require.NotContains(t, out, "still lists")
+}
+
+func TestAddedReposMayNotHoldTheSettings(t *testing.T) {
+	home, starts := workspaceFixture(t, "main: ~/app\nrepos: [{path: ~/.config, name: conf}]\n")
+	makeGitRepo(t, filepath.Join(home, ".config"))
+
+	_, err := execRoot(t, []string{"shell", "--ws", "acme"})
+	require.ErrorContains(t, err, "holds bubble's own settings")
+
+	forgetWorkspaceFlag(rootCmd)
+	for _, mode := range []string{":ro", ":rw"} {
+		withFlag = nil
+		_, err = execRoot(t, []string{"shell", "--with", "~/.config=conf" + mode})
+		require.ErrorContains(t, err, "holds bubble's own settings")
+	}
+	require.Empty(t, *starts)
+}
+
+func TestExportNotesSayToAddTheWorkspace(t *testing.T) {
+	workspaceFixture(t, "main: ~/app\n")
+	note, info := "", ""
+	var fail error
+	stubVar(t, &exportChanges, func(_ string, _ config.Config, _ string, opts export.Options) error {
+		fmt.Fprintln(opts.NoteWriter, note)
+		fmt.Fprintln(opts.InfoWriter, info)
+		return fail
+	})
+	run := func() (string, error) {
+		var err error
+		out := stderrOf(t, func() { _, err = execRoot(t, []string{"export", "--ws", "acme"}) })
+		return out, err
+	}
+
+	out, err := run()
+	require.NoError(t, err)
+	require.NotContains(t, out, "add --ws acme")
+
+	note = "run `bubble run --sync`"
+	out, err = run()
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(out, "add --ws acme"))
+
+	fail = errors.New("then `bubble export`")
+	out, err = run()
+	require.ErrorContains(t, err, "add --ws acme")
+	require.NotContains(t, out, "add --ws acme", "the error already says it")
+
+	note, info, fail = "", "run `bubble export --apply`", nil
+	out, err = run()
+	require.NoError(t, err)
+	require.Contains(t, out, "add --ws acme")
+}
+
+func TestAStoredRepoWithTheSettingsCannotBeAppliedButCanBeRemoved(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	t.Cleanup(func() { exportApply, exportRepo, exportStdout = false, "", false })
+	conf := makeGitRepo(t, filepath.Join(home, ".config"))
+	name, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{
+		{Name: "conf", Path: conf, Writable: true},
+		{Name: "lib", Path: filepath.Join(home, "lib"), Writable: true},
+	}}))
+	var exported []export.Options
+	stubVar(t, &exportChanges, func(_ string, _ config.Config, _ string, opts export.Options) error {
+		exported = append(exported, opts)
+		return nil
+	})
+	removed := ""
+	stubVar(t, &sandboxVMExists, func(string) (bool, error) { return false, nil })
+	stubVar(t, &removeRepo, func(_ string, _ config.Config, repo string, _, _ bool) error {
+		removed = repo
+		return nil
+	})
+
+	_, err = execRoot(t, []string{"shell", "--ws", "acme"})
+	require.ErrorContains(t, err, "bubble repo rm conf")
+	for _, args := range [][]string{{"--apply"}, {"--apply", "--repo", "conf"}} {
+		_, err = execRoot(t, append([]string{"export", "--ws", "acme"}, args...))
+		require.ErrorContains(t, err, "nothing was applied")
+	}
+	require.Empty(t, exported)
+
+	_, err = execRoot(t, []string{"export", "--ws", "acme", "--apply", "--repo", "lib"})
+	require.NoError(t, err)
+	exportApply = false
+	_, err = execRoot(t, []string{"export", "--ws", "acme", "--repo", "conf"})
+	require.NoError(t, err)
+	require.Len(t, exported, 2)
+
+	_, err = execRoot(t, []string{"repo", "rm", "conf", "--ws", "acme"})
+	require.NoError(t, err)
+	require.Equal(t, "conf", removed)
 }

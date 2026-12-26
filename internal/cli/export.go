@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -11,6 +12,7 @@ import (
 	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
+	"bubble/internal/workspace"
 )
 
 var exportChanges = vm.ExportChanges
@@ -142,12 +144,18 @@ exists yet, run "bubble shell" first.`,
 			return fmt.Errorf("bubble: error: --repo %s: this project has no repo list yet; run `bubble shell` first", exportRepo)
 		}
 
+		if exportApply {
+			if err := checkApplyOutsideSettings(cfg.AddedRepos, exportRepo); err != nil {
+				return err
+			}
+		}
+
 		vmName := name
 		if hasBinding && binding.Mode == config.BindingModeShared {
 			vmName = vm.SharedVMName
 		}
 
-		return exportChanges(vmName, cfg, cwd, export.Options{
+		opts := export.Options{
 			Apply:       exportApply,
 			DryRun:      exportDryRun,
 			Merge:       exportMerge,
@@ -156,8 +164,32 @@ exists yet, run "bubble shell" first.`,
 			Pending:     exportPending,
 			Output:      output,
 			Repo:        exportRepo,
-		})
+		}
+		if !cmd.Flags().Changed("ws") {
+			return exportChanges(vmName, cfg, cwd, opts)
+		}
+
+		var advised bool
+		opts.InfoWriter = adviceWatcher{out: os.Stdout, seen: &advised}
+		opts.NoteWriter = adviceWatcher{out: os.Stderr, seen: &advised}
+		err = exportChanges(vmName, cfg, cwd, opts)
+		if advised && !hasAdvice(err) {
+			fmt.Fprintln(os.Stderr, workspaceAdvice(cmd))
+		}
+		return err
 	},
+}
+
+func checkApplyOutsideSettings(added []config.Repo, only string) error {
+	for _, repo := range added {
+		if !repo.Writable || (only != "" && repo.Name != only) {
+			continue
+		}
+		if err := workspace.CheckOutsideSettings(repo.Path); err != nil {
+			return fmt.Errorf("bubble: error: nothing was applied, because repo %s may not change bubble's settings: %w. To keep its changes, write the patch with `bubble export --repo %s` and review it; then remove the repo with `bubble repo rm --force %s`", repo.Name, err, repo.Name, repo.Name)
+		}
+	}
+	return nil
 }
 
 func init() {

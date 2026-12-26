@@ -293,21 +293,38 @@ func (w Workspace) checkMain() error {
 	if within(home, w.Main) {
 		return fmt.Errorf("main: %q is your home folder or a folder around it, not a project", w.Main)
 	}
-	base, err := config.BaseDir()
-	if err != nil {
-		return err
-	}
-	if within(base, w.Main) || within(w.Main, base) {
-		return fmt.Errorf("main: %q holds bubble's own settings, or is inside them (%q); an exported patch could change your workspaces and presets", w.Main, base)
+	if err := CheckOutsideSettings(w.Main); err != nil {
+		return fmt.Errorf("main: %w", err)
 	}
 	return nil
 }
 
-func within(inner, outer string) bool {
-	if resolved, err := filepath.EvalSymlinks(inner); err == nil {
-		inner = resolved
+func CheckOutsideSettings(folder string) error {
+	base, err := config.BaseDir()
+	if err != nil {
+		return err
 	}
-	for dir := inner; ; dir = filepath.Dir(dir) {
+	for _, settings := range []string{base, filepath.Join(base, "workspaces"), filepath.Join(base, "presets"), filepath.Join(base, "sandboxes")} {
+		if within(settings, folder) || within(folder, settings) {
+			return fmt.Errorf("%q holds bubble's own settings, or is inside them (%q); the sandbox could read them, and an exported patch could change your workspaces and presets", folder, settings)
+		}
+	}
+	return nil
+}
+
+func resolveExisting(folder string) string {
+	if resolved, err := filepath.EvalSymlinks(folder); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(folder)
+	if parent == folder {
+		return folder
+	}
+	return filepath.Join(resolveExisting(parent), filepath.Base(folder))
+}
+
+func within(inner, outer string) bool {
+	for dir := resolveExisting(inner); ; dir = filepath.Dir(dir) {
 		if sameFolder(dir, outer) {
 			return true
 		}

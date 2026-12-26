@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"bubble/internal/config"
+	"bubble/internal/workspace"
 )
 
 var withFlag []string
@@ -91,6 +92,9 @@ func checkRepoRoot(path, home string) error {
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("%s is not a folder", path)
+	}
+	if err := workspace.CheckOutsideSettings(path); err != nil {
+		return err
 	}
 	gitInfo, err := os.Lstat(filepath.Join(path, ".git"))
 	if err != nil {

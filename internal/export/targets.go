@@ -88,7 +88,7 @@ func Changes(ws Workspace, cfg config.Config, projectDir string, opts Options) e
 		infoW = os.Stdout
 	}
 	if opts.Output == "-" {
-		infoW = os.Stderr
+		infoW = opts.notes()
 	}
 
 	targets, multi, err := exportTargets(cfg, projectDir, opts.Repo)

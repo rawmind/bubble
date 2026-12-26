@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -60,6 +61,7 @@ func presetFlagArgs(refs []string) string {
 	return strings.Join(args, " ")
 }
 
+const buildNoticeFirst = "bubble: building the sandbox image (this can take a few minutes; no output appears until it finishes)..."
 const rebuildNoticeGeneric = "bubble: rebuilding sandbox image after an update (this can take a few minutes; no output appears until it finishes)..."
 const rebuildNoticeDropAll = "bubble: warning: this rebuild REMOVES all tool presets from the sandbox — the current image was built with %s and this launch named no --preset.\n" +
 	"bubble: the new image installs no agent tooling and mounts no credential paths. Your credentials are not deleted — they stay in the VM and return as soon as you select the preset again.\n" +
@@ -67,6 +69,14 @@ const rebuildNoticeDropAll = "bubble: warning: this rebuild REMOVES all tool pre
 	"bubble: rebuilding sandbox image without any preset (this can take a few minutes; no output appears until it finishes)..."
 const rebuildNoticeChanged = "bubble: rebuilding sandbox image — preset selection changed from %s to %s (this can take a few minutes; no output appears until it finishes)..."
 const rebuildNoticeDropSome = "bubble: warning: this rebuild drops from the sandbox: %s — re-run with %s added to keep them.\n"
+
+func imageNotice(cfg config.Config, announceSelection bool) string {
+	if _, err := os.Stat(cfg.ImageBuiltMarkerPath()); errors.Is(err, os.ErrNotExist) {
+		return buildNoticeFirst
+	}
+	prior, known := markerSelectionRefs(cfg)
+	return rebuildNotice(prior, known && announceSelection, selectionRefs(cfg.Presets))
+}
 
 func rebuildNotice(prior []string, priorKnown bool, next []string) string {
 	switch {

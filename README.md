@@ -517,7 +517,8 @@ In the sandbox this gives `~/bubble/app` (writable, where the shell starts),
   repo. Names are compared without regard to case, and `libs` cannot be used together
   with `libs/c`.
 - Only the top folder of a git repo can be added. Worktrees and submodules are refused,
-  because their `.git` points to a folder that is not copied. The path cannot contain `:`,
+  because their `.git` points to a folder that is not copied. So is a repo that holds
+  bubble's settings (`~/.config/bubble`), such as a git repo in `~/.config`. The path cannot contain `:`,
   `=` or control characters, or end in a space. Two paths count as the same folder when
   macOS says they are, whatever their spelling or case.
 - The list is kept on the host and used again at every start, so `--with` is needed once.
