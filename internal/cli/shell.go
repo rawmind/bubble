@@ -31,6 +31,8 @@ var networkFlag string
 var presetFlag []string
 
 func init() {
+	shellCmd.Flags().StringVarP(&workspaceFlag, "workspace", "w", "", workspaceFlagUsage)
+	_ = shellCmd.RegisterFlagCompletionFunc("workspace", completeWorkspaceNames)
 	shellCmd.Flags().StringVarP(&dockerfileFlag, "file", "f", "", "build the sandbox image from this Dockerfile instead of the embedded default")
 	shellCmd.Flags().StringArrayVar(&presetFlag, "preset", nil, "select a tool preset by name (current folder, then ~/.config/bubble/presets/, then built-ins) or by path (repeatable; order is install order)")
 	_ = shellCmd.RegisterFlagCompletionFunc("preset", completePresetNames)
@@ -51,8 +53,21 @@ The --shared flag selects the shared VM.
 
 The sandbox is named deterministically from the current directory's
 absolute path, so re-running "bubble shell" from the same project resumes
-the same sandbox.`,
+the same sandbox.
+
+With -w <name> it starts a named workspace instead, from any folder. The file
+~/.config/bubble/workspaces/<name>.yaml gives its main repo, other repos and presets:
+
+  main: ~/work/app
+  presets: [claude-code]
+  repos:
+    - path: ~/work/lib
+      writable: true
+
+Relative paths in --with, --preset and -f still start at the current folder.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		hintWorkspace()
+
 		target, err := prepareSandbox()
 		if err != nil {
 			return err
@@ -60,7 +75,7 @@ the same sandbox.`,
 
 		warnLegacyMount(target.vmName, target.cfg)
 
-		early, err := bindSharedBeforeSession(target.cfg)
+		early, err := bindSharedBeforeSession(target)
 		if err != nil {
 			return err
 		}
@@ -71,7 +86,7 @@ the same sandbox.`,
 		if err := enterVMShell(target.vmName, target.cfg, target.cwd, networkFlag); err != nil {
 			return err
 		}
-		return recordSharedBinding(target.cfg)
+		return recordSharedBinding(target)
 	},
 }
 
@@ -79,6 +94,7 @@ type sandboxTarget struct {
 	vmName string
 	cfg    config.Config
 	cwd    string
+	shared bool
 }
 
 func prepareSandbox() (sandboxTarget, error) {
@@ -91,7 +107,12 @@ func prepareSandbox() (sandboxTarget, error) {
 		return sandboxTarget{}, fmt.Errorf("bubble: error: could not determine current directory: %w", err)
 	}
 
-	name, err := naming.NameWithPostfix(cwd)
+	req, err := newSandboxRequest(cwd)
+	if err != nil {
+		return sandboxTarget{}, err
+	}
+
+	name, err := naming.NameWithPostfix(req.projectDir)
 	if err != nil {
 		return sandboxTarget{}, err
 	}
@@ -107,7 +128,7 @@ func prepareSandbox() (sandboxTarget, error) {
 	}
 
 	vmName := name
-	if sharedFlag {
+	if req.shared {
 		vmName = vm.SharedVMName
 		if !hasBinding || binding.Mode == config.BindingModePerProject {
 			exists, existsErr := perProjectVMExists(name)
@@ -145,15 +166,16 @@ func prepareSandbox() (sandboxTarget, error) {
 		cfg.DockerfilePath = resolved
 	}
 
-	presets, err := resolvePresets(cwd, presetFlag)
+	presets, err := req.presets()
 	if err != nil {
-		return sandboxTarget{}, err
+		return sandboxTarget{}, req.explain(err)
 	}
 	cfg.Presets = presets
 
-	if err := loadRepos(&cfg, cwd, withFlag, asFlag); err != nil {
-		return sandboxTarget{}, err
+	if err := loadRepos(&cfg, req.projectDir, req.withs, req.as); err != nil {
+		return sandboxTarget{}, req.explain(err)
 	}
+	req.noteUnlistedRepos(cfg)
 
 	if err := logging.AttachFile(cfg.LogFilePath()); err != nil {
 		slog.Warn("could not open log file", "path", cfg.LogFilePath(), "err", err)
@@ -163,23 +185,23 @@ func prepareSandbox() (sandboxTarget, error) {
 		return sandboxTarget{}, err
 	}
 
-	return sandboxTarget{vmName: vmName, cfg: cfg, cwd: cwd}, nil
+	return sandboxTarget{vmName: vmName, cfg: cfg, cwd: req.projectDir, shared: req.shared}, nil
 }
 
-func bindSharedBeforeSession(cfg config.Config) (bool, error) {
-	if !sharedFlag {
+func bindSharedBeforeSession(target sandboxTarget) (bool, error) {
+	if !target.shared {
 		return false, nil
 	}
-	exists, err := perProjectVMExists(cfg.Name)
+	exists, err := perProjectVMExists(target.cfg.Name)
 	if err != nil || exists {
 		return false, nil
 	}
-	return true, recordSharedBinding(cfg)
+	return true, recordSharedBinding(target)
 }
 
-func recordSharedBinding(cfg config.Config) error {
-	if !sharedFlag {
+func recordSharedBinding(target sandboxTarget) error {
+	if !target.shared {
 		return nil
 	}
-	return config.WriteBinding(cfg, config.Binding{VM: vm.SharedVMName, Mode: config.BindingModeShared})
+	return config.WriteBinding(target.cfg, config.Binding{VM: vm.SharedVMName, Mode: config.BindingModeShared})
 }

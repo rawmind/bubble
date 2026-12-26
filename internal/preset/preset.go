@@ -422,6 +422,31 @@ func Resolve(cwd string, args []string) ([]Preset, error) {
 	return presets, nil
 }
 
+func ResolveOutsideProject(args []string) ([]Preset, error) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+	user := UserPresetDir()
+	if user == "" {
+		return nil, errors.New("bubble: error: could not resolve the folder of your presets")
+	}
+	return Resolve(user, args)
+}
+
+func Combine(first, second []Preset) ([]Preset, error) {
+	combined := slices.Clone(first)
+	for _, p := range second {
+		if slices.ContainsFunc(first, func(q Preset) bool { return q.Name == p.Name }) {
+			return nil, fmt.Errorf("bubble: error: preset %q is already part of the workspace; leave out --preset %s", p.Name, p.Name)
+		}
+		combined = append(combined, p)
+	}
+	if err := CheckMountPathConflicts(combined); err != nil {
+		return nil, err
+	}
+	return combined, nil
+}
+
 func MarkerLineBreaker(s string) string {
 	switch {
 	case strings.Contains(s, "\n"):
@@ -461,7 +486,11 @@ func loadBuiltinForArg(cwd, name string) (Preset, error) {
 	if !slices.Contains(BuiltinNames(), name) {
 		where := "the current folder"
 		if dir := UserPresetDir(); dir != "" {
-			where += " or " + strconv.Quote(dir)
+			if cwd == dir {
+				where = strconv.Quote(dir)
+			} else {
+				where += " or " + strconv.Quote(dir)
+			}
 		}
 		err := fmt.Errorf("bubble: error: unknown preset %q: no preset file of that name in %s, and no built-in (built-ins: %s)", name, where, strings.Join(BuiltinNames(), ", "))
 		if _, statErr := os.Stat(filepath.Join(cwd, name)); statErr == nil {
