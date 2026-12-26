@@ -12,6 +12,11 @@ All notable changes to bubble are documented here. The format follows
   other repos and presets listed in `~/.config/bubble/workspaces/<name>.yaml`, from any folder. `export`, `status`, `reset`,
   `repo`, `compose` and `destroy` take `--ws <name>` too, and `status` and `ls` show the name.
 
+### Changed
+
+- A repo that holds bubble's settings, or is inside them, can no longer be added with `--with`:
+  the sandbox could read them, and an exported patch could change your workspaces and presets.
+
 ## [0.4.0] - 2026-12-26
 
 **Sandboxes set up by bubble 0.3.x or older cannot be exported by this version.** Before you

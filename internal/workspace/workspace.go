@@ -293,12 +293,21 @@ func (w Workspace) checkMain() error {
 	if within(home, w.Main) {
 		return fmt.Errorf("main: %q is your home folder or a folder around it, not a project", w.Main)
 	}
+	if err := CheckOutsideSettings(w.Main); err != nil {
+		return fmt.Errorf("main: %w", err)
+	}
+	return nil
+}
+
+func CheckOutsideSettings(folder string) error {
 	base, err := config.BaseDir()
 	if err != nil {
 		return err
 	}
-	if within(base, w.Main) || within(w.Main, base) {
-		return fmt.Errorf("main: %q holds bubble's own settings, or is inside them (%q); an exported patch could change your workspaces and presets", w.Main, base)
+	for _, settings := range []string{base, filepath.Join(base, "workspaces"), filepath.Join(base, "presets"), filepath.Join(base, "sandboxes")} {
+		if within(settings, folder) || within(folder, settings) {
+			return fmt.Errorf("%q holds bubble's own settings, or is inside them (%q); the sandbox could read them, and an exported patch could change your workspaces and presets", folder, settings)
+		}
 	}
 	return nil
 }

@@ -127,3 +127,13 @@ func TestNamesBySandbox(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{app: "acme", gone: "gone"}, NamesBySandbox())
 }
+
+func TestCheckOutsideSettingsFollowsLinks(t *testing.T) {
+	home := setup(t)
+	dotfiles := filepath.Join(home, "dotfiles")
+	require.NoError(t, os.MkdirAll(filepath.Join(dotfiles, "presets"), 0o755))
+	require.NoError(t, CheckOutsideSettings(dotfiles))
+	require.NoError(t, os.Symlink(filepath.Join(dotfiles, "presets"), filepath.Join(home, ".config", "bubble", "presets")))
+	require.ErrorContains(t, CheckOutsideSettings(dotfiles), "holds bubble's own settings")
+	require.NoError(t, CheckOutsideSettings(filepath.Join(home, "app")))
+}
