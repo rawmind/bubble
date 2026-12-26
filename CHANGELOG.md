@@ -6,6 +6,11 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A copy that goes on in the VM after bubble was killed can no longer delete or overwrite work of
+  the next session. Before bubble copies a repo in, it stops an earlier copy into the same folder.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

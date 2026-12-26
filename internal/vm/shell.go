@@ -358,6 +358,9 @@ func syncDir(lock workspaceLock, vmName string, cfg config.Config, source, dest,
 	push := func() ([]string, error) {
 		args := append(append([]string{}, rsyncArgs[:len(rsyncArgs)-2]...), copyrecord.PushFlags()...)
 		args = append(args, rsyncArgs[len(rsyncArgs)-2:]...)
+		if err := stopLeftoverCopy(vmName, dest); err != nil {
+			return nil, err
+		}
 		out, err := runRsyncPush(args...)
 		sent, err := copyrecord.PushResult(out, err)
 		if err != nil {
