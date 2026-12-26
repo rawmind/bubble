@@ -6,6 +6,8 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 **Sandboxes set up by bubble 0.3.x or older cannot be exported by this version.** Before you
 update, run `bubble export` with the old bubble in every project whose sandbox holds work, and
 apply or keep the patch. After updating, run `bubble reset` in each project (or
@@ -278,7 +280,8 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/rawmind/bubble/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/rawmind/bubble/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/rawmind/bubble/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rawmind/bubble/releases/tag/v0.2.0
