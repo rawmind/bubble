@@ -137,3 +137,13 @@ func TestCheckOutsideSettingsFollowsLinks(t *testing.T) {
 	require.ErrorContains(t, CheckOutsideSettings(dotfiles), "holds bubble's own settings")
 	require.NoError(t, CheckOutsideSettings(filepath.Join(home, "app")))
 }
+
+func TestCheckOutsideSettingsFollowsLinksBeforeTheFirstRun(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("HOME", home)
+	dotfiles := filepath.Join(home, "dotfiles")
+	require.NoError(t, os.MkdirAll(filepath.Join(dotfiles, "config"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(dotfiles, "config"), filepath.Join(home, ".config")))
+	require.ErrorContains(t, CheckOutsideSettings(dotfiles), "holds bubble's own settings")
+}

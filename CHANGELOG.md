@@ -9,13 +9,20 @@ All notable changes to bubble are documented here. The format follows
 ### Added
 
 - Named workspaces: `bubble shell --ws <name>` and `bubble run --ws <name>` start the main repo,
-  other repos and presets listed in `~/.config/bubble/workspaces/<name>.yaml`, from any folder. `export`, `status`, `reset`,
-  `repo`, `compose` and `destroy` take `--ws <name>` too, and `status` and `ls` show the name.
+  other repos and presets listed in `~/.config/bubble/workspaces/<name>.yaml`, from any
+  folder. `export`, `status`, `reset`, `repo`, `compose` and `destroy` take `--ws <name>` too,
+  and `status` and `ls` show the name.
 
 ### Changed
 
-- A repo that holds bubble's settings, or is inside them, can no longer be added with `--with`:
-  the sandbox could read them, and an exported patch could change your workspaces and presets.
+- A repo that holds bubble's settings, or is inside them, can no longer be added, with `--with`
+  or in a workspace file: the sandbox could read them, and an exported patch could change your
+  workspaces and presets. If a sandbox already has such a repo, it does not start and
+  `bubble export --apply` refuses, until you remove the repo with `bubble repo rm <name>`.
+
+### Fixed
+
+- A new sandbox no longer says that it is rebuilding its image after an update.
 
 ## [0.4.0] - 2026-12-26
 

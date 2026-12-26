@@ -312,11 +312,19 @@ func CheckOutsideSettings(folder string) error {
 	return nil
 }
 
-func within(inner, outer string) bool {
-	if resolved, err := filepath.EvalSymlinks(inner); err == nil {
-		inner = resolved
+func resolveExisting(folder string) string {
+	if resolved, err := filepath.EvalSymlinks(folder); err == nil {
+		return resolved
 	}
-	for dir := inner; ; dir = filepath.Dir(dir) {
+	parent := filepath.Dir(folder)
+	if parent == folder {
+		return folder
+	}
+	return filepath.Join(resolveExisting(parent), filepath.Base(folder))
+}
+
+func within(inner, outer string) bool {
+	for dir := resolveExisting(inner); ; dir = filepath.Dir(dir) {
 		if sameFolder(dir, outer) {
 			return true
 		}
