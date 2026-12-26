@@ -14,6 +14,7 @@ import (
 	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
+	"bubble/internal/workspace"
 )
 
 var destroyVM = vm.DestroyVM
@@ -38,7 +39,7 @@ var destroyCmd = &cobra.Command{
 			return err
 		}
 
-		cwd, err := projectFolder(cmd)
+		cwd, err := destroyFolder(cmd)
 		if err != nil {
 			return err
 		}
@@ -82,6 +83,13 @@ var destroyCmd = &cobra.Command{
 
 		return destroyVM(name)
 	},
+}
+
+func destroyFolder(cmd *cobra.Command) (string, error) {
+	if cmd.Flags().Changed("ws") {
+		return workspace.MainFolder(workspaceFlag)
+	}
+	return projectFolder(cmd)
 }
 
 func runSharedDestroy(cmd *cobra.Command) error {

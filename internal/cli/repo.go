@@ -2,7 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -10,6 +12,7 @@ import (
 	"bubble/internal/logging"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
+	"bubble/internal/workspace"
 )
 
 var removeRepo = vm.RemoveRepo
@@ -76,7 +79,7 @@ var repoLsCmd = &cobra.Command{
 		}
 		out := cmd.OutOrStdout()
 		if !has {
-			fmt.Fprintln(cmd.ErrOrStderr(), "bubble: this project has no sandbox workspace yet; run `bubble shell` to create one")
+			fmt.Fprintln(cmd.ErrOrStderr(), "bubble: this project has no sandbox workspace yet; run `bubble shell"+workspaceArg(cmd)+"` to create one")
 			return nil
 		}
 		fmt.Fprintf(out, "~/bubble/%s\tmain, writable\t%s\n", repos.Main, sanitizeInline(target.cwd))
@@ -129,8 +132,26 @@ A writable repo whose copy has changes that are not on the host is kept, unless
 			return err
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "bubble: removed repo %s from this workspace\n", args[0])
+		if cmd.Flags().Changed("ws") {
+			noteRepoStillListed(cmd.ErrOrStderr(), repos.Added, args[0])
+		}
 		return nil
 	},
+}
+
+func noteRepoStillListed(out io.Writer, added []config.Repo, name string) {
+	w, err := workspace.Load(workspaceFlag)
+	if err != nil {
+		return
+	}
+	for _, repo := range added {
+		if repo.Name != name {
+			continue
+		}
+		if slices.ContainsFunc(w.Repos, func(r workspace.Repo) bool { return samePath(r.Path, repo.Path) }) {
+			fmt.Fprintf(out, "bubble: note: workspace %s still lists this repo, so the next start with --ws %s copies it in again; to stop that, take it out of %q\n", w.Name, w.Name, w.File)
+		}
+	}
 }
 
 func init() {

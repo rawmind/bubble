@@ -352,7 +352,7 @@ func preflightSharedNameCollision(vmName string, cfg config.Config, doc composeD
 		if holder != "" {
 			who = fmt.Sprintf("compose stack %q of another project", holder)
 		}
-		return fmt.Errorf("bubble: error: container_name %q is already used in the shared VM by %s. Every project in the shared VM shares one set of container names, so remove or rename container_name in this compose file, or run `bubble compose down` in the other project first", row.Names, who)
+		return fmt.Errorf("bubble: error: container_name %q is already used in the shared VM by %s. Every project in the shared VM shares one set of container names, so remove or rename container_name in this compose file, or take down the other project's stack first, from that project's folder", row.Names, who)
 	}
 	return nil
 }
