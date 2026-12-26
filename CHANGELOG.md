@@ -6,6 +6,8 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
 ### Fixed
 
 - A copy that goes on in the VM after bubble was killed can no longer delete or overwrite work of
@@ -305,7 +307,8 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/rawmind/bubble/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/rawmind/bubble/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/rawmind/bubble/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/rawmind/bubble/compare/v0.3.0...v0.3.1
