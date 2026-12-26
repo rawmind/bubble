@@ -110,6 +110,11 @@ func Load(name string) (Workspace, error) {
 	return w, nil
 }
 
+func MainFolder(name string) (string, error) {
+	w, err := read(name)
+	return w.Main, err
+}
+
 func FindByMain(dir string) ([]string, error) {
 	found, err := findByMain(dir)
 	if err != nil {

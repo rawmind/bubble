@@ -368,3 +368,47 @@ func TestWorkspaceErrorsKeepTheirType(t *testing.T) {
 	require.ErrorIs(t, err, cause)
 	require.ErrorContains(t, err, "add --ws acme")
 }
+
+func TestDestroyWorksWithoutTheMainFolder(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	want, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(filepath.Join(home, "app")))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "bubble", "workspaces", "twin.yaml"), []byte("main: ~/app\n"), 0o600))
+	destroySharedFlag = false
+	destroyCmd.Flags().Lookup("shared").Changed = false
+	var destroyed string
+	stubVar(t, &destroyVM, func(name string) error {
+		destroyed = name
+		return nil
+	})
+
+	_, err = execRoot(t, []string{"destroy", "--ws", "acme"})
+	require.NoError(t, err)
+	require.Equal(t, want, destroyed)
+}
+
+func TestRepoCommandsNameTheWorkspaceInTheirHints(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\nrepos: [{path: ~/lib}]\n")
+	out, err := execRoot(t, []string{"repo", "ls", "--ws", "acme"})
+	require.NoError(t, err)
+	require.Contains(t, out, "`bubble shell --ws acme`")
+
+	name, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	cfg, err := config.New(name)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{
+		{Name: "lib", Path: filepath.Join(home, "lib")},
+		{Name: "docs", Path: filepath.Join(home, "docs")},
+	}}))
+	stubVar(t, &sandboxVMExists, func(string) (bool, error) { return false, nil })
+	stubVar(t, &removeRepo, func(string, config.Config, string, bool, bool) error { return nil })
+
+	out, err = execRoot(t, []string{"repo", "rm", "lib", "--ws", "acme"})
+	require.NoError(t, err)
+	require.Contains(t, out, "workspace acme still lists this repo")
+	out, err = execRoot(t, []string{"repo", "rm", "docs", "--ws", "acme"})
+	require.NoError(t, err)
+	require.NotContains(t, out, "still lists")
+}
