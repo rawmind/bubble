@@ -577,6 +577,8 @@ bubble run --ws acme -- make test
   `bubble export --ws acme --apply` works from any folder. They act on the sandbox as it is:
   a repo you just added to the file is copied in by the next `shell` or `run`. A relative
   path in `export -o` or `compose -f` starts at the folder you are in.
+- Every start with `--ws` prints the workspace's name and main folder. `bubble status` and
+  `bubble ls` show the name of the workspace a sandbox belongs to, however it was started.
 - bubble never reads a workspace file from a project, so an exported patch cannot add a
   repo or a preset to your next sandbox.
 

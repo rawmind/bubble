@@ -12,6 +12,7 @@ import (
 	"bubble/internal/config"
 	"bubble/internal/naming"
 	"bubble/internal/vm"
+	"bubble/internal/workspace"
 )
 
 var listBubbleVMs = vm.ListBubbleInstances
@@ -22,7 +23,7 @@ var lsCmd = &cobra.Command{
 	Aliases: []string{"list"},
 	Short:   "List the bubble fleet and each VM's running stack (read-only)",
 	Long: `List every bubble sandbox VM (per-project and the shared VM) with its
-state and sizing, and under each running VM the bubble-managed running
+state, sizing and named workspace, and under each running VM the bubble-managed running
 containers grouped by compose stack plus the shell session container.
 
 ls never creates, starts, builds, or destroys anything. It exits 0
@@ -45,6 +46,7 @@ itself failed (for example, limactl is unavailable).`,
 			return nil
 		}
 
+		workspaces := workspace.NamesBySandbox()
 		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 		for _, f := range fleet {
 			marker := "  "
@@ -52,12 +54,20 @@ itself failed (for example, limactl is unavailable).`,
 				marker = "* "
 			}
 			sizing := fmt.Sprintf("%s CPU / %s", orUnknown(f.CPUs), orUnknown(f.Memory))
-			fmt.Fprintf(w, "%s%s\t%s\t%s\t%s\n",
+			named := workspaces[f.Name]
+			if f.Name == vm.SharedVMName {
+				named = sharedWorkspaces(workspaces)
+			}
+			if named != "" {
+				named = "\tworkspace: " + named
+			}
+			fmt.Fprintf(w, "%s%s\t%s\t%s\t%s%s\n",
 				marker,
 				sanitizeInline(f.Name),
 				sanitizeInline(f.Mode),
 				sanitizeInline(f.State),
-				sanitizeInline(sizing))
+				sanitizeInline(sizing),
+				named)
 
 			if f.State != "running" {
 				continue
@@ -69,7 +79,7 @@ itself failed (for example, limactl is unavailable).`,
 				continue
 			}
 
-			renderContainerTree(w, rows)
+			renderContainerTree(w, rows, workspaces)
 		}
 		w.Flush()
 
@@ -77,7 +87,7 @@ itself failed (for example, limactl is unavailable).`,
 	},
 }
 
-func renderContainerTree(w io.Writer, rows []vm.ContainerRow) {
+func renderContainerTree(w io.Writer, rows []vm.ContainerRow, workspaces map[string]string) {
 	byProject := map[string][]vm.ContainerRow{}
 	var sessionRows []vm.ContainerRow
 	for _, r := range rows {
@@ -95,7 +105,7 @@ func renderContainerTree(w io.Writer, rows []vm.ContainerRow) {
 	sort.Strings(projects)
 
 	for _, project := range projects {
-		fmt.Fprintf(w, "    %s\n", sanitizeInline(project))
+		fmt.Fprintf(w, "    %s\n", withWorkspace(sanitizeInline(project), workspaces[project]))
 		for _, r := range byProject[project] {
 			label := r.Service
 			if label == "" {
@@ -108,9 +118,16 @@ func renderContainerTree(w io.Writer, rows []vm.ContainerRow) {
 	if len(sessionRows) > 0 {
 		fmt.Fprintln(w, "    session")
 		for _, r := range sessionRows {
-			writeChildRow(w, "session", r)
+			writeChildRow(w, withWorkspace("session", workspaces[r.Session]), r)
 		}
 	}
+}
+
+func withWorkspace(label, named string) string {
+	if named == "" {
+		return label
+	}
+	return label + " (workspace: " + named + ")"
 }
 
 func writeChildRow(w io.Writer, label string, r vm.ContainerRow) {

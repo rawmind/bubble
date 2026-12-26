@@ -124,6 +124,27 @@ func (r sandboxRequest) presets() ([]preset.Preset, error) {
 	return preset.Combine(fromFile, fromFlags)
 }
 
+func (r sandboxRequest) announce() {
+	if r.workspace != nil {
+		fmt.Fprintf(os.Stderr, "bubble: workspace %s (main: %s)\n", r.workspace.Name, sanitizeInline(r.projectDir))
+	}
+}
+
+func sharedWorkspaces(bySandbox map[string]string) string {
+	var names []string
+	for sandbox, name := range bySandbox {
+		cfg, err := newConfig(sandbox)
+		if err != nil {
+			continue
+		}
+		if binding, bound, err := config.ReadBinding(cfg); err == nil && bound && binding.Mode == config.BindingModeShared {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
 func (r sandboxRequest) noteUnlistedRepos(cfg config.Config) {
 	if r.workspace == nil {
 		return
