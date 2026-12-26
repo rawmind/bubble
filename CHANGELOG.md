@@ -6,6 +6,8 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
 ### Added
 
 - Named workspaces: `bubble shell --ws <name>` and `bubble run --ws <name>` start the main repo,
@@ -298,7 +300,8 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/rawmind/bubble/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/rawmind/bubble/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/rawmind/bubble/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/rawmind/bubble/compare/v0.2.0...v0.3.0
