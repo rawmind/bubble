@@ -69,7 +69,7 @@ func TestAPresetOutsideTheUserFolderMayNotCopyHostFiles(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(project, "keys.yaml"), filepath.Join(project, "link.yaml")))
 	for _, arg := range []string{"keys", "./keys.yaml", "./link.yaml", filepath.Join(project, "keys.yaml"), filepath.Join(user, "nested/keys.yaml")} {
 		_, err := Resolve(project, []string{arg})
-		require.ErrorContains(t, err, "Only presets in", arg)
+		require.ErrorContains(t, err, "Only built-in presets and those in", arg)
 	}
 	found := false
 	for _, row := range List(project) {
@@ -83,7 +83,7 @@ func TestAPresetOutsideTheUserFolderMayNotCopyHostFiles(t *testing.T) {
 
 	UserPresetDir = func() string { return "" }
 	_, err := Resolve(project, []string{"./keys.yaml"})
-	require.ErrorContains(t, err, "Only presets in")
+	require.ErrorContains(t, err, "Only built-in presets and those in")
 }
 
 func TestAProjectPresetCannotTakeTheNameOfACopyingUserPreset(t *testing.T) {
@@ -164,4 +164,55 @@ func TestCopyEntriesAreValidated(t *testing.T) {
 	}
 	_, err := LoadFile(writeIn(t, user, "keys.yaml", strings.ReplaceAll(copyPresetYAML, ".ssh/renamed", ".ssh//one")))
 	require.ErrorContains(t, err, "already declared")
+}
+
+func TestTheBuiltinGitHubPresetCopiesOnlyItsOwnFiles(t *testing.T) {
+	home, _, project := copyTestDirs(t)
+	presets, err := Resolve(project, []string{"git-ssh"})
+	require.NoError(t, err)
+	_, err = HostFiles(presets)
+	require.ErrorContains(t, err, "bubble-sandbox_auth")
+	require.ErrorContains(t, err, "bubble-sandbox_identity")
+
+	for _, name := range []string{"auth", "signing", "identity"} {
+		writeIn(t, home, ".ssh/bubble-sandbox_"+name, name)
+	}
+	files, err := HostFiles(presets)
+	require.NoError(t, err)
+	require.Len(t, files, 3)
+	for _, f := range files {
+		require.True(t, strings.HasPrefix(f.From, "~/.ssh/bubble-sandbox_"), f.From)
+	}
+
+	writeIn(t, project, "git-ssh.yaml", strings.ReplaceAll(copyPresetYAML, "name: keys", "name: git-ssh"))
+	_, err = Resolve(project, []string{"git-ssh"})
+	require.ErrorContains(t, err, "may not replace")
+	_, err = Resolve(project, []string{"./git-ssh.yaml"})
+	require.ErrorContains(t, err, "Only built-in presets")
+}
+
+func TestOnlyTheseBuiltinsCopyHostFiles(t *testing.T) {
+	got := map[string][]string{}
+	for _, name := range BuiltinNames() {
+		p, err := LoadBuiltin(name)
+		require.NoError(t, err)
+		for _, c := range p.Copy {
+			got[name] = append(got[name], c.From)
+		}
+	}
+	require.Equal(t, map[string][]string{
+		"github-cli": {"~/.config/bubble/sandbox-github-token"},
+		"git-ssh": {"~/.ssh/bubble-sandbox_auth", "~/.ssh/bubble-sandbox_signing", "~/.ssh/bubble-sandbox_identity"},
+	}, got)
+}
+
+func TestTheGitHubPresetTrustsOnlyGitHubsPublishedKey(t *testing.T) {
+	p, err := LoadBuiltin("git-ssh")
+	require.NoError(t, err)
+	for _, want := range []string{
+		"echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.github_known_hosts",
+		"-o IdentitiesOnly=yes", "-o StrictHostKeyChecking=yes", "-o UserKnownHostsFile=~/.github_known_hosts",
+	} {
+		require.Contains(t, p.Install, want)
+	}
 }

@@ -30,7 +30,7 @@ want to hear about:
 - one project's sandbox reading another project's files or credentials
 - `bubble export` writing outside the chosen path, or running code from the sandbox on the host
 - files excluded by `.bubbleignore`, or host files outside the project, ending up in the sandbox,
-  other than files that one of your own presets names under `copy:`
+  other than files that a built-in preset or one of your own names under `copy:`
 - the `bubble-handoff` skill applying a patch without approval when its own rules say it must ask
 
 ## What does not
@@ -41,6 +41,7 @@ These are known and documented limits:
   `.bubbleignore` does not exclude.
 - Presets and custom Dockerfiles run arbitrary code inside the VM when the image is built. Only
   use ones you trust.
+- Anything in the sandbox can read and use the keys you give it with `git-ssh` or `copy:`.
 - A patch from the sandbox can contain harmful changes. Review it before you apply it or run
   the result.
 - Output printed by a sandboxed agent is untrusted, and may try to mislead a person or another

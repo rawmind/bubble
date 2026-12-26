@@ -144,6 +144,7 @@ func LoadBuiltin(name string) (Preset, error) {
 	if p.Name != name {
 		return Preset{}, fmt.Errorf("bubble: error: built-in preset %q declares name %q", name, p.Name)
 	}
+	p.mayCopy = true
 	if err := Validate(p, ""); err != nil {
 		return Preset{}, err
 	}
