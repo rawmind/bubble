@@ -15,11 +15,14 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/preset"
+	"bubble/internal/readout"
 )
 
 const maxFileSize = 1 << 20
 
 const fileExt = ".yaml"
+
+var goTypeRe = regexp.MustCompile(`( in type| into) (\[\])?workspace\.\w+`)
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
@@ -79,7 +82,7 @@ func Names() ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		name, isYAML := strings.CutSuffix(e.Name(), fileExt)
+		name, isYAML := strings.CutSuffix(strings.ToLower(e.Name()), fileExt)
 		if isYAML && nameRe.MatchString(name) {
 			names = append(names, name)
 		}
@@ -95,28 +98,40 @@ func Load(name string) (Workspace, error) {
 	if err := w.checkMain(); err != nil {
 		return Workspace{}, w.invalid(err)
 	}
-	others, err := FindByMain(w.Main)
+	others, err := findByMain(w.Main)
 	if err != nil {
 		return Workspace{}, err
 	}
 	for _, other := range others {
-		if other != name {
-			return Workspace{}, w.invalid(fmt.Errorf("workspace %s has the same main folder, %q, so both would use one sandbox; give one of them another main folder", other, w.Main))
+		if other.Name != name {
+			return Workspace{}, w.invalid(fmt.Errorf("main: %q is the same folder as the main of workspace %s (%q); give one of them another main folder", w.Main, other.Name, other.Main))
 		}
 	}
 	return w, nil
 }
 
 func FindByMain(dir string) ([]string, error) {
+	found, err := findByMain(dir)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, w := range found {
+		names = append(names, w.Name)
+	}
+	return names, nil
+}
+
+func findByMain(dir string) ([]Workspace, error) {
 	names, err := Names()
 	if err != nil {
 		return nil, err
 	}
-	var found []string
+	var found []Workspace
 	for _, name := range names {
 		w, err := read(name)
 		if err == nil && sameFolder(w.Main, dir) {
-			found = append(found, name)
+			found = append(found, w)
 		}
 	}
 	return found, nil
@@ -143,12 +158,24 @@ func read(name string) (Workspace, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&w); err != nil && !errors.Is(err, io.EOF) {
-		return Workspace{}, w.invalid(err)
+		return Workspace{}, w.invalid(plainYAMLError(err))
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return Workspace{}, w.invalid(errors.New("it has more after the first YAML document; remove the --- line and put everything in one document"))
 	}
 	if err := w.normalize(); err != nil {
 		return Workspace{}, w.invalid(err)
 	}
 	return w, nil
+}
+
+func plainYAMLError(err error) error {
+	message := strings.TrimPrefix(err.Error(), "yaml: ")
+	var typeErr *yaml.TypeError
+	if errors.As(err, &typeErr) {
+		message = strings.Join(typeErr.Errors, "; ")
+	}
+	return errors.New(readout.Inline(goTypeRe.ReplaceAllString(message, "")))
 }
 
 func readFile(file string) ([]byte, error) {
@@ -216,8 +243,11 @@ func (w *Workspace) normalize() error {
 
 func (w Workspace) checkMain() error {
 	info, err := os.Stat(w.Main)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("main: %q does not exist", w.Main)
+	}
 	if err != nil {
-		return fmt.Errorf("main: %w", err)
+		return fmt.Errorf("main: cannot read %q: %w", w.Main, errors.Unwrap(err))
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("main: %q is not a folder", w.Main)
@@ -226,8 +256,16 @@ func (w Workspace) checkMain() error {
 	if err != nil {
 		return fmt.Errorf("could not resolve home directory: %w", err)
 	}
-	if sameFolder(w.Main, "/") || sameFolder(w.Main, home) {
-		return fmt.Errorf("main: %q is the root or home folder, not a project", w.Main)
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	for dir := home; ; dir = filepath.Dir(dir) {
+		if sameFolder(w.Main, dir) {
+			return fmt.Errorf("main: %q is your home folder or a folder around it, not a project", w.Main)
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
 	}
 	return nil
 }
