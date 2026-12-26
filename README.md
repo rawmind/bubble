@@ -771,14 +771,16 @@ You do not need it to push or sign commits. `gh` cannot use an SSH key, so it ne
 2. Copy the token and save it on your Mac:
 
    ```
-   pbpaste | install -m 600 /dev/stdin ~/.config/bubble/sandbox-github-token
+   (umask 077; pbpaste > ~/.config/bubble/sandbox-github-token)
    ```
 
-Do the same when the token expires; the next start picks up the new one. Then select both presets:
+Then select both presets:
 
 ```
 bubble shell --preset claude-code --preset git-ssh --preset github-cli
 ```
+
+When the token expires, save a new one the same way. The next start picks it up.
 
 > **The agent, and any code it runs, can read this token and act on GitHub in your name.** With
 > *Contents: Read-only* the token itself cannot push or merge; pushing goes through the
