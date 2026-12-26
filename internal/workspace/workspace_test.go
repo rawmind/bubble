@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"bubble/internal/naming"
 )
 
 func setup(t *testing.T) string {
@@ -112,4 +114,16 @@ func TestFindByMainWithoutWorkspaces(t *testing.T) {
 	names, err := FindByMain("/")
 	require.NoError(t, err)
 	require.Empty(t, names)
+}
+
+func TestNamesBySandbox(t *testing.T) {
+	home := setup(t)
+	write(t, home, "acme", "main: ~/app")
+	write(t, home, "gone", "main: ~/gone")
+	write(t, home, "broken", "main: [")
+	app, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	gone, err := naming.NameWithPostfix(filepath.Join(home, "gone"))
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{app: "acme", gone: "gone"}, NamesBySandbox())
 }

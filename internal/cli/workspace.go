@@ -11,6 +11,7 @@ import (
 	"bubble/internal/config"
 	"bubble/internal/naming"
 	"bubble/internal/preset"
+	"bubble/internal/vm"
 	"bubble/internal/workspace"
 )
 
@@ -122,6 +123,38 @@ func (r sandboxRequest) presets() ([]preset.Preset, error) {
 		return nil, err
 	}
 	return preset.Combine(fromFile, fromFlags)
+}
+
+func (r sandboxRequest) announce() {
+	if r.workspace != nil {
+		fmt.Fprintf(os.Stderr, "bubble: workspace %s (main: %s)\n", r.workspace.Name, sanitizeInline(r.projectDir))
+	}
+}
+
+func workspacesOnVM(vmName string, bySandbox map[string]string) string {
+	if vmName != vm.SharedVMName {
+		if boundToSharedVM(vmName) {
+			return ""
+		}
+		return bySandbox[vmName]
+	}
+	var names []string
+	for sandbox, name := range bySandbox {
+		if boundToSharedVM(sandbox) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
+func boundToSharedVM(sandbox string) bool {
+	cfg, err := newConfig(sandbox)
+	if err != nil {
+		return false
+	}
+	binding, bound, err := config.ReadBinding(cfg)
+	return err == nil && bound && binding.Mode == config.BindingModeShared
 }
 
 func (r sandboxRequest) noteUnlistedRepos(cfg config.Config) {

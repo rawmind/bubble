@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -367,6 +368,75 @@ func TestWorkspaceErrorsKeepTheirType(t *testing.T) {
 	_, err := execRoot(t, []string{"export", "--ws", "acme"})
 	require.ErrorIs(t, err, cause)
 	require.ErrorContains(t, err, "add --ws acme")
+}
+
+func TestStartNamesTheWorkspace(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	line := "bubble: workspace acme (main: " + filepath.Join(home, "app") + ")\n"
+	for _, args := range [][]string{{"shell"}, {"run", "--", "true"}} {
+		out := stderrOf(t, func() {
+			_, err := execRoot(t, args)
+			require.NoError(t, err)
+		})
+		require.NotContains(t, out, "bubble: workspace")
+
+		withWs := append([]string{args[0], "--ws", "acme"}, args[1:]...)
+		out = stderrOf(t, func() {
+			_, err := execRoot(t, withWs)
+			require.NoError(t, err)
+		})
+		require.Contains(t, out, line)
+	}
+}
+
+func TestStatusNamesTheWorkspaceOfTheSandbox(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	stubVar(t, &inspectVM, func(string) (vm.Instance, error) { return vm.Instance{State: "stopped"}, nil })
+
+	out, err := execRoot(t, []string{"status"})
+	require.NoError(t, err)
+	require.NotContains(t, out, "Named workspace:")
+	t.Chdir(filepath.Join(home, "app"))
+	out, err = execRoot(t, []string{"status"})
+	require.NoError(t, err)
+	require.Regexp(t, `(?m)^Named workspace:\s+acme$`, out)
+}
+
+func TestLsNamesWorkspaces(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\n")
+	dir := filepath.Join(home, ".config", "bubble", "workspaces")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "beta.yaml"), []byte("main: ~/docs\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "twin.yaml"), []byte("main: ~/docs\n"), 0o600))
+	own, err := naming.NameWithPostfix(filepath.Join(home, "app"))
+	require.NoError(t, err)
+	shared, err := naming.NameWithPostfix(filepath.Join(home, "docs"))
+	require.NoError(t, err)
+	cfg, err := config.New(shared)
+	require.NoError(t, err)
+	require.NoError(t, config.WriteBinding(cfg, config.Binding{VM: vm.SharedVMName, Mode: config.BindingModeShared}))
+
+	stubVar(t, &listBubbleVMs, func() ([]vm.FleetVM, error) {
+		return []vm.FleetVM{
+			{Name: own, State: "running"}, {Name: "bubble-other-1", State: "stopped"},
+			{Name: shared, State: "stopped"}, {Name: vm.SharedVMName, State: "running"},
+		}, nil
+	})
+	stubVar(t, &listVMContainers, func(name string) ([]vm.ContainerRow, error) {
+		if name == own {
+			return []vm.ContainerRow{{Project: own, Service: "web"}, {Session: own}}, nil
+		}
+		return []vm.ContainerRow{{Project: shared, Service: "db"}, {Session: shared}}, nil
+	})
+
+	out, err := execRoot(t, []string{"ls"})
+	require.NoError(t, err)
+	require.Regexp(t, `(?m)^  `+own+` .*workspace: acme$`, out)
+	require.Equal(t, 1, strings.Count(out, "acme"), "a VM of one project names its workspace once")
+	require.Regexp(t, `(?m)^  bubble-other-1 .*unknown$`, out)
+	require.Regexp(t, `(?m)^  `+shared+` .*unknown$`, out, "the old VM of a project that moved to the shared VM")
+	require.Regexp(t, `(?m)^  bubble-shared .*workspace: beta, twin$`, out)
+	require.Contains(t, out, shared+" (workspace: beta, twin)")
+	require.Regexp(t, `(?m)^      session .*workspace: beta, twin$`, out)
 }
 
 func TestDestroyWorksWithoutTheMainFolder(t *testing.T) {

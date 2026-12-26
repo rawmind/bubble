@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"bubble/internal/config"
+	"bubble/internal/naming"
 	"bubble/internal/preset"
 	"bubble/internal/readout"
 )
@@ -140,6 +141,29 @@ func findByMain(dir string) ([]Workspace, error) {
 		}
 	}
 	return found, nil
+}
+
+func NamesBySandbox() map[string]string {
+	names, err := Names()
+	if err != nil {
+		return nil
+	}
+	bySandbox := map[string]string{}
+	for _, name := range names {
+		w, err := read(name)
+		if err != nil {
+			continue
+		}
+		sandbox, err := naming.NameWithPostfix(w.Main)
+		if err != nil {
+			continue
+		}
+		if first, taken := bySandbox[sandbox]; taken {
+			name = first + ", " + name
+		}
+		bySandbox[sandbox] = name
+	}
+	return bySandbox
 }
 
 func read(name string) (Workspace, error) {

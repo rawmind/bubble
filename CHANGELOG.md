@@ -10,7 +10,7 @@ All notable changes to bubble are documented here. The format follows
 
 - Named workspaces: `bubble shell --ws <name>` and `bubble run --ws <name>` start the main repo,
   other repos and presets listed in `~/.config/bubble/workspaces/<name>.yaml`, from any folder. `export`, `status`, `reset`,
-  `repo`, `compose` and `destroy` take `--ws <name>` too.
+  `repo`, `compose` and `destroy` take `--ws <name>` too, and `status` and `ls` show the name.
 
 ## [0.4.0] - 2026-12-26
 

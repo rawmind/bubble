@@ -18,6 +18,7 @@ import (
 	"bubble/internal/naming"
 	"bubble/internal/readout"
 	"bubble/internal/vm"
+	"bubble/internal/workspace"
 )
 
 var inspectVM = vm.InspectInstance
@@ -98,7 +99,7 @@ a read-only tail of the VM console and this project's container logs.`,
 		imageBuilt := statusUnknown
 		markerCurrent := statusUnknown
 		ownSession := statusUnknown
-		workspace := statusUnknown
+		workspaceState := statusUnknown
 		sharedSessions := statusUnknown
 		networkState := statusUnknown
 		composeSummary := statusUnknown
@@ -135,7 +136,7 @@ a read-only tail of the VM console and this project's container logs.`,
 				return wsErr
 			}
 			if wsErr == nil {
-				workspace = state
+				workspaceState = state
 			}
 			netName := vm.ProjectNetworkName(name)
 			ok, netErr := netExists(vmName, netName)
@@ -173,6 +174,9 @@ a read-only tail of the VM console and this project's container logs.`,
 
 		out := cmd.OutOrStdout()
 		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		if named := workspace.NamesBySandbox()[name]; named != "" {
+			fmt.Fprintf(w, "Named workspace:\t%s\n", named)
+		}
 		fmt.Fprintf(w, "Mode:\t%s\n", mode)
 		fmt.Fprintf(w, "VM name:\t%s\n", vmName)
 		fmt.Fprintf(w, "State:\t%s\n", inst.State)
@@ -181,7 +185,7 @@ a read-only tail of the VM console and this project's container logs.`,
 		fmt.Fprintf(w, "Marker current:\t%s\n", markerCurrent)
 		fmt.Fprintf(w, "Presets:\t%s\n", presets)
 		fmt.Fprintf(w, "Own session live:\t%s\n", ownSession)
-		fmt.Fprintf(w, "Workspace:\t%s\n", sanitizeInline(workspace))
+		fmt.Fprintf(w, "Workspace:\t%s\n", sanitizeInline(workspaceState))
 		if repos, has, reposErr := config.ReadRepos(cfg); reposErr != nil {
 			fmt.Fprintf(w, "Repos:\t%s\n", statusUnknown)
 		} else if has {
