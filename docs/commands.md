@@ -1,0 +1,156 @@
+# Commands
+
+Run these commands on your Mac, in your project's folder. Most of them take `--ws <name>`, which uses a
+[saved setup](workspaces.md#save-your-setup) from any folder.
+
+| Command | What it does |
+|---|---|
+| [`bubble shell`](#bubble-shell) | Opens a shell in the sandbox |
+| [`bubble run`](#bubble-run) | Runs one command in the sandbox |
+| [`bubble export`](#bubble-export) | Brings the agent's changes back |
+| [`bubble reset`](#bubble-reset) | Copies your project in again |
+| [`bubble status`](#bubble-status) | Shows this project's sandbox |
+| [`bubble ls`](#bubble-ls) | Lists all sandboxes |
+| [`bubble repo`](#bubble-repo) | Lists or removes added repos |
+| [`bubble presets ls`](#bubble-presets-ls) | Lists presets |
+| [`bubble compose`](#bubble-compose) | Runs databases and other services |
+| [`bubble destroy`](#bubble-destroy) | Deletes the sandbox |
+
+## `bubble shell`
+
+Opens a shell in the sandbox. The first start creates the sandbox; later starts continue where you left
+off.
+
+```
+bubble shell --preset claude-code
+bubble shell --ws acme
+```
+
+| Option | Meaning |
+|---|---|
+| `--preset <name or path>` | Install a [preset](presets.md). Repeat it for more |
+| `--ws <name>` | Use a saved setup |
+| `--with <path>[=<name>][:rw]` | [Add another repo](workspaces.md#add-other-repos) |
+| `--as <name>` | Name of the project's folder in the sandbox |
+| `-f`, `--file <Dockerfile>` | Build the sandbox from your own Dockerfile |
+| `--shared` | Use [one VM with your other projects](workspaces.md#one-vm-for-several-projects) |
+| `--network <name>` | Join another container network |
+
+A project that uses the shared VM needs `--shared` every time, or `shared: true` in its saved setup.
+
+## `bubble run`
+
+Runs one command without a terminal, for scripts. It takes the same options as `bubble shell`.
+
+```
+bubble run -- npm test
+bubble run --preset claude-code -- claude -p --dangerously-skip-permissions "Fix the failing test"
+bubble run --sync -- make test
+```
+
+| Option | Meaning |
+|---|---|
+| `--sync` | Copy the project in first. **Deletes changes you have not exported**, without asking |
+| `--no-sync` | Never copy the project in, even the first time |
+
+- Everything after `--` goes to the command exactly as you typed it.
+- The exit code is the command's own. It is 125 if bubble itself fails.
+- It does not start while another session of the same project is open.
+- **Treat its output as untrusted,** especially if another AI agent reads it.
+
+## `bubble export`
+
+Brings the agent's changes back. See [Export](export.md).
+
+| Option | Meaning |
+|---|---|
+| `--dry-run` | List the changes, write nothing |
+| `--apply` | Change your files, without committing |
+| `--allow-delete` | With `--apply`: also delete files that git cannot restore |
+| `-o`, `--output <file>` | Write the patch to this file |
+| `--stdout` | Print the patch |
+| `--repo <name>` | Export only this repo |
+| `--no-untracked` | Leave out new files |
+| `--pending applied` or `dropped` | Tell bubble that you applied the last patch yourself, or dropped it |
+
+`--apply` cannot be combined with `--dry-run`, `-o` or `--stdout`.
+
+## `bubble reset`
+
+Deletes the sandbox's copy of your project and copies it in again. **Changes you have not exported are
+lost.** Logins are kept.
+
+| Option | Meaning |
+|---|---|
+| `-y`, `--force` | Do not ask first |
+| `--repo <name>` | Copy only this added repo again |
+
+It does not run while a session, a compose stack or an export of this project is active.
+
+## `bubble status`
+
+Shows the VM, the image and its presets, open sessions, repos and the paths bubble uses. It never changes
+anything.
+
+| Option | Meaning |
+|---|---|
+| `--log` | Also show the logs |
+
+## `bubble ls`
+
+Lists all sandbox VMs and what runs in them. `*` marks the one of the current project. It never changes
+anything.
+
+## `bubble repo`
+
+```
+bubble repo ls             # list the repos in the sandbox
+bubble repo rm lib         # remove one; the folder on your Mac stays
+```
+
+`rm` refuses if a writable repo has changes that are not on your Mac. `--force` drops them.
+
+## `bubble presets ls`
+
+Lists the presets you can use, and which file each one comes from. See
+[Where bubble looks](writing-presets.md#where-bubble-looks).
+
+## `bubble compose`
+
+Runs the services of your compose file in the sandbox. See [Compose](compose-networking.md).
+
+| Command | Options |
+|---|---|
+| `up [service…]` | `-f <file>` |
+| `down` | `-f <file>`, `-v` to delete the volumes too |
+| `logs [service]` | `-f` to follow, `--tail <n>`, `--file <file>` |
+| `ps` | `--file <file>` |
+| `restart [service]` | `--file <file>` |
+
+**`-f` means two things:** the compose file for `up` and `down`, but "follow" for `logs`.
+
+## `bubble destroy`
+
+Deletes the sandbox's VM with everything in it: changes, logins and volumes. It also deletes bubble's
+files for that sandbox on your Mac, including exported patches in its output folder. Your project is not
+touched.
+
+| Option | Meaning |
+|---|---|
+| `--shared` | Delete the shared VM, with the sandboxes of all projects in it |
+
+**It does not ask first, even when a shell is open.** Only `--shared` asks, if projects still use the shared
+VM, and it refuses while a session is open. Export what you want to keep.
+
+For a project in the shared VM, `bubble destroy` without `--shared` does not delete its sandbox.
+
+## Tab completion
+
+Add this to `~/.zshrc`:
+
+```
+autoload -Uz compinit && compinit
+source <(bubble completion zsh)
+```
+
+For other shells, use `bubble completion bash`, `fish` or `powershell`.
