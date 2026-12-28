@@ -914,10 +914,16 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 	return nil
 }
 
+const exitKilled = 137
+
 func containerExitError(err error, context string) error {
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return &subprocess.SilentExitError{Code: subprocess.ExitCodeOf(exitErr)}
+		code := subprocess.ExitCodeOf(exitErr)
+		if code == exitKilled {
+			fmt.Fprintln(workspaceNoticeWriter, "bubble: note: a program in the sandbox was killed (exit 137), most likely because the sandbox ran out of memory")
+		}
+		return &subprocess.SilentExitError{Code: code}
 	}
 	if _, ok := errors.AsType[*subprocess.InterruptedError](err); ok {
 		return err

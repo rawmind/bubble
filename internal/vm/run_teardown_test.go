@@ -33,10 +33,32 @@ func runTeardownScript(t *testing.T, script string, tools map[string]string, arg
 
 func TestStartRunScript_PassesArgumentsAndExitCode(t *testing.T) {
 	out, _, code := runTeardownScript(t, startRunScript, map[string]string{
-		"nerdctl": `printf '<%s>' "$@"; exit 7`,
+		"awk":       "echo 11000000",
+		"systemctl": "exit 0",
+		"nerdctl":   `printf '<%s>' "$@"; exit 7`,
 	}, scriptRunName, "nerdctl", "run", "", "a b", "$(id)")
-	require.Equal(t, "<run><><a b><$(id)>", out)
+	require.Equal(t, "<run><--cgroup-parent><bubble.slice><--memory><9951424k><><a b><$(id)>", out)
 	require.Equal(t, 7, code)
+}
+
+func TestStartRunScript_LimitsMemory(t *testing.T) {
+	cases := map[string]struct {
+		awk, systemctl, want string
+	}{
+		"leaves 1 GiB to the VM":     {awk: "echo 11000000", systemctl: `echo "$@"`, want: "set-property --runtime bubble.slice MemoryMax=9951424K\nstarted\n"},
+		"a small VM keeps half":      {awk: "echo 1500000", systemctl: `echo "$@"`, want: "set-property --runtime bubble.slice MemoryMax=750000K\nstarted\n"},
+		"unknown memory":             {awk: "exit 0", systemctl: "exit 0"},
+		"the limit could not be set": {awk: "echo 11000000", systemctl: "exit 1"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			out, _, code := runTeardownScript(t, startRunScript, map[string]string{
+				"awk": tc.awk, "systemctl": tc.systemctl, "nerdctl": "echo started",
+			}, scriptRunName, "nerdctl", "run")
+			require.Equal(t, tc.want, out)
+			require.Equal(t, tc.want == "", code != 0, "without a limit the sandbox must not start")
+		})
+	}
 }
 
 func TestStartRunScript_DoesNotStartAfterTheRunWasStopped(t *testing.T) {

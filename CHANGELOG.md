@@ -6,6 +6,13 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A session that used too much memory could take down its VM.** Linux then killed programs the VM
+  needs, and sessions froze or ended without a reason. The sessions in a VM can now use its memory
+  except for 1 GiB, together and each on its own. Over the limit, the program that uses the most is
+  stopped (exit 137), and `bubble run` says why. The limit applies to sessions started from now on.
+
 ## [0.5.3] - 2026-12-28
 
 ### Changed

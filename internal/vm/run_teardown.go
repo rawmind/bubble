@@ -18,8 +18,12 @@ import (
 const stoppedRunsDir = "/run/bubble/stopped"
 
 const startRunScript = `[ ! -e ` + stoppedRunsDir + `/"$1" ] || exit 130
-shift
-exec "$@"`
+shift 3
+total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo) && [ -n "$total" ] || exit 1
+limit=$((total - 1048576))
+[ "$limit" -ge $((total / 2)) ] || limit=$((total / 2))
+systemctl set-property --runtime bubble.slice MemoryMax="${limit}K" </dev/null || exit 1
+exec nerdctl run --cgroup-parent bubble.slice --memory "${limit}k" "$@"`
 
 const removeRunScript = `name=$1$2
 mkdir -p ` + stoppedRunsDir + ` && : > ` + stoppedRunsDir + `/"$name" || exit 1
