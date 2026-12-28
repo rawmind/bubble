@@ -840,7 +840,7 @@ When the token expires, save a new one the same way. The next start picks it up.
 ### A zsh shell with `zsh`
 
 `bubble shell --preset zsh` opens zsh instead of bash, with a ready-made `.zshrc`: completion,
-history search with the arrow keys, and a prompt that shows the folder and git branch. The history
+history search with the arrow keys, and a prompt with 🫧, the folder and the git branch. The history
 is kept between sessions. Nothing is copied from your Mac's own `.zshrc`. `bubble run` commands
 still start from bash.
 
