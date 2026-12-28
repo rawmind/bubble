@@ -6,6 +6,12 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- With the built-in `claude-code` preset, `claude` typed in a sandbox shell runs with
+  `--dangerously-skip-permissions`. Type `command claude` to get the permission prompts.
+  `bubble run -- claude` does not change.
+
 ## [0.5.1] - 2026-12-26
 
 ### Fixed
