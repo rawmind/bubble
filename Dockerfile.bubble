@@ -8,4 +8,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   git curl ripgrep ca-certificates openssh-client bash make gcc libc6-dev rsync sudo iproute2 \
   && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -s /bin/bash wanderer \
+  && echo "wanderer ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/wanderer \
+  && chmod 0440 /etc/sudoers.d/wanderer \
   && chown -R wanderer:wanderer /usr/local/lib/node_modules /usr/local/bin /usr/local/share
