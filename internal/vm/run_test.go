@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -131,37 +132,31 @@ func TestRunContainerCommand_WiresStdioAndArgv(t *testing.T) {
 }
 
 func TestRunContainerCommand_SignalRemovesContainerAndKillsClient(t *testing.T) {
+	var cleaned atomic.Bool
+	sigs, result := interruptedRun(t, io.Discard, "exec sleep 30", func(context.Context) ([]byte, error) {
+		cleaned.Store(true)
+		return nil, nil
+	})
+	sigs <- syscall.SIGTERM
+
+	err := awaitRun(t, result)
+	require.ErrorContains(t, err, "bubble: error: interrupted")
+	require.ErrorContains(t, err, "bubble-test-run-abc")
+	require.True(t, cleaned.Load(), "the remote container must be removed, since killing the local limactl does not stop it")
+}
+
+func TestRunContainerCommand_SignalBeforeTheStartRunsNothing(t *testing.T) {
 	var removed []string
 	stubRunContainerCommandDeps(t, &removed)
-
-	registered := make(chan chan<- os.Signal, 1)
-	notifyRunSignals = func(c chan<- os.Signal) { registered <- c }
-	execCommand = func(name string, arg ...string) *exec.Cmd {
-		return exec.Command("sleep", "30")
-	}
+	notifyRunSignals = func(c chan<- os.Signal) { c <- syscall.SIGTERM }
+	started := filepath.Join(t.TempDir(), "started")
+	execCommand = func(string, ...string) *exec.Cmd { return exec.Command("touch", started) }
 	cfg := bareRunArgsTestConfig(t, "bubble-testshell-0000000000000000", "wanderer")
 
-	result := make(chan error, 1)
-	go func() {
-		result <- runContainerCommand("bubble-testshell-0000000000000000", cfg, "", []string{"claude"}, strings.NewReader(""), io.Discard, io.Discard)
-	}()
+	err := runContainerCommand("bubble-testshell-0000000000000000", cfg, "", []string{"claude"}, strings.NewReader(""), io.Discard, io.Discard)
 
-	select {
-	case sigChan := <-registered:
-		sigChan <- syscall.SIGTERM
-	case <-time.After(5 * time.Second):
-		t.Fatal("run never registered for signals")
-	}
-
-	select {
-	case err := <-result:
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "bubble: error: interrupted")
-		require.Contains(t, err.Error(), "bubble-test-run-abc")
-	case <-time.After(10 * time.Second):
-		t.Fatal("a signal must tear the run down instead of waiting for the sandboxed command")
-	}
-	require.Contains(t, removed, "bubble-test-run-abc", "the remote container must be removed, since killing the local limactl does not stop it")
+	require.ErrorContains(t, err, "interrupted by terminated before the command started")
+	require.NoFileExists(t, started)
 }
 
 func interruptedRun(t *testing.T, stderr io.Writer, script string, cleanup func(ctx context.Context) ([]byte, error)) (chan<- os.Signal, <-chan error) {
