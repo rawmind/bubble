@@ -541,12 +541,23 @@ func TestPathHoisting_FirstWinsStable(t *testing.T) {
 		"blank entries contribute nothing")
 }
 
+func TestBuiltinPython310_ChecksItsDownload(t *testing.T) {
+	p, err := LoadBuiltin("python-310")
+	require.NoError(t, err)
+
+	require.Empty(t, p.Mounts)
+	require.Contains(t, p.Install, "sha256sum -c -")
+	require.Contains(t, p.Install, "/usr/local/bin/python3.10")
+	require.Contains(t, p.Verify, "sys.version_info[:2] != (3, 10)")
+}
+
 func TestBuiltinZsh_KeepsHistoryAndSwitchesOnlyInteractiveShells(t *testing.T) {
 	p, err := LoadBuiltin("zsh")
 	require.NoError(t, err)
 
 	require.Equal(t, []Mount{{Path: ".zsh-state", Kind: "dir", Mode: "0700"}}, p.Mounts)
 	require.Contains(t, p.Install, "HISTFILE=~/.zsh-state/history")
+	require.Contains(t, p.Install, "PROMPT='%{🫧%2G%} ")
 	require.Contains(t, p.Verify, "zsh -n ~/.zshrc")
 
 	_, handover, found := strings.Cut(p.Install, `case "$-" in`)

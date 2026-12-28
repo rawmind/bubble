@@ -8,11 +8,15 @@ All notable changes to bubble are documented here. The format follows
 
 ### Added
 
-- A built-in `zsh` preset: `bubble shell --preset zsh` opens zsh with a ready-made `.zshrc`, and
-  keeps the command history between sessions. `bubble run` still uses bash.
+- A built-in `python-310` preset: adds `python3.10`, `uv` and `uvx` to the sandbox.
+- A built-in `zsh` preset: `bubble shell --preset zsh` opens zsh with a ready-made `.zshrc` and a
+  🫧 prompt, and keeps the command history between sessions. `bubble run` still uses bash.
 
 ### Changed
 
+- The bash prompt in a sandbox starts with 🫧, and so does the prompt of an `sh` you start from it,
+  so that you can tell them from a shell on your Mac. An image built from your own Dockerfile
+  (`-f`) keeps its bash prompt.
 - With the built-in `claude-code` preset, `claude` typed in a sandbox shell runs with
   `--dangerously-skip-permissions`. Type `command claude` to get the permission prompts.
   `bubble run -- claude` does not change.
