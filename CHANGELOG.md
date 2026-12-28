@@ -6,6 +6,12 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **License.** bubble is now open source under the Apache License 2.0. Companies of any size can
+  use it for free. Versions up to 0.5.2 were released under the Bubble Small Business License
+  1.0.0.
+
 ## [0.5.2] - 2026-12-28
 
 ### Added
