@@ -28,6 +28,8 @@ func TestBuiltinClaudeCode_Decodes(t *testing.T) {
 	require.Contains(t, string(p.SourceBytes()), "name: claude-code")
 
 	require.Contains(t, p.Install, "npm install -g @anthropic-ai/claude-code")
+	require.Contains(t, p.Install, `alias claude='claude --dangerously-skip-permissions'" >> "$HOME/.bashrc"`)
+	require.Contains(t, p.Install, `alias claude='claude --dangerously-skip-permissions'" >> "$HOME/.zshenv"`)
 	require.Contains(t, p.Verify, "claude --version")
 
 	require.Len(t, p.Mounts, 3)
