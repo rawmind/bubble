@@ -538,3 +538,16 @@ func TestPathHoisting_FirstWinsStable(t *testing.T) {
 	require.Nil(t, HoistPaths([]Preset{New("c", nil, []string{"", "   "}, "", "", "c", nil)}),
 		"blank entries contribute nothing")
 }
+
+func TestBuiltinZsh_KeepsHistoryAndSwitchesOnlyInteractiveShells(t *testing.T) {
+	p, err := LoadBuiltin("zsh")
+	require.NoError(t, err)
+
+	require.Equal(t, []Mount{{Path: ".zsh-state", Kind: "dir", Mode: "0700"}}, p.Mounts)
+	require.Contains(t, p.Install, "HISTFILE=~/.zsh-state/history")
+	require.Contains(t, p.Verify, "zsh -n ~/.zshrc")
+
+	_, handover, found := strings.Cut(p.Install, `case "$-" in`)
+	require.True(t, found)
+	require.Regexp(t, `(?s)\*i\*\).*exec zsh\n`, handover)
+}

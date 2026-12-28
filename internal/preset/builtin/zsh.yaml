@@ -1,0 +1,67 @@
+name: zsh
+
+mounts:
+  - path: .zsh-state
+    kind: dir
+    mode: "0700"
+
+install: |
+  if ! command -v zsh >/dev/null; then
+    if command -v apt-get >/dev/null; then sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+    elif command -v apk >/dev/null; then sudo apk add --no-cache zsh
+    elif command -v dnf >/dev/null; then sudo dnf install -y zsh
+    elif command -v zypper >/dev/null; then sudo zypper --non-interactive install zsh
+    elif command -v pacman >/dev/null; then sudo pacman -Sy --noconfirm zsh
+    else echo 'zsh: add zsh to your Dockerfile' >&2; exit 1
+    fi
+  fi
+  cat > ~/.zshrc <<'EOF'
+  HISTFILE=~/.zsh-state/history
+  HISTSIZE=50000
+  SAVEHIST=50000
+  setopt share_history hist_ignore_all_dups hist_ignore_space
+  setopt auto_cd interactive_comments no_beep prompt_subst
+
+  bindkey -e
+  autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+  zle -N up-line-or-beginning-search
+  zle -N down-line-or-beginning-search
+  bindkey '^[[A' up-line-or-beginning-search
+  bindkey '^[OA' up-line-or-beginning-search
+  bindkey '^[[B' down-line-or-beginning-search
+  bindkey '^[OB' down-line-or-beginning-search
+
+  autoload -Uz compinit && compinit -u
+  zstyle ':completion:*' menu select
+  zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
+
+  autoload -Uz vcs_info
+  zstyle ':vcs_info:*' enable git
+  zstyle ':vcs_info:git:*' formats ' %F{yellow}%b%f'
+  zstyle ':vcs_info:git:*' actionformats ' %F{yellow}%b|%a%f'
+  precmd() { vcs_info }
+  PROMPT='%F{cyan}%~%f${vcs_info_msg_0_} %(?..%F{red}%?%f )%# '
+
+  alias ls='ls --color=auto'
+  alias ll='ls -lah'
+  alias grep='grep --color=auto'
+  EOF
+  profile=~/.profile
+  for f in ~/.bash_login ~/.bash_profile; do
+    if [ -f "$f" ]; then profile=$f; fi
+  done
+  cat >> "$profile" <<'EOF'
+
+  case "$-" in
+    *i*)
+      if [ -n "${BASH_VERSION:-}" ] && command -v zsh >/dev/null; then
+        export SHELL="$(command -v zsh)"
+        exec zsh
+      fi
+      ;;
+  esac
+  EOF
+
+verify: |
+  zsh --version
+  zsh -n ~/.zshrc

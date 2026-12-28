@@ -6,6 +6,11 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A built-in `zsh` preset: `bubble shell --preset zsh` opens zsh with a ready-made `.zshrc`, and
+  keeps the command history between sessions. `bubble run` still uses bash.
+
 ## [0.5.1] - 2026-12-26
 
 ### Fixed
