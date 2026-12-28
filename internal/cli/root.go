@@ -15,10 +15,11 @@ var rootCmd = &cobra.Command{
 
 	[Host] => [Lima VM] => [gVisor container] => [your code here]
 
-It populates a durable sandbox workspace from your current project on first entry,
-mounts your host credentials, and drops you into a shell with zero changes landing on
-the host until you explicitly export a patch. The workspace persists across sessions;
-"bubble reset" re-imports the host project into it.
+It copies your current project into the sandbox on first entry and drops you into a shell
+there. Nothing changes on the host until you explicitly export a patch. The copy persists
+across sessions; "bubble reset" copies the host project in again.
+
+Your host's own logins are not used. You log in to the agent once, inside the sandbox.
 
 Run "bubble shell" from any project directory to get started.`,
 	SilenceErrors: true,
