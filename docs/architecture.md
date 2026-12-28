@@ -1,10 +1,15 @@
 # Architecture
 
-> **Optional background.** You do not need this document to use bubble. The
-> [README](../README.md) is the complete standalone story — install, quickstart, and
-> every core flow (`shell` / `export` / `compose`) work end-to-end from the README
-> alone. This file is deep-dive material for readers who want to understand *why* the
-> runtime is layered the way it is and *how* the credential model stays isolated.
+How bubble works inside, for readers who want to check or change it. You do not need this page to use
+bubble.
+
+- [The layering](#the-layering)
+- [The way back: a patch built on the host](#the-way-back-a-patch-built-on-the-host)
+- [Logins: the VM-native credential model](#the-vm-native-credential-model)
+- [Image provisioning: presets](#image-provisioning-presets)
+- [Per-project VM and shared VM](#per-project-vm-vs-the-single-shared-vm)
+- [Non-interactive runs and the trust boundary](#non-interactive-runs-and-the-trust-boundary)
+- [Compose networks](#compose-networks)
 
 ## The layering
 
@@ -33,10 +38,6 @@ bubble nests four layers, each one contained by the one above it:
 |   +---------------------------------------------------------+   |
 +-----------------------------------------------------------------+
 ```
-
-This is the same `[Host] => [Lima VM] => [gVisor container] => [your code here]`
-picture from the README's "how it works" section, expanded one level of detail per
-layer.
 
 ### Host
 
@@ -79,7 +80,7 @@ edits, `rm -rf`, or a runaway refactor — stays inside the sandbox and never to
 your real working tree. A bind mount would give the agent a live handle on your host
 files and defeat the "zero changes land on the host until you export" guarantee. The
 only path back to the host is a patch you review and apply with `bubble export` (see
-the [README's `bubble export` section](../README.md#bubble-export)).
+[Export](export.md)).
 
 ### The way back: a patch built on the host
 
@@ -188,36 +189,20 @@ flowchart TD
 
 The patch is saved in the output folder before the last checks. With several repos, every repo passes the checks before the first one is changed.
 
-VMs created by older bubble versions still mount the export output directory
-writable (the shared VM mounts the whole `output/` root). Nothing uses that mount any
-more, but it exposes the directory to the VM, so `bubble shell` prints a warning when it
-finds one, and export refuses to write through an output directory that has been
-replaced by a symlink. Recreating the VM drops the mount; see the README's
-`bubble export` section for doing that without losing the default patch, which
-`bubble destroy` deletes.
-
 The VM does not mount the project folder, so a file that `.bubbleignore` excludes from the
 copy is not visible in the VM. The project's `.git` is copied, though: a file that was ever
 committed can still be read from the git history, even if `.bubbleignore` lists it.
-
-VMs created by an older bubble still mount the folder read-only until they are recreated: save
-the work with `bubble export --apply` or `bubble export -o <file>` (outside the output
-directory), then run `bubble destroy` and `bubble shell`. `bubble destroy` deletes everything
-else in the VM, including files git ignores, compose volumes and the agent login.
 
 bubble records every copy as a git snapshot on the host, in
 `~/.config/bubble/sandboxes/<name>/base/`, so it knows exactly which files the sandbox started from.
 
 The copy is made once. After that the workspace is durable state, and re-entering resumes
-what the previous session left; `bubble reset` re-imports the host project. See the
-[README's persistent-workspace section](../README.md#the-persistent-workspace).
+what the previous session left; `bubble reset` re-imports the host project. See
+[Workspaces](workspaces.md#what-is-kept).
 
 ## The VM-native credential model
 
-bubble uses a **VM-native credential model**. This is the single most important thing
-to understand about how the sandbox stays isolated, and it is worth stating precisely
-because bubble's own built-in `--help` text describes it loosely (see the note at the
-end of this section).
+bubble uses a **VM-native credential model**.
 
 - The agent's credential files exist **only inside the Lima VM**.
 - **Which** files those are is declared by the selected presets, not hardcoded. The
@@ -298,13 +283,6 @@ The sandbox image is not a fixed recipe. It is rendered in Go
 A preset's `install:` and `verify:` are arbitrary shell, executed inside the VM at
 build time as the non-root run user. bubble does not inspect them — the trust level is
 the same as `bubble shell -f`.
-
-> **Docs vs. help text.** `bubble`'s built-in `--help` (`internal/cli/root.go`)
-> currently describes the credential flow loosely, as if host credentials were mounted
-> into the sandbox. That wording is inaccurate — the real model is VM-native as
-> described above — and is flagged for a future code reconciliation. This document and
-> the README are the accurate source of truth; do not read the help text's loose
-> phrasing as the real behavior.
 
 ## Per-project VM vs. the single shared VM
 
@@ -398,8 +376,30 @@ intercepted and can leave the container running. A container left behind keeps i
 directory refuses to start. The refusal prints
 the `nerdctl ps` command that lists the leftover container.
 
----
+## Compose networks
 
-*For the compose lifecycle and network isolation, see
-[compose-networking.md](compose-networking.md). For error-string-keyed recovery steps,
-see [troubleshooting.md](troubleshooting.md).*
+`bubble compose` runs `nerdctl compose` inside the VM, never Docker or Compose on the host. Each project
+has its own compose project name and its own CNI network, `<project>_default`, so stacks in the shared VM
+stay apart, and `down` touches only its own.
+
+bubble creates that network itself and adds a loopback plugin to its configuration. Without it, a container
+under `runsc` comes up with its loopback device down, and `localhost` does not work or the container hangs.
+bubble refuses to use a network that lacks the plugin.
+
+`up` checks the workspace copy of the compose file, then runs a root-owned copy of exactly those bytes, so
+the agent cannot change the file in between. Paths are resolved inside the VM as well, so a symlink cannot
+lead out of the workspace. In the shared VM, bubble also looks for clashes of published ports and of
+`container_name` with other projects before it starts anything.
+
+The allowed settings are `allowedComposeServiceKeys` in `internal/vm/compose_check.go`.
+
+## Working on bubble inside bubble
+
+`Dockerfile.bubble` has Go and the tools that the unit tests need:
+
+```
+bubble shell -f Dockerfile.bubble --preset claude-code
+go test ./...
+```
+
+The integration tests start real VMs, so run those on the Mac.
