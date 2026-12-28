@@ -6,10 +6,16 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-28
+
 ### Changed
 
 - **Documentation.** The README is now a short introduction. Everything else has a page of its own in
   [docs](docs/README.md).
+
+### Fixed
+
+- `bubble --help` no longer says that bubble mounts your host credentials. It never did.
 
 ## [0.5.4] - 2026-12-28
 
@@ -350,7 +356,8 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/rawmind/bubble/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/rawmind/bubble/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/rawmind/bubble/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/rawmind/bubble/compare/v0.5.1...v0.5.2
