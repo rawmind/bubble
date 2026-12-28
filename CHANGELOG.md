@@ -6,6 +6,11 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A built-in `zsh` preset: `bubble shell --preset zsh` opens zsh with a ready-made `.zshrc`, and
+  keeps the command history between sessions. `bubble run` still uses bash.
+
 ### Changed
 
 - With the built-in `claude-code` preset, `claude` typed in a sandbox shell runs with
