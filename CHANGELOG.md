@@ -14,6 +14,8 @@ All notable changes to bubble are documented here. The format follows
   in the sandbox are stopped, or the whole session ends. A session stuck without memory is ended after
   some seconds. See [Memory](README.md#the-persistent-workspace). End sessions and stacks that are
   already running and start them again to put them under the limit.
+- When a session ends, bubble turns off terminal modes that a killed program left on. Before, keys
+  such as Ctrl-W could print codes like `9;5u` in your shell.
 
 ## [0.5.3] - 2026-12-28
 

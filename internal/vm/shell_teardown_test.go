@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -21,6 +22,7 @@ type shellSession struct {
 	result   <-chan error
 	argv     *[]string
 	restored *bool
+	output   *bytes.Buffer
 }
 
 func startShellSession(t *testing.T, script string, cleanup func(restored bool) ([]byte, error)) shellSession {
@@ -44,7 +46,9 @@ func startShellSession(t *testing.T, script string, cleanup func(restored bool) 
 	cfg := bareRunArgsTestConfig(t, "bubble-testshell-0000000000000000", "wanderer")
 	result := make(chan error, 1)
 	started := make(chan struct{})
+	var output bytes.Buffer
 	stdout := writerFunc(func(p []byte) (int, error) {
+		output.Write(p)
 		if strings.Contains(string(p), "ready") {
 			close(started)
 		}
@@ -58,7 +62,7 @@ func startShellSession(t *testing.T, script string, cleanup func(restored bool) 
 	case <-time.After(10 * time.Second):
 		t.Fatal("the session never started")
 	}
-	return shellSession{sigs: <-registered, result: result, argv: &argv, restored: &restored}
+	return shellSession{sigs: <-registered, result: result, argv: &argv, restored: &restored, output: &output}
 }
 
 type writerFunc func([]byte) (int, error)
@@ -79,6 +83,21 @@ func TestRunContainerShell_SignalRemovesContainer(t *testing.T) {
 			require.True(t, restoredFirst, "Ctrl-C only works during the cleanup once the terminal is restored")
 			require.Equal(t, []string{"--", "sudo", "sh", "-c", startRunScript, "bubble-start", "bubble-test-shell-abc", "nerdctl", "run"}, (*session.argv)[2:11])
 		})
+	}
+}
+
+func TestRunContainerShell_TurnsOffModesAKilledProgramLeftOn(t *testing.T) {
+	origTerminal := isTerminal
+	t.Cleanup(func() { isTerminal = origTerminal })
+	for _, terminal := range []bool{true, false} {
+		isTerminal = func(io.Writer) bool { return terminal }
+		session := startShellSession(t, "echo ready; exit 137", func(bool) ([]byte, error) { return nil, nil })
+		require.Error(t, awaitRun(t, session.result))
+		if terminal {
+			require.True(t, strings.HasSuffix(session.output.String(), terminalModesOff))
+		} else {
+			require.NotContains(t, session.output.String(), "\x1b")
+		}
 	}
 }
 

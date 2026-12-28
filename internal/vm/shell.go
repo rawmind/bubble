@@ -31,6 +31,21 @@ var execCommand = exec.Command
 var termMakeRaw = term.MakeRaw
 var termRestore = term.Restore
 
+var isTerminal = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+const (
+	kittyKeyboardOff = "\x1b[<99u"
+	modifiedKeysOff  = "\x1b[>4m"
+	mouseOff         = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l"
+	focusAndPasteOff = "\x1b[?1004l\x1b[?2004l"
+	normalKeypad     = "\x1b[?1l\x1b>"
+	normalScreen     = "\x1b[?2026l\x1b[?1047l\x1b[?25h\x1b[0m"
+	terminalModesOff = kittyKeyboardOff + modifiedKeysOff + mouseOff + focusAndPasteOff + normalKeypad + normalScreen
+)
+
 var muteStderr = logging.MuteStderr
 var unmuteStderr = logging.UnmuteStderr
 
@@ -253,6 +268,9 @@ var runContainerShell = func(vmName string, cfg config.Config, networkName strin
 		restoreOnce.Do(func() {
 			if restoreErr := termRestore(int(os.Stdin.Fd()), oldState); restoreErr != nil {
 				fmt.Fprintf(os.Stderr, "bubble: warning: failed to restore terminal mode: %v\n", restoreErr)
+			}
+			if isTerminal(stdout) {
+				_, _ = io.WriteString(stdout, terminalModesOff)
 			}
 		})
 	}
