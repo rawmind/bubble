@@ -557,7 +557,7 @@ func TestBuiltinZsh_KeepsHistoryAndSwitchesOnlyInteractiveShells(t *testing.T) {
 
 	require.Equal(t, []Mount{{Path: ".zsh-state", Kind: "dir", Mode: "0700"}}, p.Mounts)
 	require.Contains(t, p.Install, "HISTFILE=~/.zsh-state/history")
-	require.Contains(t, p.Install, "PROMPT='🫧 ")
+	require.Contains(t, p.Install, "PROMPT='%{🫧%2G%} ")
 	require.Contains(t, p.Verify, "zsh -n ~/.zshrc")
 
 	_, handover, found := strings.Cut(p.Install, `case "$-" in`)
