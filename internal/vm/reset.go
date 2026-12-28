@@ -78,6 +78,9 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 		if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
 			return err
 		}
+		if err := removeNetworkLimit(vmName, cfg); err != nil {
+			return err
+		}
 		return populateWorkspace(lock, vmName, cfg, projectDir)
 	})
 	if err != nil || cfg.MainRepo == "" {
