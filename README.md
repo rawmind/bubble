@@ -2,6 +2,8 @@
 
 **A sandbox on macOS for working with coding agents.**
 
+![Claude Code runs the tests and fixes a bug inside a bubble sandbox](https://github.com/rawmind/bubble/releases/download/v0.5.2/bubble-demo.gif)
+
 bubble runs a Lima VM with gVisor (`runsc`) containers. Run bubble, start the agent there
 and work as usual. Your machine stays out of its reach.
 
