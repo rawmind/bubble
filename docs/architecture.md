@@ -402,4 +402,13 @@ bubble shell -f Dockerfile.bubble --preset claude-code
 go test ./...
 ```
 
+To start it from any folder with `bubble shell --ws bubble`, save this as
+`~/.config/bubble/workspaces/bubble.yaml`, with the path of your copy of the repo:
+
+```yaml
+main: ~/projects/bubble
+dockerfile: ~/projects/bubble/Dockerfile.bubble
+presets: [claude-code]
+```
+
 The integration tests start real VMs, so run those on the Mac.

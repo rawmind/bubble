@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -147,6 +148,40 @@ func (r sandboxRequest) presets() ([]preset.Preset, error) {
 		return nil, err
 	}
 	return preset.Combine(fromFile, fromFlags)
+}
+
+func (r sandboxRequest) dockerfile() (string, error) {
+	if dockerfileFlag != "" {
+		path := dockerfileFlag
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(r.callerDir, path)
+		}
+		return path, checkDockerfile("-f", path)
+	}
+	if r.workspace == nil || r.workspace.Dockerfile == "" {
+		return "", nil
+	}
+	path := r.workspace.Dockerfile
+	return path, r.explain(checkDockerfile("dockerfile:", path))
+}
+
+func checkDockerfile(setting, path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", path, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("bubble: error: %s path %q is a directory, not a Dockerfile", setting, path)
+	}
+	probe, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", path, err)
+	}
+	probe.Close()
+	if bad := preset.MarkerLineBreaker(path); bad != "" {
+		return fmt.Errorf("bubble: error: %s path %q contains %s; it would forge a line boundary in the image-built marker", setting, path, bad)
+	}
+	return nil
 }
 
 func (r sandboxRequest) announce() {

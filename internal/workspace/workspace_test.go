@@ -31,6 +31,7 @@ func TestLoadReadsEveryField(t *testing.T) {
 main: ~/app/
 as: api
 shared: true
+dockerfile: ~/app/Dockerfile.dev
 presets: [claude-code, ~/mine.yaml]
 repos:
   - path: ~/lib
@@ -43,6 +44,7 @@ repos:
 	require.Equal(t, filepath.Join(home, "app"), w.Main)
 	require.Equal(t, "api", w.As)
 	require.True(t, w.Shared)
+	require.Equal(t, filepath.Join(home, "app", "Dockerfile.dev"), w.Dockerfile)
 	require.Equal(t, []string{"claude-code", filepath.Join(home, "mine.yaml")}, w.Presets)
 	require.Equal(t, []string{home + "/lib=libs/a:rw", "/srv/c:ro"}, w.WithArgs())
 }
@@ -66,6 +68,7 @@ func TestLoadRefusals(t *testing.T) {
 		"relative repo":       {"main: ~/app\nrepos: [{path: ../lib}]", "not a full path"},
 		"mode in repo path":   {"main: ~/app\nrepos: [{path: '~/lib:rw'}]", "contains ':' or '='"},
 		"bad repo name":       {"main: ~/app\nrepos: [{path: ~/lib, name: 'x:rw'}]", "not allowed"},
+		"relative dockerfile": {"main: ~/app\ndockerfile: Dockerfile.dev", "dockerfile: \"Dockerfile.dev\" is not a full path"},
 		"relative preset":     {"main: ~/app\npresets: [./p.yaml]", "not a full path"},
 	} {
 		t.Run(name, func(t *testing.T) {

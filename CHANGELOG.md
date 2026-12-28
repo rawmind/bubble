@@ -6,6 +6,11 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A named workspace can set its own Dockerfile with `dockerfile:`, so `bubble shell --ws <name>` no longer
+  needs `-f`. See [Save your setup](docs/workspaces.md#save-your-setup).
+
 ## [0.5.5] - 2026-12-28
 
 ### Changed

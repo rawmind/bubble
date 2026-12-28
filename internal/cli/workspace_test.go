@@ -30,7 +30,7 @@ func workspaceFixture(t *testing.T, body string) (home string, starts *[]workspa
 	origEnsure, origEnter := ensureVM, enterVMShell
 	t.Cleanup(func() {
 		ensureVM, enterVMShell = origEnsure, origEnter
-		workspaceFlag, withFlag, asFlag = "", nil, ""
+		workspaceFlag, withFlag, asFlag, dockerfileFlag = "", nil, "", ""
 		forgetWorkspaceFlag(rootCmd)
 	})
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -206,6 +206,33 @@ func TestWorkspaceFlagsStartAtTheCurrentFolder(t *testing.T) {
 	got := (*starts)[0].cfg
 	require.Equal(t, filepath.Join(odd, "Dockerfile.dev"), got.DockerfilePath)
 	require.Equal(t, []config.Repo{{Name: "docs", Path: filepath.Join(home, "docs")}}, got.AddedRepos)
+}
+
+func TestWorkspaceDockerfileAndItsOverride(t *testing.T) {
+	home, starts := workspaceFixture(t, "main: ~/app\ndockerfile: ~/app/Dockerfile.dev\n")
+	fromFile := filepath.Join(home, "app", "Dockerfile.dev")
+	fromFlag := filepath.Join(home, "elsewhere", "Dockerfile.other")
+
+	_, err := execRoot(t, []string{"shell", "--ws", "acme"})
+	require.ErrorContains(t, err, "cannot read Dockerfile")
+	require.ErrorContains(t, err, "while starting workspace acme")
+
+	require.NoError(t, os.Mkdir(fromFile, 0o755))
+	_, err = execRoot(t, []string{"shell", "--ws", "acme"})
+	require.ErrorContains(t, err, "dockerfile: path")
+	require.ErrorContains(t, err, "is a directory")
+	require.NoError(t, os.Remove(fromFile))
+	require.Empty(t, *starts)
+
+	require.NoError(t, os.WriteFile(fromFile, []byte("FROM scratch\n"), 0o600))
+	require.NoError(t, os.WriteFile(fromFlag, []byte("FROM scratch\n"), 0o600))
+	_, err = execRoot(t, []string{"shell", "--ws", "acme"})
+	require.NoError(t, err)
+	_, err = execRoot(t, []string{"shell", "--ws", "acme", "-f", "Dockerfile.other"})
+	require.NoError(t, err)
+	require.Len(t, *starts, 2)
+	require.Equal(t, fromFile, (*starts)[0].cfg.DockerfilePath)
+	require.Equal(t, fromFlag, (*starts)[1].cfg.DockerfilePath)
 }
 
 func TestWorkspaceSetsAStoredWritableRepoBackToReadOnly(t *testing.T) {

@@ -105,6 +105,7 @@ bubble export --ws acme --apply
 | `main` | The main project. The shell starts here |
 | `presets` | Tools to install, in this order. See [Presets](presets.md) |
 | `repos` | Other repos: `path`, and if needed `name` and `writable: true` |
+| `dockerfile` | [Your own Dockerfile](presets.md#your-own-dockerfile), instead of bubble's image |
 | `as` | Another folder name for the main project in the sandbox |
 | `shared` | `true` puts it in [one VM with your other projects](#one-vm-for-several-projects) |
 
