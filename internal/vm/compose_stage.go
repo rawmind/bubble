@@ -20,8 +20,9 @@ func composeOverride(doc composeDoc, netName string) ([]byte, error) {
 	services := make(map[string]any, len(doc.Services))
 	for name := range doc.Services {
 		services[name] = map[string]any{
-			"runtime":      sandboxRuntime,
-			"security_opt": []string{sandboxSecurityOpt},
+			"runtime":       sandboxRuntime,
+			"security_opt":  []string{sandboxSecurityOpt},
+			"cgroup_parent": memorySlice,
 		}
 	}
 	override := map[string]any{"services": services}

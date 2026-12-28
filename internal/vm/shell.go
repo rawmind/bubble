@@ -921,7 +921,7 @@ func containerExitError(err error, context string) error {
 	if errors.As(err, &exitErr) {
 		code := subprocess.ExitCodeOf(exitErr)
 		if code == exitKilled {
-			fmt.Fprintln(workspaceNoticeWriter, "bubble: note: a program in the sandbox was killed (exit 137), most likely because the sandbox ran out of memory")
+			fmt.Fprintln(workspaceNoticeWriter, "bubble: note: the sandbox, or a program in it, was killed (exit 137). If it ran out of memory, run fewer things in parallel, such as fewer test workers")
 		}
 		return &subprocess.SilentExitError{Code: code}
 	}

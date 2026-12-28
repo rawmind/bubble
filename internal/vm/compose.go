@@ -539,6 +539,10 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	}
 	defer cleanup()
 
+	if out, err := runShellExec(vmName, "sudo", "sh", "-c", limitMemoryScript); err != nil {
+		return subprocess.WrapExitError("Failed to limit the memory of the stack", out, err)
+	}
+
 	composeArgs := []string{"sudo", "nerdctl", "compose", "-p", proj, "-f", stagedFile, "-f", stagedOverride}
 	composeArgs = append(composeArgs, "--project-directory", vmWorkspace, "up", "-d")
 	composeArgs = append(composeArgs, services...)

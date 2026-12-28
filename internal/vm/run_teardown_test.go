@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,18 +38,21 @@ func TestStartRunScript_PassesArgumentsAndExitCode(t *testing.T) {
 		"systemctl": "exit 0",
 		"nerdctl":   `printf '<%s>' "$@"; exit 7`,
 	}, scriptRunName, "nerdctl", "run", "", "a b", "$(id)")
-	require.Equal(t, "<run><--cgroup-parent><bubble.slice><--memory><9951424k><><a b><$(id)>", out)
+	require.Equal(t, "<run><--cgroup-parent><bubble.slice><--memory><9900000k><><a b><$(id)>", out)
 	require.Equal(t, 7, code)
 }
 
 func TestStartRunScript_LimitsMemory(t *testing.T) {
+	const set = `[ "$1" = is-active ] || echo "$@"`
+	const oomd = " ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=50% ManagedOOMMemoryPressureDurationSec=10s\nstarted\n"
 	cases := map[string]struct {
 		awk, systemctl, want string
 	}{
-		"leaves 1 GiB to the VM":     {awk: "echo 11000000", systemctl: `echo "$@"`, want: "set-property --runtime bubble.slice MemoryMax=9951424K\nstarted\n"},
-		"a small VM keeps half":      {awk: "echo 1500000", systemctl: `echo "$@"`, want: "set-property --runtime bubble.slice MemoryMax=750000K\nstarted\n"},
+		"leaves a tenth to the VM":   {awk: "echo 20000000", systemctl: set, want: "set-property --runtime bubble.slice MemoryMax=18000000K" + oomd},
+		"leaves at least 1 GiB":      {awk: "echo 8000000", systemctl: set, want: "set-property --runtime bubble.slice MemoryMax=6951424K" + oomd},
+		"a small VM keeps half":      {awk: "echo 1500000", systemctl: set, want: "set-property --runtime bubble.slice MemoryMax=750000K" + oomd},
 		"unknown memory":             {awk: "exit 0", systemctl: "exit 0"},
-		"the limit could not be set": {awk: "echo 11000000", systemctl: "exit 1"},
+		"the limit could not be set": {awk: "echo 8000000", systemctl: `[ "$1" = is-active ]`, want: "bubble: error: could not limit the memory of the sandbox\n"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -56,8 +60,34 @@ func TestStartRunScript_LimitsMemory(t *testing.T) {
 				"awk": tc.awk, "systemctl": tc.systemctl, "nerdctl": "echo started",
 			}, scriptRunName, "nerdctl", "run")
 			require.Equal(t, tc.want, out)
-			require.Equal(t, tc.want == "", code != 0, "without a limit the sandbox must not start")
+			require.Equal(t, strings.Contains(out, "started"), code == 0, "without a limit the sandbox must not start")
 		})
+	}
+}
+
+func TestStartRunScript_SetsUpTheWatchdogOnce(t *testing.T) {
+	for name, tc := range map[string]struct{ timeout, want string }{
+		"installed":        {timeout: `echo "$@" >> "$STATE/apt"`, want: "started\n"},
+		"no network in VM": {timeout: "exit 1", want: "bubble: warning: could not set up the memory watchdog, so a sandbox that runs out of memory may hang; bubble tries again at the next start\nstarted\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, _, code := runTeardownScript(t, startRunScript, map[string]string{
+				"awk": "echo 8000000", "systemctl": `[ "$1" != is-active ]`, "timeout": tc.timeout, "nerdctl": "echo started",
+			}, scriptRunName, "nerdctl", "run")
+			require.Zero(t, code)
+			require.Equal(t, "bubble: setting up the memory watchdog in the VM (only once)...\n"+tc.want, out)
+		})
+	}
+}
+
+func TestContainerExitError_ExplainsOnlyAKill(t *testing.T) {
+	orig := workspaceNoticeWriter
+	t.Cleanup(func() { workspaceNoticeWriter = orig })
+	for code, noted := range map[string]bool{"137": true, "1": false, "130": false} {
+		var notes bytes.Buffer
+		workspaceNoticeWriter = &notes
+		require.Error(t, containerExitError(exec.Command("sh", "-c", "exit "+code).Run(), "x"))
+		require.Equal(t, noted, strings.Contains(notes.String(), "run fewer things in parallel"), code)
 	}
 }
 

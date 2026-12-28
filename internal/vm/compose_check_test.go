@@ -167,8 +167,9 @@ func TestComposeOverride_ConfinesEveryService(t *testing.T) {
 	require.NoError(t, err)
 	var got struct {
 		Services map[string]struct {
-			Runtime     string   `yaml:"runtime"`
-			SecurityOpt []string `yaml:"security_opt"`
+			Runtime      string   `yaml:"runtime"`
+			SecurityOpt  []string `yaml:"security_opt"`
+			CgroupParent string   `yaml:"cgroup_parent"`
 		} `yaml:"services"`
 		Networks map[string]struct {
 			Name     string `yaml:"name"`
@@ -180,6 +181,7 @@ func TestComposeOverride_ConfinesEveryService(t *testing.T) {
 	for name, svc := range got.Services {
 		require.Equal(t, "runsc", svc.Runtime, name)
 		require.Equal(t, []string{"no-new-privileges"}, svc.SecurityOpt, name)
+		require.Equal(t, "bubble.slice", svc.CgroupParent, name)
 	}
 	require.Equal(t, "proj_default", got.Networks["app"].Name)
 	require.True(t, got.Networks["app"].External)

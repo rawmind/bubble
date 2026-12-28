@@ -17,13 +17,28 @@ import (
 
 const stoppedRunsDir = "/run/bubble/stopped"
 
+const memorySlice = "bubble.slice"
+
+const limitMemoryScript = `total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo) && [ -n "$total" ] || exit 1
+reserve=$((total / 10))
+[ "$reserve" -ge 1048576 ] || reserve=1048576
+limit=$((total - reserve))
+[ "$limit" -ge $((total / 2)) ] || limit=$((total / 2))
+if ! systemctl is-active --quiet systemd-oomd; then
+  echo "bubble: setting up the memory watchdog in the VM (only once)..." >&2
+  apt="timeout 120 env DEBIAN_FRONTEND=noninteractive apt-get -qq -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60"
+  { $apt update && $apt install -y --no-install-recommends systemd-oomd && systemctl enable --now systemd-oomd; } >/dev/null 2>&1 </dev/null ||
+    echo "bubble: warning: could not set up the memory watchdog, so a sandbox that runs out of memory may hang; bubble tries again at the next start" >&2
+fi
+systemctl set-property --runtime ` + memorySlice + ` MemoryMax="${limit}K" ManagedOOMMemoryPressure=kill ManagedOOMMemoryPressureLimit=50% ManagedOOMMemoryPressureDurationSec=10s </dev/null || {
+  echo "bubble: error: could not limit the memory of the sandbox" >&2
+  exit 1
+}
+`
+
 const startRunScript = `[ ! -e ` + stoppedRunsDir + `/"$1" ] || exit 130
 shift 3
-total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo) && [ -n "$total" ] || exit 1
-limit=$((total - 1048576))
-[ "$limit" -ge $((total / 2)) ] || limit=$((total / 2))
-systemctl set-property --runtime bubble.slice MemoryMax="${limit}K" </dev/null || exit 1
-exec nerdctl run --cgroup-parent bubble.slice --memory "${limit}k" "$@"`
+` + limitMemoryScript + `exec nerdctl run --cgroup-parent ` + memorySlice + ` --memory "${limit}k" "$@"`
 
 const removeRunScript = `name=$1$2
 mkdir -p ` + stoppedRunsDir + ` && : > ` + stoppedRunsDir + `/"$name" || exit 1

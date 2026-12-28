@@ -473,11 +473,13 @@ like `bubble run` does. Files in the workspace stay. Sessions
 cannot be detached: Ctrl-P Ctrl-Q goes to the program in the sandbox. A `SIGKILL` can leave the container running;
 `bubble status` then shows "Own session live: yes".
 
-**Memory.** The sessions in a VM can use its memory except for 1 GiB, which the VM keeps for
-itself (half, in a VM with less than 2 GiB). The limit covers all sessions together and each one on its
-own. Over it, Linux stops the programs that use the most, in any session of that VM: the shell prints
-`Killed`, and the exit code is 137. This can stop more than one program. Services started with
-`bubble compose` are not covered.
+**Memory.** All sessions and `bubble compose` services in a VM share one memory limit. It keeps a tenth
+of the VM's memory, at least 1 GiB, for the VM itself (half, in a VM with less than 2 GiB). Over the
+limit, Linux stops programs in the sandboxes: the shell prints `Killed`, and the exit code is 137. This
+can stop more programs than needed, or end a whole session, also another one in the same VM. If a
+session hangs because no memory is left, a watchdog in the VM (`systemd-oomd`, which bubble installs)
+ends it after some seconds. Files in the workspace stay. Many tools start one worker per CPU; if
+memory runs out, start fewer, for example with `--maxWorkers=4` for Jest. Image builds are not limited.
 
 **A VM that stops answering.** If the VM does not answer at the start of a command,
 bubble gives up after about a minute and prints what to do. If trying again does not help, run
