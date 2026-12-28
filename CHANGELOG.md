@@ -6,6 +6,11 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Documentation.** The README is now a short introduction. Everything else has a page of its own in
+  [docs](docs/README.md).
+
 ## [0.5.4] - 2026-12-28
 
 ### Fixed
@@ -14,7 +19,7 @@ All notable changes to bubble are documented here. The format follows
   needs, and sessions froze or ended without a reason. All sessions and `bubble compose` services in a
   VM now share a limit that keeps a tenth of the memory, at least 1 GiB, for the VM. Over it, programs
   in the sandbox are stopped, or the whole session ends. A session stuck without memory is ended after
-  some seconds. See [Memory](README.md#the-persistent-workspace). End sessions and stacks that are
+  some seconds. See [Memory](docs/workspaces.md#memory). End sessions and stacks that are
   already running and start them again to put them under the limit.
 - When a session ends, bubble turns off terminal modes that a killed program left on. Before, keys
   such as Ctrl-W could print codes like `9;5u` in your shell.
