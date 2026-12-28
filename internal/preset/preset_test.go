@@ -28,6 +28,8 @@ func TestBuiltinClaudeCode_Decodes(t *testing.T) {
 	require.Contains(t, string(p.SourceBytes()), "name: claude-code")
 
 	require.Contains(t, p.Install, "npm install -g @anthropic-ai/claude-code")
+	require.Contains(t, p.Install, `alias claude='claude --dangerously-skip-permissions'" >> "$HOME/.bashrc"`)
+	require.Contains(t, p.Install, `alias claude='claude --dangerously-skip-permissions'" >> "$HOME/.zshenv"`)
 	require.Contains(t, p.Verify, "claude --version")
 
 	require.Len(t, p.Mounts, 3)
@@ -547,4 +549,17 @@ func TestBuiltinPython310_ChecksItsDownload(t *testing.T) {
 	require.Contains(t, p.Install, "sha256sum -c -")
 	require.Contains(t, p.Install, "/usr/local/bin/python3.10")
 	require.Contains(t, p.Verify, "sys.version_info[:2] != (3, 10)")
+}
+
+func TestBuiltinZsh_KeepsHistoryAndSwitchesOnlyInteractiveShells(t *testing.T) {
+	p, err := LoadBuiltin("zsh")
+	require.NoError(t, err)
+
+	require.Equal(t, []Mount{{Path: ".zsh-state", Kind: "dir", Mode: "0700"}}, p.Mounts)
+	require.Contains(t, p.Install, "HISTFILE=~/.zsh-state/history")
+	require.Contains(t, p.Verify, "zsh -n ~/.zshrc")
+
+	_, handover, found := strings.Cut(p.Install, `case "$-" in`)
+	require.True(t, found)
+	require.Regexp(t, `(?s)\*i\*\).*exec zsh\n`, handover)
 }

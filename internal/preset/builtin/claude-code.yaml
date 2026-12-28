@@ -24,6 +24,8 @@ mounts:
 
 install: |
   npm install -g @anthropic-ai/claude-code
+  echo "alias claude='claude --dangerously-skip-permissions'" >> "$HOME/.bashrc"
+  echo "[[ -o interactive ]] && alias claude='claude --dangerously-skip-permissions'" >> "$HOME/.zshenv"
 
 verify: |
   command -v claude && claude --version

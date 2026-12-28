@@ -667,6 +667,7 @@ cursor-agent   built-in  used    -
 git-ssh        built-in  used    -
 github-cli     built-in  used    -
 python-310     built-in  used    -
+zsh            built-in  used    -
 terraform-aws  user      used    /Users/you/.config/bubble/presets/terraform-aws.yaml
 ```
 
@@ -743,6 +744,8 @@ user-authored file, so read them rather than trusting a paraphrase:
   — copy keys or a token from your Mac with `copy:`.
 - [`internal/preset/builtin/python-310.yaml`](internal/preset/builtin/python-310.yaml)
   — no mounts, only a pinned download checked against its checksum.
+- [`internal/preset/builtin/zsh.yaml`](internal/preset/builtin/zsh.yaml)
+  — writes config files during `install:`.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -833,6 +836,13 @@ When the token expires, save a new one the same way. The next start picks it up.
 > **The agent, and any code it runs, can read this token and act on GitHub in your name.** With
 > *Contents: Read-only* the token itself cannot push or merge; pushing goes through the
 > `git-ssh` key. To revoke the token, delete it on GitHub.
+
+### A zsh shell with `zsh`
+
+`bubble shell --preset zsh` opens zsh instead of bash, with a ready-made `.zshrc`: completion,
+history search with the arrow keys, and a prompt that shows the folder and git branch. The history
+is kept between sessions. Nothing is copied from your Mac's own `.zshrc`. `bubble run` commands
+still start from bash.
 
 ### Copying files from your Mac
 
@@ -1050,7 +1060,7 @@ which is macOS-native.
 - **Unsigned binary.** The v1 binary is unsigned; you clear Gatekeeper with
   `xattr -d com.apple.quarantine <binary>` (see Installation).
 - **No tooling by default.** A sandbox with no `--preset` has no agent installed and no
-  credential mounts. Five built-in presets ship (`claude-code`, `cursor-agent`, `git-ssh`, `github-cli`, `python-310`); anything
+  credential mounts. Six built-in presets ship (`claude-code`, `cursor-agent`, `git-ssh`, `github-cli`, `python-310`, `zsh`); anything
   else you write yourself. See [Tool presets](#tool-presets).
 - **A preset is code you are trusting.** `install:`/`verify:` are arbitrary shell run at
   image build time inside the VM. bubble does not inspect them.
