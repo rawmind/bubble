@@ -10,6 +10,9 @@ RUN useradd -m -s /bin/bash "$RUN_USER" \
   && echo "$RUN_USER ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/$RUN_USER" \
   && chmod 0440 "/etc/sudoers.d/$RUN_USER" \
   && chown -R "$RUN_USER":"$RUN_USER" "$(npm config get prefix)/lib/node_modules" "$(npm config get prefix)/bin" "$(npm config get prefix)/share" 2>/dev/null
+RUN printf '%s\n' "PS1='🫧 \\[\\e[36m\\]\\w\\[\\e[0m\\] \\$ '" >> "/home/$RUN_USER/.bashrc" \
+  && printf '%s\n' "PS1='🫧 \$PWD \$ '" > /etc/bubble-sh-prompt
+ENV ENV=/etc/bubble-sh-prompt
 {{.Layers}}ENV BUBBLE_DIR="/home/$RUN_USER/bubble"
 RUN git config --global --add safe.directory '*'
 RUN git config --global user.email "wanderer@bubble"

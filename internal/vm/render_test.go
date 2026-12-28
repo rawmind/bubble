@@ -104,7 +104,9 @@ func TestRender_BareDefaultHasNoPresetLayers(t *testing.T) {
 	require.NotContains(t, out, ".install.sh")
 	require.NotContains(t, out, ".verify.sh")
 	require.NotContains(t, out, "COPY ")
-	require.NotContains(t, out, ".bashrc", "no .bashrc PATH append without presets")
+	require.Equal(t, 1, strings.Count(out, ".bashrc"), "only the prompt goes into .bashrc without presets")
+	require.Contains(t, out, `PS1='🫧 `)
+	require.Contains(t, out, "ENV ENV=/etc/bubble-sh-prompt")
 
 	require.Contains(t, out, "USER wanderer")
 	require.Contains(t, out, "ENV LANG=C.UTF-8")
