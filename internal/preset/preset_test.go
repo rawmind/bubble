@@ -538,3 +538,13 @@ func TestPathHoisting_FirstWinsStable(t *testing.T) {
 	require.Nil(t, HoistPaths([]Preset{New("c", nil, []string{"", "   "}, "", "", "c", nil)}),
 		"blank entries contribute nothing")
 }
+
+func TestBuiltinPython310_ChecksItsDownload(t *testing.T) {
+	p, err := LoadBuiltin("python-310")
+	require.NoError(t, err)
+
+	require.Empty(t, p.Mounts)
+	require.Contains(t, p.Install, "sha256sum -c -")
+	require.Contains(t, p.Install, "/usr/local/bin/python3.10")
+	require.Contains(t, p.Verify, "sys.version_info[:2] != (3, 10)")
+}

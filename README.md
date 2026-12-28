@@ -666,6 +666,7 @@ claude-code    built-in  used    -
 cursor-agent   built-in  used    -
 git-ssh        built-in  used    -
 github-cli     built-in  used    -
+python-310     built-in  used    -
 terraform-aws  user      used    /Users/you/.config/bubble/presets/terraform-aws.yaml
 ```
 
@@ -740,6 +741,8 @@ user-authored file, so read them rather than trusting a paraphrase:
 - [`internal/preset/builtin/git-ssh.yaml`](internal/preset/builtin/git-ssh.yaml) and
   [`github-cli.yaml`](internal/preset/builtin/github-cli.yaml)
   — copy keys or a token from your Mac with `copy:`.
+- [`internal/preset/builtin/python-310.yaml`](internal/preset/builtin/python-310.yaml)
+  — no mounts, only a pinned download checked against its checksum.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -1047,7 +1050,7 @@ which is macOS-native.
 - **Unsigned binary.** The v1 binary is unsigned; you clear Gatekeeper with
   `xattr -d com.apple.quarantine <binary>` (see Installation).
 - **No tooling by default.** A sandbox with no `--preset` has no agent installed and no
-  credential mounts. Four built-in presets ship (`claude-code`, `cursor-agent`, `git-ssh`, `github-cli`); anything
+  credential mounts. Five built-in presets ship (`claude-code`, `cursor-agent`, `git-ssh`, `github-cli`, `python-310`); anything
   else you write yourself. See [Tool presets](#tool-presets).
 - **A preset is code you are trusting.** `install:`/`verify:` are arbitrary shell run at
   image build time inside the VM. bubble does not inspect them.

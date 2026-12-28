@@ -6,6 +6,10 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A built-in `python-310` preset: adds `python3.10`, `uv` and `uvx` to the sandbox.
+
 ## [0.5.1] - 2026-12-26
 
 ### Fixed
