@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -84,6 +85,8 @@ func stubResetVMCalls(t *testing.T) (pushArgs *[]string, pushCount *int, sentine
 			return []byte(""), nil
 		case isLivenessProbe(args):
 			return []byte(""), nil
+		case strings.HasSuffix(args[len(args)-1], "_limited"):
+			return []byte("no such network"), errors.New("exit status 1")
 		}
 		t.Fatalf("unexpected runShellExec args: %v", args)
 		return nil, nil

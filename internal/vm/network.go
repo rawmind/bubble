@@ -120,7 +120,7 @@ func isNetworkNotFound(msg string) bool {
 		strings.Contains(msg, "unable to find any network matching")
 }
 
-func EnsureNetwork(vmName string, cfg config.Config, networkName string) error {
+func EnsureNetwork(vmName string, cfg config.Config, networkName string, createFlags ...string) error {
 	out, err := runShellExec(vmName, "sudo", "nerdctl", "network", "inspect", networkName)
 	if err == nil {
 		return ensureLoopbackPatched(vmName, networkName)
@@ -135,7 +135,7 @@ func EnsureNetwork(vmName string, cfg config.Config, networkName string) error {
 		return err
 	}
 
-	if createOut, createErr := runShellExec(vmName, "sudo", "nerdctl", "network", "create", networkName); createErr != nil {
+	if createOut, createErr := runShellExec(vmName, append(append([]string{"sudo", "nerdctl", "network", "create"}, createFlags...), networkName)...); createErr != nil {
 		return subprocess.WrapExitError("Failed to create network", createOut, createErr)
 	}
 

@@ -137,6 +137,11 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	if networkName != "" {
 		args = append(args, "--network", networkName)
 	}
+	proxyArgs, err := siteProxyArgs(cfg, networkName)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, proxyArgs...)
 	for _, kv := range terminalEnv {
 		args = append(args, "-e", kv)
 	}
@@ -915,7 +920,7 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 	}
 	warnMissingCopyRecords(workspaceNoticeWriter, cfg)
 
-	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)
+	resolvedNet, cfg, err := sessionNetwork(vmName, cfg, networkName)
 	if err != nil {
 		return err
 	}
@@ -1028,7 +1033,7 @@ func RunCommand(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
-	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)
+	resolvedNet, cfg, err := sessionNetwork(vmName, cfg, networkName)
 	if err != nil {
 		return err
 	}
