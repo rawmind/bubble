@@ -52,6 +52,9 @@ func composeFakeExec(t *testing.T, order *[]string, capturedComposeArgs *[]strin
 			return []byte(""), nil
 		case len(args) >= 2 && args[0] == "sudo" && args[1] == "chown":
 			return []byte(""), nil
+		case args[len(args)-1] == limitMemoryScript:
+			*order = append(*order, "memory")
+			return nil, nil
 		case strings.Contains(joined, "compose") && strings.Contains(joined, "up"):
 			*order = append(*order, "compose")
 			*capturedComposeArgs = args
@@ -124,7 +127,7 @@ func TestComposeUp_PopulatedWorkspaceIsNotRecopied(t *testing.T) {
 	marks := stubComposeWorkspaceState(t, workspacePopulated, true)
 
 	require.NoError(t, ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", nil))
-	require.Equal(t, []string{"image", "net", "compose"}, order)
+	require.Equal(t, []string{"image", "net", "memory", "compose"}, order)
 	require.Zero(t, *marks)
 }
 
@@ -195,8 +198,8 @@ func TestComposeUp_CallOrderImageSyncNetworkCompose(t *testing.T) {
 	err := ComposeUp(cfg.Name, cfg, projectDir, "compose.yaml", nil)
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"image", "sync", "net", "compose"}, order,
-		"ensureShellImage must precede the workspace copy must precede EnsureNetwork must precede compose up")
+	require.Equal(t, []string{"image", "sync", "net", "memory", "compose"}, order,
+		"ensureShellImage must precede the workspace copy must precede EnsureNetwork must precede the memory limit must precede compose up")
 }
 
 func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {

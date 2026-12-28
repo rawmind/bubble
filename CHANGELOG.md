@@ -6,6 +6,15 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A session that used too much memory could take down its VM.** Linux then killed programs the VM
+  needs, and sessions froze or ended without a reason. All sessions and `bubble compose` services in a
+  VM now share a limit that keeps a tenth of the memory, at least 1 GiB, for the VM. Over it, programs
+  in the sandbox are stopped, or the whole session ends. A session stuck without memory is ended after
+  some seconds. See [Memory](README.md#the-persistent-workspace). End sessions and stacks that are
+  already running and start them again to put them under the limit.
+
 ## [0.5.3] - 2026-12-28
 
 ### Changed
