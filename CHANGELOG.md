@@ -6,6 +6,12 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `allow:` in a workspace file limits the sandbox to the sites you list, such as `github.com` or
+  `"*.npmjs.org"`. Everything else is blocked, including DNS and direct connections. See
+  [Allowed sites](docs/workspaces.md#allowed-sites) for what it does not cover.
+
 ## [0.6.1] - 2026-12-30
 
 ### Changed

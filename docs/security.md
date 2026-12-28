@@ -17,7 +17,7 @@ cannot do.
 | The rest of your Mac | Not visible in the sandbox |
 | Your Mac's logins and keys | Not in the sandbox, unless you use a preset that copies one |
 | Your project's code | The agent can read it and send it out |
-| The internet | Open. The agent can reach every site |
+| The internet | Open. The agent can reach every site, unless you [list the allowed ones](workspaces.md#allowed-sites) |
 | Other projects | Not visible, unless you add them |
 
 ## How it is isolated

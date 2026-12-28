@@ -10,6 +10,7 @@ bubble.
 - [Per-project VM and shared VM](#per-project-vm-vs-the-single-shared-vm)
 - [Non-interactive runs and the trust boundary](#non-interactive-runs-and-the-trust-boundary)
 - [Compose networks](#compose-networks)
+- [The network for allowed sites](#the-network-for-allowed-sites)
 
 ## The layering
 
@@ -393,6 +394,13 @@ lead out of the workspace. In the shared VM, bubble also looks for clashes of pu
 `container_name` with other projects before it starts anything.
 
 The allowed settings are `allowedComposeServiceKeys` in `internal/vm/compose_check.go`.
+
+## The network for allowed sites
+
+With `allow:`, the sandbox joins a CNI network of its own, `<project>_limited`, which has no route to the
+internet. nftables drops everything from its bridge except connections to a proxy (squid) in the VM. The proxy
+checks the requested name and, for HTTPS, the server name inside the connection, without decrypting it. It runs
+as its own user, outside the sandbox. A sandbox that should be limited does not start if this is not in place.
 
 ## Working on bubble inside bubble
 

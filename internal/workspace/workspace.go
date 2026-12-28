@@ -41,6 +41,11 @@ type Workspace struct {
 	Presets    []string `yaml:"presets"`
 	Repos      []Repo   `yaml:"repos"`
 
+	AllowNode yaml.Node `yaml:"allow"`
+
+	LimitSites bool     `yaml:"-"`
+	Allow      []string `yaml:"-"`
+
 	Name string `yaml:"-"`
 	File string `yaml:"-"`
 }
@@ -269,6 +274,9 @@ func (w *Workspace) normalize() error {
 				return fmt.Errorf("repos[%d] name: %w", i, err)
 			}
 		}
+	}
+	if err := w.readAllow(); err != nil {
+		return fmt.Errorf("allow: %w", err)
 	}
 	for i, p := range w.Presets {
 		if preset.IsSearchForm(p) {
