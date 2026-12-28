@@ -50,5 +50,5 @@ These are known and documented limits:
 Vulnerabilities in Lima, gVisor, containerd or nerdctl themselves should go to those projects.
 If the way bubble uses them causes the problem, write to us.
 
-See [Known Limitations](README.md#known-limitations) and
-[docs/architecture.md](docs/architecture.md) for how the isolation works.
+See [Security](docs/security.md) for what is protected, [Known limits](docs/troubleshooting.md#known-limits),
+and [Architecture](docs/architecture.md) for how the isolation works.
