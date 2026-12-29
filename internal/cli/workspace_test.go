@@ -162,7 +162,9 @@ func TestShellHintsAtTheWorkspaceOfThisFolder(t *testing.T) {
 
 	require.NotContains(t, start("shell"), "main repo of workspace")
 	t.Chdir(filepath.Join(home, "app"))
-	require.Contains(t, start("shell"), "bubble shell --ws acme")
+	hint := start("shell")
+	require.Contains(t, hint, "bubble shell --ws acme")
+	require.Contains(t, hint, "repos, presets and Dockerfile")
 	require.NotContains(t, start("shell", "--ws", "acme"), "main repo of workspace")
 }
 
@@ -221,6 +223,7 @@ func TestWorkspaceDockerfileAndItsOverride(t *testing.T) {
 	_, err = execRoot(t, []string{"shell", "--ws", "acme"})
 	require.ErrorContains(t, err, "dockerfile: path")
 	require.ErrorContains(t, err, "is a directory")
+	require.ErrorContains(t, err, "while starting workspace acme")
 	require.NoError(t, os.Remove(fromFile))
 	require.Empty(t, *starts)
 
@@ -233,6 +236,32 @@ func TestWorkspaceDockerfileAndItsOverride(t *testing.T) {
 	require.Len(t, *starts, 2)
 	require.Equal(t, fromFile, (*starts)[0].cfg.DockerfilePath)
 	require.Equal(t, fromFlag, (*starts)[1].cfg.DockerfilePath)
+}
+
+func TestDockerfileFlagWinsWhenTheWorkspaceDockerfileIsMissing(t *testing.T) {
+	home, starts := workspaceFixture(t, "main: ~/app\ndockerfile: ~/app/Dockerfile.dev\n")
+	fromFlag := filepath.Join(home, "elsewhere", "Dockerfile.other")
+	require.NoError(t, os.WriteFile(fromFlag, []byte("FROM scratch\n"), 0o600))
+
+	_, err := execRoot(t, []string{"shell", "--ws", "acme", "-f", "Dockerfile.other"})
+	require.NoError(t, err)
+	require.Len(t, *starts, 1)
+	require.Equal(t, fromFlag, (*starts)[0].cfg.DockerfilePath)
+}
+
+func TestWorkspaceRunUsesTheWorkspaceDockerfile(t *testing.T) {
+	home, _ := workspaceFixture(t, "main: ~/app\ndockerfile: ~/app/Dockerfile.dev\n")
+	fromFile := filepath.Join(home, "app", "Dockerfile.dev")
+	require.NoError(t, os.WriteFile(fromFile, []byte("FROM scratch\n"), 0o600))
+	var got string
+	runVMCommand = func(_ string, cfg config.Config, _ string, _ string, _ []string, _ vm.WorkspaceMode) error {
+		got = cfg.DockerfilePath
+		return nil
+	}
+
+	_, err := execRoot(t, []string{"run", "--ws", "acme", "--", "true"})
+	require.NoError(t, err)
+	require.Equal(t, fromFile, got)
 }
 
 func TestWorkspaceSetsAStoredWritableRepoBackToReadOnly(t *testing.T) {
