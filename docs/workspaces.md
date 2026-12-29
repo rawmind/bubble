@@ -113,6 +113,7 @@ bubble export --ws acme --apply
 
 - Paths start with `/` or `~/`.
 - It is the same sandbox that `bubble shell` uses in the `main` folder.
+  Without `--ws`, bubble ignores the saved presets and Dockerfile, and rebuilds the image without them.
 - Removing a repo from the file does not delete its copy. bubble prints the command that does.
 - bubble reads these files only from your own settings folder, never from a project.
 

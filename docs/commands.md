@@ -32,7 +32,7 @@ bubble shell --ws acme
 | `--ws <name>` | Use a saved setup |
 | `--with <path>[=<name>][:rw]` | [Add another repo](workspaces.md#add-other-repos) |
 | `--as <name>` | Name of the project's folder in the sandbox |
-| `-f`, `--file <Dockerfile>` | Build the sandbox from your own Dockerfile |
+| `-f`, `--file <Dockerfile>` | Build the sandbox from [your own Dockerfile](presets.md#your-own-dockerfile). Replaces the one from a saved setup |
 | `--shared` | Use [one VM with your other projects](workspaces.md#one-vm-for-several-projects) |
 | `--network <name>` | Join another container network |
 
