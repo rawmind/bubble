@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -55,15 +54,17 @@ absolute path, so re-running "bubble shell" from the same project resumes
 the same sandbox.
 
 With --ws <name> it starts a named workspace instead, from any folder. The file
-~/.config/bubble/workspaces/<name>.yaml gives its main repo, other repos and presets:
+~/.config/bubble/workspaces/<name>.yaml gives its main repo, other repos, presets and Dockerfile:
 
   main: ~/work/app
   presets: [claude-code]
+  dockerfile: ~/work/app/Dockerfile.dev
   repos:
     - path: ~/work/lib
       writable: true
 
-Relative paths in --with, --preset and -f still start at the current folder.`,
+Relative paths in --with, --preset and -f still start at the current folder.
+-f replaces the Dockerfile of the workspace.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if !cmd.Flags().Changed("ws") {
 			hintWorkspace()
@@ -144,27 +145,8 @@ func prepareSandbox(cmd *cobra.Command) (sandboxTarget, error) {
 		return sandboxTarget{}, fmt.Errorf("bubble: error: refusing to silently switch a shared-bound project to a per-project VM; re-run with --shared")
 	}
 
-	if dockerfileFlag != "" {
-		resolved := dockerfileFlag
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(cwd, resolved)
-		}
-		info, statErr := os.Stat(resolved)
-		if statErr != nil {
-			return sandboxTarget{}, fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, statErr)
-		}
-		if info.IsDir() {
-			return sandboxTarget{}, fmt.Errorf("bubble: error: -f path %q is a directory, not a Dockerfile", resolved)
-		}
-		probe, openErr := os.Open(resolved)
-		if openErr != nil {
-			return sandboxTarget{}, fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", resolved, openErr)
-		}
-		probe.Close()
-		if bad := preset.MarkerLineBreaker(resolved); bad != "" {
-			return sandboxTarget{}, fmt.Errorf("bubble: error: -f path %q contains %s; it would forge a line boundary in the image-built marker", resolved, bad)
-		}
-		cfg.DockerfilePath = resolved
+	if cfg.DockerfilePath, err = req.dockerfile(); err != nil {
+		return sandboxTarget{}, err
 	}
 
 	presets, err := req.presets()

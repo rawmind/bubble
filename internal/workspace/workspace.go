@@ -34,11 +34,12 @@ type Repo struct {
 }
 
 type Workspace struct {
-	Main    string   `yaml:"main"`
-	As      string   `yaml:"as"`
-	Shared  bool     `yaml:"shared"`
-	Presets []string `yaml:"presets"`
-	Repos   []Repo   `yaml:"repos"`
+	Main       string   `yaml:"main"`
+	As         string   `yaml:"as"`
+	Shared     bool     `yaml:"shared"`
+	Dockerfile string   `yaml:"dockerfile"`
+	Presets    []string `yaml:"presets"`
+	Repos      []Repo   `yaml:"repos"`
 
 	Name string `yaml:"-"`
 	File string `yaml:"-"`
@@ -248,6 +249,11 @@ func (w *Workspace) normalize() error {
 	if w.As != "" {
 		if err := config.ValidRepoName(w.As); err != nil {
 			return fmt.Errorf("as: %w", err)
+		}
+	}
+	if w.Dockerfile != "" {
+		if w.Dockerfile, err = fullPath(home, w.Dockerfile); err != nil {
+			return fmt.Errorf("dockerfile: %w", err)
 		}
 	}
 	for i := range w.Repos {

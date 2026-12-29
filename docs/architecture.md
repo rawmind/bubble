@@ -269,7 +269,8 @@ The sandbox image is not a fixed recipe. It is rendered in Go
   the user's file.
 - **The `image-built` marker** is a four-line file. Line 1 is a combined hash, line 2
   the RFC3339 build timestamp, line 3 the human-readable selection that `bubble status`
-  prints, and line 4 the resolved custom Dockerfile path (empty without `-f`). The
+  prints, and line 4 the resolved custom Dockerfile path, from `-f` or a named
+  workspace's `dockerfile:` (empty without either). The
   marker schema version is *not* a line — it is folded into line 1's hash, which is
   what makes a version bump read as stale everywhere at once. One hash over both build
   artifacts, the run user, the base-image ref and the selection, so a stale image
@@ -400,6 +401,15 @@ The allowed settings are `allowedComposeServiceKeys` in `internal/vm/compose_che
 ```
 bubble shell -f Dockerfile.bubble --preset claude-code
 go test ./...
+```
+
+To start it from any folder with `bubble shell --ws bubble`, save this as
+`~/.config/bubble/workspaces/bubble.yaml`, with the path of your copy of the repo:
+
+```yaml
+main: ~/projects/bubble
+dockerfile: ~/projects/bubble/Dockerfile.bubble
+presets: [claude-code]
 ```
 
 The integration tests start real VMs, so run those on the Mac.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -149,6 +150,40 @@ func (r sandboxRequest) presets() ([]preset.Preset, error) {
 	return preset.Combine(fromFile, fromFlags)
 }
 
+func (r sandboxRequest) dockerfile() (string, error) {
+	if dockerfileFlag != "" {
+		path := dockerfileFlag
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(r.callerDir, path)
+		}
+		return path, checkDockerfile("-f", path)
+	}
+	if r.workspace == nil || r.workspace.Dockerfile == "" {
+		return "", nil
+	}
+	path := r.workspace.Dockerfile
+	return path, r.explain(checkDockerfile("dockerfile:", path))
+}
+
+func checkDockerfile(setting, path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", path, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("bubble: error: %s path %q is a directory, not a Dockerfile", setting, path)
+	}
+	probe, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", path, err)
+	}
+	probe.Close()
+	if bad := preset.MarkerLineBreaker(path); bad != "" {
+		return fmt.Errorf("bubble: error: %s path %q contains %s; it would forge a line boundary in the image-built marker", setting, path, bad)
+	}
+	return nil
+}
+
 func (r sandboxRequest) announce() {
 	if r.workspace != nil {
 		fmt.Fprintf(os.Stderr, "bubble: workspace %s (main: %s)\n", r.workspace.Name, sanitizeInline(r.projectDir))
@@ -218,7 +253,7 @@ func hintWorkspace() {
 		fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s, but the workspace file spells it %q, so `bubble shell --ws %s` uses a different sandbox than this one; to use one sandbox, set main: to %q\n", w.Name, w.Main, w.Name, cwd)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s; use `bubble shell --ws %s` to start with its repos and presets\n", names[0], names[0])
+	fmt.Fprintf(os.Stderr, "bubble: note: this folder is the main repo of workspace %s; use `bubble shell --ws %s` to start with its repos, presets and Dockerfile\n", names[0], names[0])
 }
 
 func completeWorkspaceNames(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

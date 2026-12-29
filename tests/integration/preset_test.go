@@ -136,7 +136,7 @@ func TestIntegration_PresetsWithCustomDockerfile(t *testing.T) {
 
 	script := strings.Join([]string{
 		`[ "$(id -un)" = "` + runUser + `" ] && ` + userCmd,
-		`claude_bin="$(command -v claude 2>/dev/null)"; [ -n "$claude_bin" ] && [ -x "$claude_bin" ] && ` + artifactCmd,
+		`claude_bin="$(type -P claude)"; [ -n "$claude_bin" ] && [ -x "$claude_bin" ] && ` + artifactCmd,
 		`[ "$(stat -c '%U' "$HOME/.claude")" = "` + runUser + `" ] && ` + ownerCmd,
 	}, "\n")
 

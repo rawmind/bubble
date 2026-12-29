@@ -104,7 +104,8 @@ bubble shell -f ./Dockerfile.dev --preset claude-code
 ```
 
 bubble builds your Dockerfile first and adds the presets on top. Without `-f` it uses its own image.
-Use `-f` every time, like `--preset`.
+Use `-f` every time, like `--preset`, or put `dockerfile: ~/work/app/Dockerfile.dev` in your
+[saved setup](workspaces.md#save-your-setup). `-f` replaces the one from the saved setup.
 
 Your Dockerfile must create a user named `wanderer` with a home folder, for example with
 `RUN useradd -m -s /bin/bash wanderer`. Some presets, such as `git-ssh`, also need `sudo` without a
