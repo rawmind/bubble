@@ -143,6 +143,13 @@ allow:
 - A blocked HTTPS site shows up as `Connection reset by peer`, a blocked HTTP site as error 403.
 - Changes to the list apply from the next start with `--ws`, also to sessions that are already open.
 
+To see what the sandbox asked for, and what to add to the list:
+
+```
+bubble network log --ws acme
+bubble network log --ws acme --blocked
+```
+
 **What it does not do**
 
 - **An allowed site can still receive your code.** An agent that may reach `github.com` can push to any

@@ -326,8 +326,8 @@ automatically.
 bubble's commands fall into two side-effect classes, and each command states its class
 in its own help text:
 
-- **Read-only.** `bubble ls` and `bubble status` inspect state and **never** create,
-  start, build, or destroy anything. They exit `0` regardless of sandbox state — a
+- **Read-only.** `bubble ls`, `bubble status` and `bubble network log` inspect state and **never**
+  create, start, build, or destroy anything. `ls` and `status` exit `0` regardless of sandbox state — a
   non-zero exit means the inspection itself failed (for example `limactl` being
   unavailable), not that your sandbox is in a bad state.
 - **Mutating.** `bubble shell`, `bubble run` and `bubble compose up` ensure/create the VM
