@@ -416,15 +416,16 @@ the program and its rules, and the next session starts them again.
 
 ## Use your own build
 
-On your Mac, this makes the `bubble` command run your copy of the repo instead of the Homebrew version, and back:
+On your Mac, this makes the `bubble` command run your copy of the repo in `~/projects/bubble`
+instead of the Homebrew version, and back:
 
 ```
-scripts/use.sh dev       # build this copy and use it
+scripts/use.sh dev       # build your copy and use it
 scripts/use.sh brew      # use the Homebrew version again
 scripts/use.sh           # show which one is in use
 ```
 
-Run `dev` again after each change. Both versions use the same VMs and settings. To upgrade the Homebrew version,
+For a copy in another folder, run `scripts/use.sh dev <folder>`. Run `dev` again after each change. Both versions use the same VMs and settings. To upgrade the Homebrew version,
 switch to `brew` first.
 
 ## Working on bubble inside bubble
