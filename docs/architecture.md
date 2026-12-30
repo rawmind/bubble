@@ -425,8 +425,8 @@ scripts/use.sh brew      # use the Homebrew version again
 scripts/use.sh           # show which one is in use
 ```
 
-For a copy in another folder, run `scripts/use.sh dev <folder>`. Run `dev` again after each change. Both versions use the same VMs and settings. To upgrade the Homebrew version,
-switch to `brew` first.
+For a copy in another folder, run `scripts/use.sh dev <folder>`. Run `dev` again after each change. Both versions
+use the same VMs and settings. To upgrade the Homebrew version, switch to `brew` first.
 
 ## Working on bubble inside bubble
 
