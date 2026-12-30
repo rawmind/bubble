@@ -421,4 +421,4 @@ dockerfile: ~/projects/bubble/Dockerfile.bubble
 presets: [claude-code]
 ```
 
-The integration tests start real VMs, so run those on the Mac.
+The integration tests start real VMs, so run those on the Mac. See [Testing](testing.md).
