@@ -7,6 +7,7 @@ save its setup under a name.
 - [Get new changes from your Mac](#get-new-changes-from-your-mac)
 - [Add other repos](#add-other-repos)
 - [Save your setup](#save-your-setup)
+- [Allowed sites](#allowed-sites)
 - [One VM for several projects](#one-vm-for-several-projects)
 - [Memory](#memory)
 
@@ -106,6 +107,7 @@ bubble export --ws acme --apply
 | `presets` | Tools to install, in this order. See [Presets](presets.md) |
 | `repos` | Other repos: `path`, and if needed `name` and `writable: true` |
 | `dockerfile` | [Your own Dockerfile](presets.md#your-own-dockerfile), instead of bubble's image |
+| `allow` | The only [sites the agent can reach](#allowed-sites) |
 | `as` | Another folder name for the main project in the sandbox |
 | `shared` | `true` puts it in [one VM with your other projects](#one-vm-for-several-projects) |
 
@@ -116,6 +118,50 @@ bubble export --ws acme --apply
   Without `--ws`, bubble ignores the saved presets and Dockerfile, and rebuilds the image without them.
 - Removing a repo from the file does not delete its copy. bubble prints the command that does.
 - bubble reads these files only from your own settings folder, never from a project.
+
+## Allowed sites
+
+By default the agent can reach the whole internet. `allow` in a [saved setup](#save-your-setup) limits the
+sandbox to the sites you list:
+
+```yaml
+main: ~/work/app
+presets: [claude-code]
+allow:
+  - api.anthropic.com
+  - github.com
+  - "*.npmjs.org"
+```
+
+- `github.com` allows only that name. `"*.npmjs.org"` allows every name below `npmjs.org`, but not
+  `npmjs.org` itself. `allow: []` blocks every site.
+- Claude Code needs `api.anthropic.com`. To log in with a Claude account, also add `claude.ai` and
+  `platform.claude.com`, and keep them: the login is renewed there. Updates come from `downloads.claude.ai`.
+- Only HTTP on port 80 and HTTPS on port 443 get through, and only for programs that use the `HTTP_PROXY`
+  and `HTTPS_PROXY` variables, as curl, git, npm, pip and Claude Code do. For git, use `https://` addresses
+  instead of SSH.
+- A blocked HTTPS site shows up as `Connection reset by peer`, a blocked HTTP site as error 403.
+- Changes to the list apply from the next start with `--ws`, also to sessions that are already open.
+
+To see what the sandbox asked for, and what to add to the list:
+
+```
+bubble network log --ws acme
+bubble network log --ws acme --blocked
+```
+
+**What it does not do**
+
+- **An allowed site can still receive your code.** An agent that may reach `github.com` can push to any
+  repo there that it has access to. Keep the list short.
+- **It checks names, not content.** Some networks that host many sites, such as CDNs, may pass a request
+  inside an allowed connection on to another of their sites.
+- It works only with `--ws`. `bubble shell` in the same folder without `--ws` is not limited.
+- It does not limit the image build, so install steps of presets can reach every site.
+- **It does not limit compose services.** Containers that `bubble compose up` starts can reach every site. The
+  limited sandbox cannot talk to them: it does not start while the stack is up, and a stack started later is out
+  of its reach.
+- It cannot be used together with `--network`.
 
 ## One VM for several projects
 

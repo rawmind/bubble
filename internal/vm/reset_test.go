@@ -4,9 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"bubble/internal/config"
+	"bubble/internal/network"
 	"bubble/internal/subprocess"
 
 	"github.com/stretchr/testify/require"
@@ -82,7 +84,7 @@ func TestResetWorkspace_RefusesUnderRunningComposeStack(t *testing.T) {
 		stubResetLiveSessions(t, nil)
 		stubResetVMCallsFatal(t, "reset must not delete the bind-mount sources a running compose stack holds open")
 		stubResetProjectContainers(t, []ContainerRow{
-			{Project: composeProjectNameFor(cfg.Name), Service: "db", Name: "db-1", Status: "Up 3 minutes"},
+			{Project: network.ComposeProject(cfg.Name), Service: "db", Name: "db-1", Status: "Up 3 minutes"},
 		}, nil)
 
 		err := ResetWorkspace(cfg.Name, cfg, t.TempDir(), true)
@@ -101,8 +103,8 @@ func TestResetWorkspace_RefusesUnderRunningComposeStack(t *testing.T) {
 		stubResetLiveSessions(t, nil)
 		_, pushCount, _ := stubResetVMCalls(t)
 		stubResetProjectContainers(t, []ContainerRow{
-			{Project: composeProjectNameFor("bubble-otherproj-ffffffffffffffff"), Name: "web-1"},
-			{Project: composeProjectNameFor("bubble-thirdproj-1111111111111111"), Name: "api-1"},
+			{Project: network.ComposeProject("bubble-otherproj-ffffffffffffffff"), Name: "web-1"},
+			{Project: network.ComposeProject("bubble-thirdproj-1111111111111111"), Name: "api-1"},
 		}, nil)
 
 		require.NoError(t, ResetWorkspace(cfg.Name, cfg, t.TempDir(), true))
@@ -147,7 +149,7 @@ func TestResetWorkspace_RefusesUnderLiveExport(t *testing.T) {
 func TestGuardAgainstLiveResetClobber_PredicateOrder(t *testing.T) {
 	routeShellOutputToShellExec(t)
 	cfg := config.Config{MainRepo: "proj", Name: "bubble-testshell-0000000000000000", ContainerdUser: "wanderer"}
-	allStacks := []ContainerRow{{Project: composeProjectNameFor(cfg.Name)}}
+	allStacks := []ContainerRow{{Project: network.ComposeProject(cfg.Name)}}
 
 	t.Run("a live session wins over a running stack and an in-flight export", func(t *testing.T) {
 		stubResetLiveSessions(t, []string{cfg.Name})
@@ -345,6 +347,8 @@ func TestResetThenEntryPerformsNoSecondCopy(t *testing.T) {
 			return []byte(""), nil
 		case isLivenessProbe(args):
 			return []byte(""), nil
+		case strings.HasSuffix(args[len(args)-1], "_limited"):
+			return []byte("no such network"), errors.New("exit status 1")
 		}
 		t.Fatalf("unexpected runShellExec args: %v", args)
 		return nil, nil

@@ -11,6 +11,7 @@ Run these commands on your Mac, in your project's folder. Most of them take `--w
 | [`bubble reset`](#bubble-reset) | Copies your project in again |
 | [`bubble status`](#bubble-status) | Shows this project's sandbox |
 | [`bubble ls`](#bubble-ls) | Lists all sandboxes |
+| [`bubble network log`](#bubble-network-log) | Lists the sites the sandbox asked for |
 | [`bubble repo`](#bubble-repo) | Lists or removes added repos |
 | [`bubble presets ls`](#bubble-presets-ls) | Lists presets |
 | [`bubble compose`](#bubble-compose) | Runs databases and other services safely in the sandbox |
@@ -100,6 +101,23 @@ anything.
 
 Lists all sandbox VMs and what runs in them. `*` marks the one of the current project. It never changes
 anything.
+
+## `bubble network log`
+
+Lists the sites the sandbox asked for, if its saved setup has [`allow`](workspaces.md#allowed-sites). Each row
+has the time, the result, how much was sent and received, and the site. The VM must be running. It never
+changes anything.
+
+| Option | Meaning |
+|---|---|
+| `--blocked` | Show only what was blocked |
+| `--tail <n>` | Show the latest `n` requests instead of 100. `0` shows all |
+
+- The log is written outside the sandbox, so the agent cannot edit it. It holds site names, not paths.
+- Programs that do not use the proxy are blocked, but leave no trace in the log.
+- `bubble reset` keeps the log, `bubble destroy` deletes it. The VM drops the oldest entries when its logs get
+  too big. To keep an agent from pushing them out quickly, it can open only about 50 connections a second
+  after the first 1000. bubble says so when a log is too long to read in full.
 
 ## `bubble repo`
 

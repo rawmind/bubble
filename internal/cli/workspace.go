@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -184,10 +185,31 @@ func checkDockerfile(setting, path string) error {
 	return nil
 }
 
-func (r sandboxRequest) announce() {
-	if r.workspace != nil {
-		fmt.Fprintf(os.Stderr, "bubble: workspace %s (main: %s)\n", r.workspace.Name, sanitizeInline(r.projectDir))
+func (r sandboxRequest) limitSites(cfg *config.Config) error {
+	if r.workspace == nil || !r.workspace.LimitSites {
+		return nil
 	}
+	if networkFlag != "" {
+		return errors.New("bubble: error: --network does not work together with allow:, which gives the sandbox a network of its own; leave out --network")
+	}
+	cfg.LimitSites = true
+	cfg.AllowedSites = r.workspace.Allow
+	return nil
+}
+
+func (r sandboxRequest) announce() {
+	if r.workspace == nil {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "bubble: workspace %s (main: %s)\n", r.workspace.Name, sanitizeInline(r.projectDir))
+	if !r.workspace.LimitSites {
+		return
+	}
+	sites := strings.Join(r.workspace.Allow, ", ")
+	if sites == "" {
+		sites = "none"
+	}
+	fmt.Fprintf(os.Stderr, "bubble: sites the sandbox can reach: %s\n", sites)
 }
 
 func workspacesOnVM(vmName string, bySandbox map[string]string) string {

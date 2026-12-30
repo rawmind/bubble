@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"bubble/internal/config"
+	"bubble/internal/network"
 )
 
 const resetBusyRefusal = "bubble: error: refusing to reset the sandbox workspace while another bubble session, run, reset or compose start is using it or just starting — wait for it to finish or exit it first, then re-run"
@@ -76,6 +77,9 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 
 	err = withWorkspaceLock(cfg, func(lock workspaceLock) error {
 		if err := guardAgainstLiveResetClobber(vmName, cfg); err != nil {
+			return err
+		}
+		if err := network.RemoveLimit(Guest(vmName), cfg); err != nil {
 			return err
 		}
 		return populateWorkspace(lock, vmName, cfg, projectDir)

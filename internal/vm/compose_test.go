@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"bubble/internal/config"
+	"bubble/internal/network"
 	"bubble/internal/subprocess"
 )
 
@@ -221,14 +222,14 @@ func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
-		"-p", composeProjectNameFor(cfg.Name),
+		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/run/bubble/stage/compose.yaml",
 		"-f", "/run/bubble/stage/override.yaml",
 		"--project-directory", "/home/testuser/workspace",
 		"up", "-d",
 	}
 	require.Equal(t, expected, composeArgs,
-		"-p must be composeProjectNameFor(cfg.Name), never a bare directory basename")
+		"-p must be network.ComposeProject(cfg.Name), never a bare directory basename")
 }
 
 func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
@@ -250,7 +251,7 @@ func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
-		"-p", composeProjectNameFor(cfg.Name),
+		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/run/bubble/stage/compose.yaml",
 		"-f", "/run/bubble/stage/override.yaml",
 		"--project-directory", "/home/testuser/workspace",
@@ -389,7 +390,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 		err := ComposeUp(SharedVMName, cfg, t.TempDir(), "compose.yaml", nil)
 		require.Error(t, err)
 		msg := err.Error()
-		require.Contains(t, msg, "ip link delete "+bridgeInterfaceFor(networkNameFor(cfg.Name)),
+		require.Contains(t, msg, "ip link delete "+network.BridgeFor(network.ComposeNetwork(cfg.Name)),
 			"the remediation must name the actual leaked bridge link — `nerdctl network rm` cannot clear it "+
 				"(after down the conflist is already gone, and nerdctl skips bridge teardown anyway)")
 		require.NotContains(t, msg, "network rm",
@@ -412,7 +413,7 @@ func TestComposeUp_StaleBridgeMessage(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "bubble destroy",
 			"the per-project stale-bridge remediation must keep naming bubble destroy")
-		require.Contains(t, err.Error(), "ip link delete "+bridgeInterfaceFor(networkNameFor(cfg.Name)),
+		require.Contains(t, err.Error(), "ip link delete "+network.BridgeFor(network.ComposeNetwork(cfg.Name)),
 			"per-project users must also get the targeted, non-destructive command")
 	})
 }
@@ -568,7 +569,7 @@ func TestComposeDown_DefaultArgvOmitsVolumes(t *testing.T) {
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
-		"-p", composeProjectNameFor(cfg.Name),
+		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/s/compose.yaml",
 		"--project-directory", "/s",
 		"down",
@@ -656,7 +657,7 @@ func TestComposeLogs_FollowRoutesThroughStreamSeam(t *testing.T) {
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
-		"-p", composeProjectNameFor(cfg.Name),
+		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/s/compose.yaml",
 		"--project-directory", "/s",
 		"logs", "-f", "api",
@@ -689,7 +690,7 @@ func TestComposeLogs_TailRoutesThroughBufferedExec(t *testing.T) {
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
-		"-p", composeProjectNameFor(cfg.Name),
+		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/s/compose.yaml",
 		"--project-directory", "/s",
 		"logs", "--tail", "100",
@@ -813,7 +814,7 @@ func TestComposePs_ArgvPinsProjectAndFileNoExtraFlags(t *testing.T) {
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
-		"-p", composeProjectNameFor(cfg.Name),
+		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/s/compose.yaml",
 		"--project-directory", "/s",
 		"ps",
@@ -850,7 +851,7 @@ func TestComposeRestart_EmptyServiceRestartsAll(t *testing.T) {
 
 	expected := []string{
 		"sudo", "nerdctl", "compose",
-		"-p", composeProjectNameFor(cfg.Name),
+		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/s/compose.yaml",
 		"--project-directory", "/s",
 		"restart",
@@ -1160,7 +1161,7 @@ func TestPreflightSharedPortCollision_ExcludesOwnProject(t *testing.T) {
 	doc := parseComposeDoc(t, "services:\n  db:\n    image: postgres\n    ports:\n      - \"5432:5432\"\n")
 
 	runShellExec = func(name string, args ...string) ([]byte, error) {
-		return []byte(fmt.Sprintf(`{"Ports":"0.0.0.0:5432->5432/tcp","Labels":"com.docker.compose.project=%s"}`, composeProjectNameFor(cfg.Name))), nil
+		return []byte(fmt.Sprintf(`{"Ports":"0.0.0.0:5432->5432/tcp","Labels":"com.docker.compose.project=%s"}`, network.ComposeProject(cfg.Name))), nil
 	}
 
 	require.NoError(t, preflightSharedPortCollision(SharedVMName, cfg, doc, nil),
@@ -1410,7 +1411,7 @@ func TestPreflightSharedNameCollision(t *testing.T) {
 		require.ErrorContains(t, err, "not part of any compose stack")
 	})
 	t.Run("this project's own container is fine", func(t *testing.T) {
-		stubSharedContainers(t, `{"Names":"shared-db","Labels":"com.docker.compose.project=`+composeProjectNameFor(cfg.Name)+`"}`)
+		stubSharedContainers(t, `{"Names":"shared-db","Labels":"com.docker.compose.project=`+network.ComposeProject(cfg.Name)+`"}`)
 		require.NoError(t, preflightSharedNameCollision(SharedVMName, cfg, namedComposeDoc(t), nil))
 	})
 	t.Run("a service that is not started is ignored", func(t *testing.T) {

@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"bubble/internal/config"
+	"bubble/internal/network"
 	"bubble/internal/subprocess"
 )
 
@@ -301,7 +302,7 @@ func preflightSharedPortCollision(vmName string, cfg config.Config, doc composeD
 		return nil
 	}
 
-	ownProject := composeProjectNameFor(cfg.Name)
+	ownProject := network.ComposeProject(cfg.Name)
 	for _, port := range desired {
 		sibling, held := running[port]
 		if !held || sibling == ownProject {
@@ -338,7 +339,7 @@ func preflightSharedNameCollision(vmName string, cfg config.Config, doc composeD
 	if err != nil {
 		return subprocess.WrapExitError("Failed to list the containers in the shared VM", out, err)
 	}
-	own := composeProjectNameFor(cfg.Name)
+	own := network.ComposeProject(cfg.Name)
 	for _, line := range strings.Split(string(out), "\n") {
 		var row psRow
 		if strings.TrimSpace(line) == "" || json.Unmarshal([]byte(line), &row) != nil || !wanted[row.Names] {
@@ -394,7 +395,7 @@ func composeVMPaths(vmName string, cfg config.Config, vmRelComposeFile string) (
 	}
 	vmWorkspace = guestHome + "/" + workspaceRelPathFor(vmName, cfg)
 	vmFile = vmWorkspace + "/" + vmRelComposeFile
-	proj = composeProjectNameFor(cfg.Name)
+	proj = network.ComposeProject(cfg.Name)
 	return proj, vmWorkspace, vmFile, nil
 }
 
@@ -403,7 +404,7 @@ func isStaleBridgeError(msg string) bool {
 }
 
 func staleBridgeRemediation(vmName string, cfg config.Config, netName string) error {
-	bridge := bridgeInterfaceFor(netName)
+	bridge := network.BridgeFor(netName)
 	if cfg.IsShared(vmName) {
 		return fmt.Errorf("bubble: error: the project network could not be recreated because a previous down left a stale %s bridge — run 'sudo ip link delete %s' inside the shared VM %s and retry; leave the shared VM itself running", bridge, bridge, SharedVMName)
 	}
@@ -521,8 +522,8 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 		}
 	}
 
-	netName := networkNameFor(cfg.Name)
-	if err := EnsureNetwork(vmName, cfg, netName); err != nil {
+	netName := network.ComposeNetwork(cfg.Name)
+	if err := network.Ensure(Guest(vmName), netName); err != nil {
 		if isStaleBridgeError(strings.ToLower(err.Error())) {
 			return staleBridgeRemediation(vmName, cfg, netName)
 		}
@@ -569,7 +570,7 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 }
 
 func ComposeDown(vmName string, cfg config.Config, _, _ string, dropVolumes bool) error {
-	proj := composeProjectNameFor(cfg.Name)
+	proj := network.ComposeProject(cfg.Name)
 	services, err := composeStackServices(vmName, proj)
 	if err != nil {
 		return err
@@ -605,7 +606,7 @@ func ComposeDown(vmName string, cfg config.Config, _, _ string, dropVolumes bool
 }
 
 func ComposeLogs(vmName string, cfg config.Config, _, service string, follow bool, tail int) error {
-	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
+	services, err := composeStackServices(vmName, network.ComposeProject(cfg.Name))
 	if err != nil {
 		return err
 	}
@@ -639,7 +640,7 @@ func ComposeLogs(vmName string, cfg config.Config, _, service string, follow boo
 }
 
 func ComposePs(vmName string, cfg config.Config, _ string) error {
-	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
+	services, err := composeStackServices(vmName, network.ComposeProject(cfg.Name))
 	if err != nil {
 		return err
 	}
@@ -661,7 +662,7 @@ func ComposeRestart(vmName string, cfg config.Config, _, service string) error {
 	}
 	defer session.release()
 
-	services, err := composeStackServices(vmName, composeProjectNameFor(cfg.Name))
+	services, err := composeStackServices(vmName, network.ComposeProject(cfg.Name))
 	if err != nil {
 		return err
 	}

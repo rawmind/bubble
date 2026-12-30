@@ -24,6 +24,9 @@ type Config struct {
 	AddedRepos     []Repo
 	RepoAs         string
 	RepoAdds       []RepoAdd
+	LimitSites     bool
+	AllowedSites   []string
+	SiteProxy      string
 }
 
 func BaseDir() (string, error) {

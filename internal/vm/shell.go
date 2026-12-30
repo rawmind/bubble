@@ -21,6 +21,7 @@ import (
 	"bubble/internal/config"
 	"bubble/internal/copyrecord"
 	"bubble/internal/logging"
+	"bubble/internal/network"
 	"bubble/internal/readout"
 	"bubble/internal/subprocess"
 )
@@ -137,6 +138,11 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	if networkName != "" {
 		args = append(args, "--network", networkName)
 	}
+	proxyArgs, err := network.ProxyArgs(cfg, networkName)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, proxyArgs...)
 	for _, kv := range terminalEnv {
 		args = append(args, "-e", kv)
 	}
@@ -810,23 +816,39 @@ func ensureShellImage(vmName string, cfg config.Config) error {
 	return nil
 }
 
+func sessionNetwork(vmName string, cfg config.Config, explicit string) (string, config.Config, error) {
+	if !cfg.LimitSites {
+		name, err := resolveShellNetwork(vmName, cfg, explicit)
+		return name, cfg, err
+	}
+	if explicit != "" {
+		return "", cfg, errors.New("bubble: error: this workspace has allow:, which does not work together with --network; leave out --network, or remove allow:")
+	}
+	var name string
+	err := withWorkspaceLock(cfg, func(workspaceLock) (err error) {
+		name, cfg.SiteProxy, err = network.Limit(Guest(vmName), cfg)
+		return err
+	})
+	return name, cfg, err
+}
+
 func resolveShellNetwork(vmName string, cfg config.Config, explicit string) (string, error) {
 	if explicit != "" {
-		if err := EnsureNetwork(vmName, cfg, explicit); err != nil {
+		if err := network.Ensure(Guest(vmName), explicit); err != nil {
 			return "", err
 		}
 		return explicit, nil
 	}
 
-	name := networkNameFor(cfg.Name)
-	exists, err := NetworkExists(vmName, name)
+	name := network.ComposeNetwork(cfg.Name)
+	exists, err := network.Exists(Guest(vmName), name)
 	if err != nil {
 		return "", err
 	}
 	if !exists {
 		return "", nil
 	}
-	if err := ensureLoopbackPatched(vmName, name); err != nil {
+	if err := network.EnsureLoopback(Guest(vmName), name); err != nil {
 		return "", err
 	}
 	return name, nil
@@ -915,7 +937,7 @@ func EnterShell(vmName string, cfg config.Config, projectDir string, networkName
 	}
 	warnMissingCopyRecords(workspaceNoticeWriter, cfg)
 
-	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)
+	resolvedNet, cfg, err := sessionNetwork(vmName, cfg, networkName)
 	if err != nil {
 		return err
 	}
@@ -1028,7 +1050,7 @@ func RunCommand(vmName string, cfg config.Config, projectDir string, networkName
 		return err
 	}
 
-	resolvedNet, err := resolveShellNetwork(vmName, cfg, networkName)
+	resolvedNet, cfg, err := sessionNetwork(vmName, cfg, networkName)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/network"
 	"bubble/internal/vm"
 )
 
@@ -335,7 +336,7 @@ func currentComposeProject(t *testing.T) string {
 	require.NoError(t, err)
 	name, err := naming.NameWithPostfix(cwd)
 	require.NoError(t, err)
-	return strings.TrimSuffix(vm.ProjectNetworkName(name), "_default")
+	return strings.TrimSuffix(network.ComposeNetwork(name), "_default")
 }
 
 func TestStatus_ComposeBlock_RunningServices(t *testing.T) {
@@ -411,7 +412,7 @@ func TestStatus_ComposeNetworkRelabel_Adjacent(t *testing.T) {
 
 	out, err := execRoot(t, []string{"status"})
 	require.NoError(t, err)
-	require.Contains(t, out, vm.ProjectNetworkName(name))
+	require.Contains(t, out, network.ComposeNetwork(name))
 	require.Contains(t, out, "(attached)")
 	require.Equal(t, 1, strings.Count(out, "Compose network:"), "exactly one relabeled network line carries the value")
 

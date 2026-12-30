@@ -158,6 +158,9 @@ func prepareSandbox(cmd *cobra.Command) (sandboxTarget, error) {
 	if err := loadRepos(&cfg, req.projectDir, req.callerDir, req.withs, req.as); err != nil {
 		return sandboxTarget{}, req.explain(err)
 	}
+	if err := req.limitSites(&cfg); err != nil {
+		return sandboxTarget{}, req.explain(err)
+	}
 	req.announce()
 	req.noteUnlistedRepos(cfg)
 

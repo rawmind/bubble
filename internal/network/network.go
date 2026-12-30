@@ -1,4 +1,4 @@
-package vm
+package network
 
 import (
 	"crypto/sha256"
@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 
-	"bubble/internal/config"
 	"bubble/internal/subprocess"
 )
 
@@ -19,7 +18,7 @@ var networkNameRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
 const nerdctlDefaultNetworkName = "bridge"
 const nerdctlDefaultBridgeInterface = "nerdctl0"
 
-func composeProjectNameFor(sandboxName string) string {
+func ComposeProject(sandboxName string) string {
 	stripped := composeInvalidRe.ReplaceAllString(strings.ToLower(sandboxName), "")
 	trimmed := strings.TrimLeft(stripped, "-_")
 	if trimmed == "" {
@@ -28,12 +27,8 @@ func composeProjectNameFor(sandboxName string) string {
 	return trimmed
 }
 
-func networkNameFor(sandboxName string) string {
-	return composeProjectNameFor(sandboxName) + "_default"
-}
-
-func ProjectNetworkName(sandboxName string) string {
-	return networkNameFor(sandboxName)
+func ComposeNetwork(sandboxName string) string {
+	return ComposeProject(sandboxName) + "_default"
 }
 
 func conflistPathFor(networkName string) (string, error) {
@@ -43,7 +38,7 @@ func conflistPathFor(networkName string) (string, error) {
 	return "/etc/cni/net.d/default/nerdctl-" + networkName + ".conflist", nil
 }
 
-func bridgeInterfaceFor(networkName string) string {
+func BridgeFor(networkName string) string {
 	if networkName == nerdctlDefaultNetworkName {
 		return nerdctlDefaultBridgeInterface
 	}
@@ -120,10 +115,10 @@ func isNetworkNotFound(msg string) bool {
 		strings.Contains(msg, "unable to find any network matching")
 }
 
-func EnsureNetwork(vmName string, cfg config.Config, networkName string) error {
-	out, err := runShellExec(vmName, "sudo", "nerdctl", "network", "inspect", networkName)
+func Ensure(vm VM, networkName string, createFlags ...string) error {
+	out, err := vm.Run("sudo", "nerdctl", "network", "inspect", networkName)
 	if err == nil {
-		return ensureLoopbackPatched(vmName, networkName)
+		return EnsureLoopback(vm, networkName)
 	}
 
 	msg := strings.ToLower(string(out))
@@ -131,23 +126,23 @@ func EnsureNetwork(vmName string, cfg config.Config, networkName string) error {
 		return subprocess.WrapExitError("Failed to inspect network", out, err)
 	}
 
-	if err := removeOrphanedBridge(vmName, networkName); err != nil {
+	if err := removeOrphanedBridge(vm, networkName); err != nil {
 		return err
 	}
 
-	if createOut, createErr := runShellExec(vmName, "sudo", "nerdctl", "network", "create", networkName); createErr != nil {
+	if createOut, createErr := vm.Run(append(append([]string{"sudo", "nerdctl", "network", "create"}, createFlags...), networkName)...); createErr != nil {
 		return subprocess.WrapExitError("Failed to create network", createOut, createErr)
 	}
 
-	return ensureLoopbackPatched(vmName, networkName)
+	return EnsureLoopback(vm, networkName)
 }
 
-func removeOrphanedBridge(vmName, networkName string) error {
+func removeOrphanedBridge(vm VM, networkName string) error {
 	if networkName == nerdctlDefaultNetworkName {
 		return nil
 	}
 
-	out, err := runShellExec(vmName, "sudo", "ip", "link", "delete", bridgeInterfaceFor(networkName))
+	out, err := vm.Run("sudo", "ip", "link", "delete", BridgeFor(networkName))
 	if err == nil {
 		return nil
 	}
@@ -157,8 +152,8 @@ func removeOrphanedBridge(vmName, networkName string) error {
 	return subprocess.WrapExitError("Failed to remove orphaned network bridge", out, err)
 }
 
-func NetworkExists(vmName, networkName string) (bool, error) {
-	out, err := queryVM(vmName, "sudo", "nerdctl", "network", "inspect", networkName)
+func Exists(vm VM, networkName string) (bool, error) {
+	out, err := vm.Ask("sudo", "nerdctl", "network", "inspect", networkName)
 	if err == nil {
 		return true, nil
 	}
@@ -169,8 +164,8 @@ func NetworkExists(vmName, networkName string) (bool, error) {
 	return false, subprocess.WrapExitError("Failed to inspect network", out, err)
 }
 
-func RemoveNetwork(vmName, networkName string) error {
-	rmOut, rmErr := runShellExec(vmName, "sudo", "nerdctl", "network", "rm", networkName)
+func Remove(vm VM, networkName string) error {
+	rmOut, rmErr := vm.Run("sudo", "nerdctl", "network", "rm", networkName)
 	if rmErr != nil {
 		msg := strings.ToLower(string(rmOut))
 		if !isNetworkNotFound(msg) {
@@ -182,19 +177,19 @@ func RemoveNetwork(vmName, networkName string) error {
 	if err != nil {
 		return err
 	}
-	if out, err := runShellExec(vmName, "sudo", "rm", "-f", conflistPath); err != nil {
+	if out, err := vm.Run("sudo", "rm", "-f", conflistPath); err != nil {
 		return subprocess.WrapExitError("Failed to remove network conflist", out, err)
 	}
 	return nil
 }
 
-func ensureLoopbackPatched(vmName, networkName string) error {
+func EnsureLoopback(vm VM, networkName string) error {
 	conflistPath, err := conflistPathFor(networkName)
 	if err != nil {
 		return err
 	}
 
-	raw, err := readFromVM(vmName, "sudo", "cat", conflistPath)
+	raw, err := vm.Read("sudo", "cat", conflistPath)
 	if err != nil {
 		return subprocess.WrapExitError("Failed to read network conflist", raw, err)
 	}
@@ -222,11 +217,11 @@ func ensureLoopbackPatched(vmName, networkName string) error {
 	}
 
 	staged := "/tmp/nerdctl-" + networkName + ".conflist"
-	if out, err := runCopy(tmp.Name(), vmName+":"+staged); err != nil {
+	if out, err := vm.Copy(tmp.Name(), staged); err != nil {
 		return subprocess.WrapExitError("Failed to copy network conflist into VM", out, err)
 	}
 
-	if out, err := runShellExec(vmName, "sudo", "cp", staged, conflistPath); err != nil {
+	if out, err := vm.Run("sudo", "cp", staged, conflistPath); err != nil {
 		return subprocess.WrapExitError("Failed to install patched network conflist", out, err)
 	}
 

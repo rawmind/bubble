@@ -16,6 +16,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/logging"
+	"bubble/internal/network"
 	"bubble/internal/preset"
 	"bubble/internal/subprocess"
 
@@ -338,7 +339,7 @@ func TestResolveShellNetwork_AutoJoinExistingPatchesNeverCreates(t *testing.T) {
 	cfg := config.Config{MainRepo: "proj", Name: "bubble-foo-0000000000000000"}
 	name, err := resolveShellNetwork("bubble-foo-0000000000000000", cfg, "")
 	require.NoError(t, err)
-	require.Equal(t, networkNameFor(cfg.Name), name, "auto-join returns the derived project network name")
+	require.Equal(t, network.ComposeNetwork(cfg.Name), name, "auto-join returns the derived project network name")
 	require.Equal(t, []string{"inspect", "cat", "copy", "cp"}, order,
 		"an existing derived network is inspected then loopback-patched")
 	require.NotContains(t, order, "create", "auto-join must patch-but-never-create")
@@ -564,8 +565,8 @@ func TestEnterShell_ProbeRunsOnNetworkedPath(t *testing.T) {
 
 	err := EnterShell("bubble-testshell-0000000000000000", cfg, t.TempDir(), "")
 	require.NoError(t, err)
-	require.Equal(t, networkNameFor(cfg.Name), probedNet, "the probe must run against the resolved network before attach")
-	require.Equal(t, networkNameFor(cfg.Name), attachedNet)
+	require.Equal(t, network.ComposeNetwork(cfg.Name), probedNet, "the probe must run against the resolved network before attach")
+	require.Equal(t, network.ComposeNetwork(cfg.Name), attachedNet)
 }
 
 func TestBuildContainerRunArgs_WorkspaceMountNotReadOnly(t *testing.T) {
@@ -1773,7 +1774,7 @@ func TestEnsureWorkspacePopulated_CatchUpRefusedUnderRunningComposeStack(t *test
 		routeShellOutputToShellExec(t)
 		observed := stubWorkspacePopulateSeams(t, workspacePopulated, false)
 		cfg := syncWorkspaceTestConfig(t)
-		observed.stackRows = []ContainerRow{{Project: composeProjectNameFor(cfg.Name), Service: "db"}}
+		observed.stackRows = []ContainerRow{{Project: network.ComposeProject(cfg.Name), Service: "db"}}
 
 		err := ensureWorkspacePopulated(cfg.Name, cfg, t.TempDir())
 		require.Error(t, err,
@@ -1795,7 +1796,7 @@ func TestEnsureWorkspacePopulated_CatchUpRefusedUnderRunningComposeStack(t *test
 		routeShellOutputToShellExec(t)
 		observed := stubWorkspacePopulateSeams(t, workspacePopulated, false)
 		cfg := syncWorkspaceTestConfig(t)
-		observed.stackRows = []ContainerRow{{Project: composeProjectNameFor("bubble-otherproj-ffffffffffffffff"), Service: "db"}}
+		observed.stackRows = []ContainerRow{{Project: network.ComposeProject("bubble-otherproj-ffffffffffffffff"), Service: "db"}}
 
 		require.NoError(t, ensureWorkspacePopulated(cfg.Name, cfg, t.TempDir()),
 			"a co-tenant's stack holds none of this workspace open, so this entry must proceed")

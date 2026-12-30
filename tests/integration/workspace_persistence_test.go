@@ -18,6 +18,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/network"
 	"bubble/internal/vm"
 )
 
@@ -415,7 +416,7 @@ func TestIntegration_ComposeServicesAreConfined(t *testing.T) {
 	require.Contains(t, inWeb("env"), "EDITED=yes", "editing a running service must replace its container")
 	down()
 	up("")
-	composeProject := strings.TrimSuffix(vm.ProjectNetworkName(name), "_default")
+	composeProject := strings.TrimSuffix(network.ComposeNetwork(name), "_default")
 	out, err = vmExec(t, name, "sudo nerdctl rm -f $(sudo nerdctl ps -q --filter label=com.docker.compose.service=web)")
 	require.NoError(t, err, out)
 	out, err = vmExec(t, name, "sudo nerdctl compose -p "+composeProject+" -f "+workspace+"/compose.yaml --project-directory "+workspace+" up -d")
