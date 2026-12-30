@@ -835,6 +835,9 @@ func sessionNetwork(vmName string, cfg config.Config, explicit string) (string, 
 		name, cfg.SiteProxy, err = network.Limit(Guest(vmName), cfg)
 		return err
 	})
+	if _, locked := errors.AsType[*workspaceLockedError](err); locked {
+		err = errors.New("bubble: error: another bubble command is still setting up the network for allow:, or is copying files of this project. The first setup installs a proxy and can take a few minutes; wait for it to finish and try again")
+	}
 	return name, cfg, err
 }
 

@@ -30,8 +30,10 @@ const reachWithoutProxy = `
 ! curl -sS -m 5 -o /dev/null --noproxy '*' --resolve github.com:443:140.82.121.4 https://github.com/ || { echo DIRECT-HTTPS; exit 1; }
 ! curl -sS -m 5 -o /dev/null --noproxy '*' https://1.1.1.1/ || { echo DIRECT-IP; exit 1; }
 ! timeout 10 getent hosts github.com || { echo DNS; exit 1; }
-code=$(curl -s -m 70 -o /dev/null -w '%{http_code}' http://private.bubble.test/)
-[ "$code" = 503 ] || { echo "PRIVATE-ADDRESS $code"; exit 1; }
+curl -s -m 70 -D - -o /dev/null http://private.bubble.test/ | grep -qi "^X-Squid-Error: ERR_CONNECT_FAIL" || { echo PRIVATE-ADDRESS; exit 1; }
+vm=${HTTPS_PROXY#http://}
+curl -sS -m 5 -o /dev/null --noproxy "*" "http://${vm%:*}:22/"
+[ $? = 28 ] || { echo VM-SERVICE; exit 1; }
 curl -sS -m 30 -o /dev/null https://github.com/ || { echo PROXY; exit 1; }
 echo "$HTTPS_PROXY"`
 
@@ -92,6 +94,9 @@ func TestIntegration_AllowLeavesNoWayAroundTheProxy(t *testing.T) {
 	stdout, stderr, code = runBubbleRun(t, bin, project, "", "--", "sh", "-c",
 		`curl -sS -m 5 -o /dev/null "$1"; [ $? = 28 ] && curl -sS -m 30 -o /dev/null https://github.com/`, "sh", proxy)
 	require.Zero(t, code, "a sandbox outside the limited network reached its proxy, or had no network at all\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	out, err = exec.Command("limactl", "shell", "--workdir", "/", vmName, "--", "sudo", "ss", "-Hltn", "src", strings.TrimPrefix(proxy, "http://")).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.Contains(t, string(out), "LISTEN", "without a running proxy, the check above proves nothing")
 }
 
 func TestIntegration_NetworkLogShowsConnectionsOfAnOpenSandbox(t *testing.T) {

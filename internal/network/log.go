@@ -49,7 +49,10 @@ type Log struct {
 
 func ReadLog(vm VM, cfg config.Config) (Log, error) {
 	unit := "bubble-proxy-" + limitID(limitedNetwork(cfg.Name)) + ".service"
-	out, err := vm.AskOutput("sudo", "journalctl", "--quiet", "--no-pager", "--output=cat", "--lines="+strconv.Itoa(logLines),
+	if out, err := vm.Ask("true"); err != nil {
+		return Log{}, subprocess.WrapExitError("Failed to read the network log", out, err)
+	}
+	out, err := vm.Read("sudo", "journalctl", "--quiet", "--no-pager", "--output=cat", "--lines="+strconv.Itoa(logLines),
 		"_SYSTEMD_UNIT="+unit, "_TRANSPORT=syslog", "+", "SYSLOG_IDENTIFIER="+"bubble-watch-"+watchID(cfg.Name), "_TRANSPORT=stdout")
 	if err != nil {
 		return Log{}, subprocess.WrapExitError("Failed to read the network log", out, err)
@@ -95,7 +98,7 @@ func parseLog(data []byte) Log {
 		started, isOpen := open[line.client]
 		delete(open, line.client)
 		request := line.request()
-		if isOpen && line.method == "CONNECT" && request.Ended && line.host == log.Requests[started].Site && line.port == log.Requests[started].Port {
+		if isOpen && line.method == "CONNECT" && request.Ended && request.Result != Blocked && line.host == log.Requests[started].Site && line.port == log.Requests[started].Port {
 			request.Time = log.Requests[started].Time
 			log.Requests[started] = request
 			continue

@@ -10,10 +10,9 @@ type fakeVM struct {
 	copy func(hostPath, vmPath string) ([]byte, error)
 }
 
-func (f *fakeVM) Run(args ...string) ([]byte, error)       { return f.run(args...) }
-func (f *fakeVM) Ask(args ...string) ([]byte, error)       { return f.run(args...) }
-func (f *fakeVM) AskOutput(args ...string) ([]byte, error) { return f.run(args...) }
-func (f *fakeVM) Read(args ...string) ([]byte, error)      { return f.run(args...) }
+func (f *fakeVM) Run(args ...string) ([]byte, error)  { return f.run(args...) }
+func (f *fakeVM) Ask(args ...string) ([]byte, error)  { return f.run(args...) }
+func (f *fakeVM) Read(args ...string) ([]byte, error) { return f.run(args...) }
 
 func (f *fakeVM) Copy(hostPath, vmPath string) ([]byte, error) { return f.copy(hostPath, vmPath) }
 

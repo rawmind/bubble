@@ -65,6 +65,12 @@ func acquireSharedLock() (release func(), err error) {
 	}, nil
 }
 
+type workspaceLockedError struct{ path string }
+
+func (e *workspaceLockedError) Error() string {
+	return fmt.Sprintf("bubble: error: another bubble process is copying into or exporting from this project's sandbox workspace (lock held on %q) — wait for it to finish and try again", e.path)
+}
+
 func acquireWorkspaceLock(sandboxDir string) (release func(), err error) {
 	if err := os.MkdirAll(sandboxDir, 0o755); err != nil {
 		return nil, fmt.Errorf("bubble: error: could not create sandbox directory %q: %w", sandboxDir, err)
@@ -91,7 +97,7 @@ func acquireWorkspaceLock(sandboxDir string) (release func(), err error) {
 		}
 		if time.Now().After(deadline) {
 			f.Close()
-			return nil, fmt.Errorf("bubble: error: another bubble process is copying into or exporting from this project's sandbox workspace (lock held on %q) — wait for it to finish and try again", lockPath)
+			return nil, &workspaceLockedError{lockPath}
 		}
 		time.Sleep(workspaceLockPoll)
 	}
