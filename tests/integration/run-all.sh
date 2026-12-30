@@ -42,8 +42,9 @@ stop() {
 trap stop INT TERM HUP
 
 echo "logs: $logs"
-start project "$(grep -v '^TestIntegration_Shared' <<<"$tests")"
-start shared "$(grep '^TestIntegration_Shared' <<<"$tests")"
+second='^TestIntegration_(Shared|DestroyLeftover|Stuck|StatusStops|FailedSetup)'
+start first "$(grep -Ev "$second" <<<"$tests")"
+start second "$(grep -E "$second" <<<"$tests")"
 
 mkfifo "$logs/pause" && exec 3<>"$logs/pause" || stop
 while [ -n "$(jobs -rp)" ]; do

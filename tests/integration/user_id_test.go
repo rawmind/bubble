@@ -16,17 +16,11 @@ import (
 func TestIntegration_DamagedUserIDRepairsItself(t *testing.T) {
 	requireRealVM(t)
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
 	cfg, err := config.New(name)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 	_, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c", "echo keep > agent.txt")
 	require.Equal(t, 0, code, stderr)
 	good, err := os.ReadFile(cfg.RunUserIDsCachePath())

@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"bubble/internal/config"
 	"bubble/internal/naming"
 )
 
@@ -72,19 +71,10 @@ func TestIntegration_Run(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	t.Run("hostile argv reaches the container byte-for-byte", func(t *testing.T) {
 		hostile := []string{

@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"bubble/internal/config"
 	"bubble/internal/naming"
 )
 
@@ -27,7 +26,7 @@ const composeDataManifest = `services:
 func TestIntegration_ComposeUpKeepsResetOut(t *testing.T) {
 	requireRealVM(t)
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(composeDataManifest), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(proj, "data"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "data", "from-host"), []byte("x\n"), 0o644))
@@ -37,14 +36,6 @@ func TestIntegration_ComposeUpKeepsResetOut(t *testing.T) {
 	}
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 	out, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
 	require.NoError(t, err, out)
 	down := func() {

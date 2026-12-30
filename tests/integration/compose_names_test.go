@@ -27,6 +27,7 @@ const sharedNameManifest = `services:
 func TestIntegration_SharedContainerNameClash(t *testing.T) {
 	requireRealVM(t)
 	bin := buildBinary(t)
+	emptySharedVM(t)
 	var projects []string
 	for range 2 {
 		proj := scratchProject(t)
@@ -41,7 +42,6 @@ func TestIntegration_SharedContainerNameClash(t *testing.T) {
 			cfg, _ := config.New(name)
 			_ = os.RemoveAll(cfg.SandboxDir)
 		}
-		destroySharedBestEffort(t, bin, projects[0])
 	})
 	for _, proj := range projects {
 		t.Logf("bind: %s", strings.TrimSpace(enterSharedShell(t, bin, proj, "true")))
@@ -76,17 +76,9 @@ func containerStartedAt(t *testing.T, name string) string {
 func TestIntegration_ResetNamesALeftoverContainer(t *testing.T) {
 	requireRealVM(t)
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 	_, stderr, code := runBubbleRun(t, bin, proj, "", "--", "true")
 	require.Equal(t, 0, code, stderr)
 
