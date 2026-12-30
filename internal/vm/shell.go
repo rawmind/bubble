@@ -796,16 +796,33 @@ func WorkspaceState(vmName string, cfg config.Config) (string, error) {
 	return workspaceReadoutPendingReimport, nil
 }
 
-func ensureShellImage(vmName string, cfg config.Config) error {
-	imageTag := imageTagFor(vmName, cfg)
-	out, err := runShellExec(vmName, "sudo", "nerdctl", "image", "inspect", imageTag)
+func shellImageExists(vmName string, cfg config.Config) (bool, error) {
+	out, err := runShellExec(vmName, "sudo", "nerdctl", "image", "inspect", imageTagFor(vmName, cfg))
 	if err == nil {
-		return nil
+		return true, nil
 	}
-
 	msg := strings.ToLower(string(out))
 	if !strings.Contains(msg, "no such object") && !strings.Contains(msg, "no such image") && !strings.Contains(msg, "not found") {
-		return subprocess.WrapExitError("Failed to check bubble-agent image", out, err)
+		return false, subprocess.WrapExitError("Failed to check bubble-agent image", out, err)
+	}
+	return false, nil
+}
+
+func ensureShellImage(vmName string, cfg config.Config) error {
+	exists, err := shellImageExists(vmName, cfg)
+	if err != nil || exists {
+		return err
+	}
+
+	release, waited, err := acquireBuildLock(cfg)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if waited {
+		if exists, err = shellImageExists(vmName, cfg); err != nil || exists {
+			return err
+		}
 	}
 
 	fmt.Fprintln(os.Stderr, "bubble: building sandbox image (this can take a few minutes on first run or after the image was removed; no output appears until it finishes)...")
