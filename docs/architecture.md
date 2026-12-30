@@ -12,6 +12,7 @@ bubble.
 - [Compose networks](#compose-networks)
 - [The network for allowed sites](#the-network-for-allowed-sites)
 - [The network log](#the-network-log)
+- [Use your own build](#use-your-own-build)
 
 ## The layering
 
@@ -412,6 +413,20 @@ logs the site name and the address, and takes the size from the kernel's connect
 so it cannot slow down or stop a connection. It runs without root and without files, one per project. The rules
 match the MAC address, so projects that share a network do not appear in each other's logs. `bubble reset` removes
 the program and its rules, and the next session starts them again.
+
+## Use your own build
+
+On your Mac, this makes the `bubble` command run your copy of the repo in `~/projects/bubble`
+instead of the Homebrew version, and back:
+
+```
+scripts/use.sh dev       # build your copy and use it
+scripts/use.sh brew      # use the Homebrew version again
+scripts/use.sh           # show which one is in use
+```
+
+For a copy in another folder, run `scripts/use.sh dev <folder>`. Run `dev` again after each change. Both versions
+use the same VMs and settings. To upgrade the Homebrew version, switch to `brew` first.
 
 ## Working on bubble inside bubble
 
