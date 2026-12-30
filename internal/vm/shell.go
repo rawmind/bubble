@@ -824,8 +824,11 @@ func sessionNetwork(vmName string, cfg config.Config, explicit string) (string, 
 	if explicit != "" {
 		return "", cfg, errors.New("bubble: error: this workspace has allow:, which does not work together with --network; leave out --network, or remove allow:")
 	}
-	name, proxy, err := network.Limit(Guest(vmName), cfg)
-	cfg.SiteProxy = proxy
+	var name string
+	err := withWorkspaceLock(cfg, func(workspaceLock) (err error) {
+		name, cfg.SiteProxy, err = network.Limit(Guest(vmName), cfg)
+		return err
+	})
 	return name, cfg, err
 }
 

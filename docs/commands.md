@@ -116,7 +116,8 @@ changes anything.
 - The log is written outside the sandbox, so the agent cannot edit it. It holds site names, not paths.
 - Programs that do not use the proxy are blocked, but leave no trace in the log.
 - `bubble reset` keeps the log, `bubble destroy` deletes it. The VM drops the oldest entries when its logs get
-  too big, so an agent that makes very many requests can push others out.
+  too big. To keep an agent from pushing them out quickly, it can open only about 50 connections a second
+  after the first 1000. bubble says so when a log is too long to read in full.
 
 ## `bubble repo`
 

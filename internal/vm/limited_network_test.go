@@ -40,6 +40,16 @@ func TestSessionNetworkLimitsTheSandbox(t *testing.T) {
 		return nil, nil
 	}
 
+	release, err := acquireWorkspaceLock(cfg.SandboxDir)
+	require.NoError(t, err)
+	origTimeout := workspaceLockTimeout
+	workspaceLockTimeout = 0
+	_, _, err = sessionNetwork("bubble-x", cfg, "")
+	workspaceLockTimeout = origTimeout
+	require.Error(t, err, "two first starts at once must not set up the network together")
+	require.Empty(t, create)
+	release()
+
 	network, limited, err := sessionNetwork("bubble-x", cfg, "")
 	require.NoError(t, err)
 	require.Equal(t, "bubble-x_limited", network)

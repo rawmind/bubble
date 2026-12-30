@@ -90,6 +90,9 @@ func printNetworkLog(out, notes io.Writer, log network.Log, onlyBlocked bool, ta
 	if log.Unreadable > 0 {
 		fmt.Fprintf(notes, "bubble: warning: %d line(s) of the network log could not be read and are not shown\n", log.Unreadable)
 	}
+	if log.Truncated {
+		fmt.Fprintln(notes, "bubble: warning: the network log is too long to read in full; the oldest entries are not shown")
+	}
 	requests := log.Requests
 	if onlyBlocked {
 		requests = nil

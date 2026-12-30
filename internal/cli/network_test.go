@@ -44,9 +44,10 @@ func TestPrintNetworkLogFilters(t *testing.T) {
 
 func TestPrintNetworkLogSaysWhatIsMissing(t *testing.T) {
 	var out, notes bytes.Buffer
-	require.NoError(t, printNetworkLog(&out, &notes, network.Log{Unreadable: 2}, false, 0))
+	require.NoError(t, printNetworkLog(&out, &notes, network.Log{Unreadable: 2, Truncated: true}, false, 0))
 	require.Empty(t, out.String())
 	require.Contains(t, notes.String(), "2 line(s)")
+	require.Contains(t, notes.String(), "oldest entries are not shown")
 	require.Contains(t, notes.String(), "only sessions of a workspace with allow:")
 }
 

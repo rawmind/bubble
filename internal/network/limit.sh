@@ -20,8 +20,11 @@ delete table inet bubble_limit_$id
 table inet bubble_limit_$id {
   chain from_agent {
     type filter hook prerouting priority -300; policy accept;
-    iifname "$bridge" ip daddr $gateway tcp dport 8888 accept
-    iifname "$bridge" drop
+    iifname != "$bridge" ip daddr $gateway tcp dport 8888 drop
+    iifname != "$bridge" accept
+    tcp flags & (fin | syn | rst | ack) == syn limit rate over 50/second burst 1000 packets drop
+    ip daddr $gateway tcp dport 8888 accept
+    drop
   }
 }
 table inet bubble_proxy
@@ -80,6 +83,7 @@ ssl_bump terminate all
 cache deny all
 cache_mem 8 MB
 max_filedescriptors 4096
+client_persistent_connections off
 via off
 forwarded_for delete
 httpd_suppress_version_string on
@@ -104,7 +108,7 @@ if ! systemctl is-active --quiet "$unit" ||
     -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes \
     -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p RestrictNamespaces=yes -p LockPersonality=yes \
     -p RestrictAddressFamilies="AF_INET AF_INET6 AF_UNIX AF_NETLINK" -p SystemCallFilter=@system-service \
-    -p MemoryMax=512M -p TasksMax=64 \
+    -p MemoryMax=512M -p TasksMax=64 -p LogRateLimitIntervalSec=0 \
     /usr/sbin/squid -N -d 1 -f "$dir/$id.conf" 9>&-
 fi
 rm -f "$dir/$id.sites.new" "$dir/$id.conf.new"

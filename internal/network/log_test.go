@@ -76,6 +76,7 @@ func TestReadLogReadsOnlyThisSandboxsProxy(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, log.Requests)
 	require.Contains(t, got, "_SYSTEMD_UNIT=bubble-proxy-"+limitID("bubble-x_limited")+".service")
+	require.Contains(t, got, "_TRANSPORT=syslog", "without it, the sandbox could forge lines through other output of the unit")
 }
 
 func TestTheProxyWritesTheFormatThatIsRead(t *testing.T) {
@@ -86,4 +87,24 @@ func TestTheProxyWritesTheFormatThatIsRead(t *testing.T) {
 	require.Len(t, fields, logFields)
 	require.Equal(t, logMark, fields[0])
 	require.Contains(t, limitScript, "\naccess_log syslog:daemon.info bubble\n")
+}
+
+func TestLogNeverReplacesAnotherSitesRow(t *testing.T) {
+	log := parseLog([]byte(`bubble-net 1.000 10.4.7.2:1 NONE_NONE 200 splice CONNECT github.com 443 github.com 5 0 -
+bubble-net 2.000 10.4.7.2:1 TCP_TUNNEL 200 splice CONNECT claude.ai 443 claude.ai 9 9 -
+`))
+	require.Len(t, log.Requests, 2)
+	require.Equal(t, "github.com", log.Requests[0].Site)
+	require.False(t, log.Requests[0].Ended)
+	require.Equal(t, "claude.ai", log.Requests[1].Site)
+}
+
+func TestReadLogSaysWhenItDidNotReadEverything(t *testing.T) {
+	line := "bubble-net 1.000 10.4.7.2:1 TCP_DENIED 403 - GET pypi.org 80 - 1 2 ERR_ACCESS_DENIED\n"
+	for lines, truncated := range map[int]bool{logLines - 1: false, logLines: true} {
+		vm := &fakeVM{run: func(...string) ([]byte, error) { return []byte(strings.Repeat(line, lines)), nil }}
+		log, err := ReadLog(vm, config.Config{Name: "bubble-x"})
+		require.NoError(t, err)
+		require.Equal(t, truncated, log.Truncated, lines)
+	}
 }

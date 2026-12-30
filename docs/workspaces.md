@@ -158,7 +158,10 @@ bubble network log --ws acme --blocked
   inside an allowed connection on to another of their sites.
 - It works only with `--ws`. `bubble shell` in the same folder without `--ws` is not limited.
 - It does not limit the image build, so install steps of presets can reach every site.
-- It cannot be used together with `--network` or a running `bubble compose` stack.
+- **It does not limit compose services.** Containers that `bubble compose up` starts can reach every site. The
+  limited sandbox cannot talk to them: it does not start while the stack is up, and a stack started later is out
+  of its reach.
+- It cannot be used together with `--network`.
 
 ## One VM for several projects
 

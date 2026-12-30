@@ -13,7 +13,7 @@ import (
 const (
 	logMark   = "bubble-net"
 	logFields = 13
-	logLines  = "20000"
+	logLines  = 500_000
 )
 
 type Result string
@@ -38,16 +38,19 @@ type Request struct {
 type Log struct {
 	Requests   []Request
 	Unreadable int
+	Truncated  bool
 }
 
 func ReadLog(vm VM, cfg config.Config) (Log, error) {
 	unit := "bubble-proxy-" + limitID(limitedNetwork(cfg.Name)) + ".service"
-	out, err := vm.AskOutput("sudo", "journalctl", "--quiet", "--no-pager", "--output=cat", "--lines="+logLines,
+	out, err := vm.AskOutput("sudo", "journalctl", "--quiet", "--no-pager", "--output=cat", "--lines="+strconv.Itoa(logLines),
 		"_SYSTEMD_UNIT="+unit, "_TRANSPORT=syslog")
 	if err != nil {
 		return Log{}, subprocess.WrapExitError("Failed to read the network log", out, err)
 	}
-	return parseLog(out), nil
+	log := parseLog(out)
+	log.Truncated = bytes.Count(out, []byte("\n")) >= logLines
+	return log, nil
 }
 
 type proxyLogLine struct {
@@ -81,7 +84,7 @@ func parseLog(data []byte) Log {
 		started, isOpen := open[line.client]
 		delete(open, line.client)
 		request := line.request()
-		if isOpen && line.method == "CONNECT" && request.Ended {
+		if isOpen && line.method == "CONNECT" && request.Ended && line.host == log.Requests[started].Site && line.port == log.Requests[started].Port {
 			request.Time = log.Requests[started].Time
 			log.Requests[started] = request
 			continue
