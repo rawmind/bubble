@@ -140,7 +140,7 @@ func printNetworkLog(out, notes io.Writer, log network.Log, onlyBlocked bool, ta
 		if r.UDP {
 			site += "/udp"
 		}
-		if r.Site != "" && r.Address != "" {
+		if r.Site != "" && r.Address != "" && r.Site != r.Address {
 			site += " (" + r.Address + ")"
 		}
 		site = sanitizeInline(site)

@@ -76,3 +76,14 @@ func TestPrintNetworkLogShowsWhereAnOpenConnectionWent(t *testing.T) {
 	require.Contains(t, out.String(), "140.82.112.4:22\n")
 	require.Contains(t, out.String(), "1.1.1.1:443/udp\n")
 }
+
+func TestPrintNetworkLogShowsAnAddressOnce(t *testing.T) {
+	var out, notes bytes.Buffer
+	log := network.Log{Requests: []network.Request{
+		{Time: time.Unix(1, 0), Result: network.Open, Site: "1.1.1.1", Address: "1.1.1.1", Port: "53"},
+		{Time: time.Unix(2, 0), Result: network.Open, Site: "1.1.1.1", Address: "9.9.9.9", Port: "80"},
+	}}
+	require.NoError(t, printNetworkLog(&out, &notes, log, false, 0))
+	require.Regexp(t, `1\.1\.1\.1:53\n`, out.String())
+	require.Contains(t, out.String(), "1.1.1.1:80 (9.9.9.9)")
+}
