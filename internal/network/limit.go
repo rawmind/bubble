@@ -1,4 +1,4 @@
-package vm
+package network
 
 import (
 	"crypto/sha256"
@@ -15,8 +15,8 @@ import (
 	"bubble/internal/subprocess"
 )
 
-//go:embed provision/limit-network.sh
-var limitNetworkScript string
+//go:embed limit.sh
+var limitScript string
 
 const removeLimitScript = `set -eu
 exec 9>/run/bubble-limit-network.lock
@@ -27,8 +27,8 @@ nft "table inet bubble_limit_$1; delete table inet bubble_limit_$1"`
 
 const proxyPort = "8888"
 
-func limitedNetworkNameFor(sandboxName string) string {
-	return composeProjectNameFor(sandboxName) + "_limited"
+func limitedNetwork(sandboxName string) string {
+	return ComposeProject(sandboxName) + "_limited"
 }
 
 func siteFilters(sites []string) []string {
@@ -83,20 +83,20 @@ func limitID(network string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-func removeNetworkLimit(vmName string, cfg config.Config) error {
-	network := limitedNetworkNameFor(cfg.Name)
-	exists, err := NetworkExists(vmName, network)
+func RemoveLimit(vm VM, cfg config.Config) error {
+	network := limitedNetwork(cfg.Name)
+	exists, err := Exists(vm, network)
 	if err != nil || !exists {
 		return err
 	}
-	if out, err := runShellExec(vmName, "sudo", "sh", "-c", removeLimitScript, "bubble-remove-limit", limitID(network)); err != nil {
+	if out, err := vm.Run("sudo", "sh", "-c", removeLimitScript, "bubble-remove-limit", limitID(network)); err != nil {
 		return subprocess.WrapExitError("Failed to remove the proxy for allowed sites", out, err)
 	}
-	return RemoveNetwork(vmName, network)
+	return Remove(vm, network)
 }
 
-func limitNetwork(vmName string, cfg config.Config) (string, string, error) {
-	composeUp, err := NetworkExists(vmName, networkNameFor(cfg.Name))
+func Limit(vm VM, cfg config.Config) (string, string, error) {
+	composeUp, err := Exists(vm, ComposeNetwork(cfg.Name))
 	if err != nil {
 		return "", "", err
 	}
@@ -104,15 +104,15 @@ func limitNetwork(vmName string, cfg config.Config) (string, string, error) {
 		return "", "", errors.New("bubble: error: this workspace has allow:, so the agent could not reach the compose stack of this project. Run `bubble compose down` first, or remove allow:")
 	}
 
-	network := limitedNetworkNameFor(cfg.Name)
-	if err := EnsureNetwork(vmName, cfg, network, "--internal"); err != nil {
+	network := limitedNetwork(cfg.Name)
+	if err := Ensure(vm, network, "--internal"); err != nil {
 		return "", "", err
 	}
 	path, err := conflistPathFor(network)
 	if err != nil {
 		return "", "", err
 	}
-	conflist, err := readFromVM(vmName, "sudo", "cat", path)
+	conflist, err := vm.Read("sudo", "cat", path)
 	if err != nil {
 		return "", "", subprocess.WrapExitError("Failed to read network conflist", conflist, err)
 	}
@@ -121,31 +121,18 @@ func limitNetwork(vmName string, cfg config.Config) (string, string, error) {
 		return "", "", err
 	}
 
-	args := []string{"sudo", "sh", "-c", limitNetworkScript, "bubble-limit-network", addr.bridge, addr.gateway.String(), fmt.Sprint(addr.prefix), limitID(network)}
-	if out, err := runShellExec(vmName, append(args, siteFilters(cfg.AllowedSites)...)...); err != nil {
+	args := []string{"sudo", "sh", "-c", limitScript, "bubble-limit-network", addr.bridge, addr.gateway.String(), fmt.Sprint(addr.prefix), limitID(network)}
+	if out, err := vm.Run(append(args, siteFilters(cfg.AllowedSites)...)...); err != nil {
 		return "", "", subprocess.WrapExitError("Failed to limit the sandbox to its allowed sites", out, err)
 	}
 	return network, "http://" + addr.gateway.String() + ":" + proxyPort, nil
 }
 
-func sessionNetwork(vmName string, cfg config.Config, explicit string) (string, config.Config, error) {
-	if !cfg.LimitSites {
-		network, err := resolveShellNetwork(vmName, cfg, explicit)
-		return network, cfg, err
-	}
-	if explicit != "" {
-		return "", cfg, errors.New("bubble: error: this workspace has allow:, which does not work together with --network; leave out --network, or remove allow:")
-	}
-	network, proxy, err := limitNetwork(vmName, cfg)
-	cfg.SiteProxy = proxy
-	return network, cfg, err
-}
-
-func siteProxyArgs(cfg config.Config, network string) ([]string, error) {
+func ProxyArgs(cfg config.Config, network string) ([]string, error) {
 	if !cfg.LimitSites {
 		return nil, nil
 	}
-	if cfg.SiteProxy == "" || network != limitedNetworkNameFor(cfg.Name) {
+	if cfg.SiteProxy == "" || network != limitedNetwork(cfg.Name) {
 		return nil, errors.New("bubble: error: refusing to start a sandbox whose allowed sites are not enforced")
 	}
 	var args []string

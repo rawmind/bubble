@@ -8,14 +8,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
+	"bubble/internal/network"
 	"bubble/internal/vm"
 )
 
-var sampleNetworkLog = vm.NetworkLog{Requests: []vm.NetworkRequest{
-	{Time: time.Unix(1, 0), Result: vm.RequestAllowed, Site: "github.com", Port: "443", Ended: true, Sent: 301777, Received: 80},
-	{Time: time.Unix(2, 0), Result: vm.RequestBlocked, Site: "evil\x1b[31m\t.example", Port: "443", AskedFor: "github.com", Ended: true},
-	{Time: time.Unix(3, 0), Result: vm.RequestAllowed, Site: "claude.ai", Port: "443"},
-	{Time: time.Unix(4, 0), Result: vm.RequestFailed, Ended: true},
+var sampleNetworkLog = network.Log{Requests: []network.Request{
+	{Time: time.Unix(1, 0), Result: network.Allowed, Site: "github.com", Port: "443", Ended: true, Sent: 301777, Received: 80},
+	{Time: time.Unix(2, 0), Result: network.Blocked, Site: "evil\x1b[31m\t.example", Port: "443", AskedFor: "github.com", Ended: true},
+	{Time: time.Unix(3, 0), Result: network.Allowed, Site: "claude.ai", Port: "443"},
+	{Time: time.Unix(4, 0), Result: network.Failed, Ended: true},
 }}
 
 func TestPrintNetworkLog(t *testing.T) {
@@ -43,7 +44,7 @@ func TestPrintNetworkLogFilters(t *testing.T) {
 
 func TestPrintNetworkLogSaysWhatIsMissing(t *testing.T) {
 	var out, notes bytes.Buffer
-	require.NoError(t, printNetworkLog(&out, &notes, vm.NetworkLog{Unreadable: 2}, false, 0))
+	require.NoError(t, printNetworkLog(&out, &notes, network.Log{Unreadable: 2}, false, 0))
 	require.Empty(t, out.String())
 	require.Contains(t, notes.String(), "2 line(s)")
 	require.Contains(t, notes.String(), "only sessions of a workspace with allow:")
@@ -54,9 +55,9 @@ func TestNetworkLogNeverStartsAVM(t *testing.T) {
 	t.Chdir(t.TempDir())
 	stubVar(t, &checkPreflight, func() error { return nil })
 	stubVar(t, &inspectVM, func(string) (vm.Instance, error) { return vm.Instance{State: "stopped"}, nil })
-	stubVar(t, &readNetworkLog, func(string, config.Config) (vm.NetworkLog, error) {
+	stubVar(t, &readNetworkLog, func(string, config.Config) (network.Log, error) {
 		t.Fatal("read the log of a stopped VM")
-		return vm.NetworkLog{}, nil
+		return network.Log{}, nil
 	})
 	err := networkLogCmd.RunE(networkLogCmd, nil)
 	require.ErrorContains(t, err, "not running (state: stopped)")

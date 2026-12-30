@@ -14,7 +14,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
-	"bubble/internal/vm"
+	"bubble/internal/network"
 )
 
 const networklessComposeFixture = "docker-compose-wo-network.yml"
@@ -98,7 +98,7 @@ func TestIntegration_ComposeNetworklessBridgeReclaim(t *testing.T) {
 	cfg, err := config.New(name)
 	require.NoError(t, err)
 
-	netName := vm.ProjectNetworkName(name)
+	netName := network.ComposeNetwork(name)
 	bridge := nerdctlBridgeName(netName)
 
 	t.Cleanup(func() {

@@ -2,7 +2,6 @@ package vm
 
 import (
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -11,19 +10,6 @@ import (
 )
 
 const limitedConflist = `{"name":"n","plugins":[{"type":"bridge","bridge":"br-abc","ipam":{"ranges":[[{"gateway":"10.4.7.1","subnet":"10.4.7.0/24"}]]}},{"type":"loopback"}]}`
-
-func TestSiteFiltersMatchOnlyTheListedSites(t *testing.T) {
-	filters := siteFilters([]string{"github.com", "*.npmjs.org"})
-	allowed := func(host string) bool {
-		return slices.ContainsFunc(filters, func(f string) bool { return regexp.MustCompile(f).MatchString(host) })
-	}
-	for _, host := range []string{"github.com", "registry.npmjs.org", "a.b.npmjs.org"} {
-		require.True(t, allowed(host), host)
-	}
-	for _, host := range []string{"gist.github.com", "github.com.evil.com", "evilgithub.com", "githubxcom", "npmjs.org", "evilnpmjs.org", "registry.npmjs.org.evil.com", ""} {
-		require.False(t, allowed(host), host)
-	}
-}
 
 func TestSessionNetworkLimitsTheSandbox(t *testing.T) {
 	origExec, origAsk, origRead := runShellExec, askVM, readFromVM
@@ -48,7 +34,7 @@ func TestSessionNetworkLimitsTheSandbox(t *testing.T) {
 		if slices.Contains(args, "inspect") {
 			return []byte("no such network"), errors.New("exit status 1")
 		}
-		if slices.Contains(args, limitNetworkScript) {
+		if slices.Contains(args, "bubble-limit-network") {
 			limit = args
 		}
 		return nil, nil
@@ -82,48 +68,4 @@ func TestALimitedSandboxNeverStartsUnlimited(t *testing.T) {
 	cfg.SiteProxy = "http://10.4.7.1:8888"
 	_, err := buildContainerCommandArgs("bubble-x", "/ws", cfg, "", "c", []string{"true"})
 	require.ErrorContains(t, err, "not enforced")
-}
-
-func TestParseBridgeAddressRefusesWhatTheFirewallCannotCover(t *testing.T) {
-	addr, err := parseBridgeAddress([]byte(limitedConflist))
-	require.NoError(t, err)
-	require.Equal(t, "br-abc", addr.bridge)
-	require.Equal(t, "10.4.7.1", addr.gateway.String())
-	require.Equal(t, 24, addr.prefix)
-
-	for name, conflist := range map[string]string{
-		"not json":   "{",
-		"no bridge":  `{"plugins":[{"type":"loopback"}]}`,
-		"no name":    strings.Replace(limitedConflist, "br-abc", "", 1),
-		"IPv6":       strings.NewReplacer("10.4.7.1", "fd00::1", "10.4.7.0/24", "fd00::/64").Replace(limitedConflist),
-		"two ranges": strings.Replace(limitedConflist, `]]}}`, `],[{"gateway":"fd00::1","subnet":"fd00::/64"}]]}}`, 1),
-	} {
-		_, err := parseBridgeAddress([]byte(conflist))
-		require.Error(t, err, name)
-	}
-}
-
-func TestResetRemovesTheProxyAndTheNetwork(t *testing.T) {
-	origExec, origAsk := runShellExec, askVM
-	t.Cleanup(func() { runShellExec, askVM = origExec, origAsk })
-	cfg := bareRunArgsTestConfig(t, "bubble-x", "wanderer")
-	exists := false
-	askVM = func(string, ...string) ([]byte, error) {
-		if exists {
-			return nil, nil
-		}
-		return []byte("no such network"), errors.New("exit status 1")
-	}
-	var calls []string
-	runShellExec = func(_ string, args ...string) ([]byte, error) {
-		calls = append(calls, strings.Join(args, " "))
-		return nil, nil
-	}
-	require.NoError(t, removeNetworkLimit("bubble-x", cfg))
-	require.Empty(t, calls)
-
-	exists = true
-	require.NoError(t, removeNetworkLimit("bubble-x", cfg))
-	require.Contains(t, calls[0], "bubble-remove-limit "+limitID("bubble-x_limited"))
-	require.Contains(t, calls[1], "network rm bubble-x_limited")
 }

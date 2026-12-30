@@ -8,10 +8,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"bubble/internal/config"
+	"bubble/internal/network"
 	"bubble/internal/vm"
 )
 
-var readNetworkLog = vm.ReadNetworkLog
+var readNetworkLog = func(vmName string, cfg config.Config) (network.Log, error) {
+	return network.ReadLog(vm.Guest(vmName), cfg)
+}
 
 var networkLogBlocked bool
 var networkLogTail int
@@ -82,7 +86,7 @@ func init() {
 	rootCmd.AddCommand(networkCmd)
 }
 
-func printNetworkLog(out, notes io.Writer, log vm.NetworkLog, onlyBlocked bool, tail int) error {
+func printNetworkLog(out, notes io.Writer, log network.Log, onlyBlocked bool, tail int) error {
 	if log.Unreadable > 0 {
 		fmt.Fprintf(notes, "bubble: warning: %d line(s) of the network log could not be read and are not shown\n", log.Unreadable)
 	}
@@ -90,7 +94,7 @@ func printNetworkLog(out, notes io.Writer, log vm.NetworkLog, onlyBlocked bool, 
 	if onlyBlocked {
 		requests = nil
 		for _, r := range log.Requests {
-			if r.Result == vm.RequestBlocked {
+			if r.Result == network.Blocked {
 				requests = append(requests, r)
 			}
 		}

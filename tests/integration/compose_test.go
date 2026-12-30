@@ -15,7 +15,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
-	"bubble/internal/vm"
+	"bubble/internal/network"
 )
 
 const composeRunningStatus = "running"
@@ -116,7 +116,7 @@ func TestIntegration_ComposeLifecycle(t *testing.T) {
 	require.NotContains(t, psAfter, composeRunningStatus,
 		"after bubble compose down, no service may still be running: %s", psAfter)
 
-	bridge := nerdctlBridgeName(vm.ProjectNetworkName(name))
+	bridge := nerdctlBridgeName(network.ComposeNetwork(name))
 	linkOut, _ := vmExec(t, name, "ip link show "+bridge+" 2>&1")
 	require.Contains(t, linkOut, "does not exist",
 		"bubble compose down must leave NO %s link behind: nerdctl reads the bridge interface name from "+
@@ -193,8 +193,8 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 	cfgC, err := config.New(nameC)
 	require.NoError(t, err)
 
-	netA := vm.ProjectNetworkName(nameA)
-	netB := vm.ProjectNetworkName(nameB)
+	netA := network.ComposeNetwork(nameA)
+	netB := network.ComposeNetwork(nameB)
 	require.NotEqual(t, netA, netB,
 		"two distinct projects must derive distinct <proj>_default networks so their stacks never collide in the one shared VM")
 	projAStack := strings.TrimSuffix(netA, "_default")
@@ -286,7 +286,7 @@ func TestIntegration_ComposeDeclaredNetworkJoinsSessionNetwork(t *testing.T) {
 	cfg, err := config.New(name)
 	require.NoError(t, err)
 
-	sessionNet := vm.ProjectNetworkName(name)
+	sessionNet := network.ComposeNetwork(name)
 	declaredNet := strings.TrimSuffix(sessionNet, "_default") + "_app"
 
 	t.Cleanup(func() {

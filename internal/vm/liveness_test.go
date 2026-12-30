@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"bubble/internal/config"
+	"bubble/internal/network"
 
 	"github.com/stretchr/testify/require"
 )
@@ -157,7 +158,7 @@ func TestProjectScopedKeysNeverCollide(t *testing.T) {
 			"marker path":          workspaceSentinelPathFor(guestHome, cfg),
 			"sandbox directory":    cfg.SandboxDir,
 			"session label":        cfg.Name,
-			"compose project name": composeProjectNameFor(cfg.Name),
+			"compose project name": network.ComposeProject(cfg.Name),
 		}
 	}
 
@@ -172,7 +173,7 @@ func TestProjectScopedKeysNeverCollide(t *testing.T) {
 		require.Contains(t, valB, digestB, "%s must carry the full digest verbatim", key)
 	}
 
-	require.Equal(t, cfgA.Name, composeProjectNameFor(cfgA.Name),
+	require.Equal(t, cfgA.Name, network.ComposeProject(cfgA.Name),
 		"the compose transform must be the identity for the alphabet a sandbox name is drawn from")
 }
 

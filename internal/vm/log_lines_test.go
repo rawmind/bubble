@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"bubble/internal/network"
 )
 
 var realReadFromVM = readFromVM
@@ -55,6 +57,6 @@ func TestLogLinesAreNotPartOfAnAnswer(t *testing.T) {
 	})
 	t.Run("network config", func(t *testing.T) {
 		stageNoisyVM(t, `case "$*" in *" cat "*) echo '{"plugins":[{"type":"loopback"},{"type":"bridge"}]}' ;; esac`)
-		require.NoError(t, ensureLoopbackPatched("vm0", "bubble-a_default"))
+		require.NoError(t, network.EnsureLoopback(Guest("vm0"), "bubble-a_default"))
 	})
 }

@@ -1,4 +1,4 @@
-package vm
+package network
 
 import (
 	"encoding/json"
@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"bubble/internal/config"
 )
 
 const unpatchedConflist = `{"cniVersion":"1.0.0","name":"bubble-foo_default","plugins":[{"type":"bridge"},{"type":"portmap"}]}`
@@ -15,12 +13,11 @@ const patchedConflist = `{"cniVersion":"1.0.0","name":"bubble-foo_default","plug
 const legacyPrependedConflist = `{"cniVersion":"1.0.0","name":"bubble-foo_default","plugins":[{"type":"loopback"},{"type":"bridge","bridge":"br0"},{"type":"portmap"}]}`
 const realNetworkNotFound = "no network found matching: bubble-foo_default\nunable to find any network matching the provided request"
 
-func TestEnsureNetwork_CreatePathRunsInspectCreateCatCopyCp(t *testing.T) {
-	origShell, origCopy := runShellExec, runCopy
-	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+func TestEnsure_CreatePathRunsInspectCreateCatCopyCp(t *testing.T) {
+	vm := &fakeVM{}
 
 	var order []string
-	runShellExec = func(name string, args ...string) ([]byte, error) {
+	vm.run = func(args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "network inspect"):
@@ -42,25 +39,24 @@ func TestEnsureNetwork_CreatePathRunsInspectCreateCatCopyCp(t *testing.T) {
 			return nil, nil
 		}
 	}
-	runCopy = func(src, dst string) ([]byte, error) {
+	vm.copy = func(src, dst string) ([]byte, error) {
 		order = append(order, "copy")
 		return nil, nil
 	}
 
-	require.NoError(t, EnsureNetwork("bubble-foo-0000000000000000", config.Config{}, "bubble-foo_default"))
+	require.NoError(t, Ensure(vm, "bubble-foo_default"))
 	require.Equal(t, []string{"inspect", "link-delete", "create", "cat", "copy", "cp"}, order,
 		"explicit --network must reach network create on nerdctl 2.3.4's real not-found wording, "+
 			"and must first clear any orphaned bridge link left by a previous teardown")
 }
 
-func TestEnsureNetwork_CreatePathDeletesTheDerivedOrphanBridgeBeforeCreating(t *testing.T) {
-	origShell, origCopy := runShellExec, runCopy
-	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+func TestEnsure_CreatePathDeletesTheDerivedOrphanBridgeBeforeCreating(t *testing.T) {
+	vm := &fakeVM{}
 
 	var linkArgs []string
 	var deletedBeforeCreate bool
 	var linkDeleted bool
-	runShellExec = func(name string, args ...string) ([]byte, error) {
+	vm.run = func(args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "network inspect"):
@@ -78,23 +74,22 @@ func TestEnsureNetwork_CreatePathDeletesTheDerivedOrphanBridgeBeforeCreating(t *
 			return nil, nil
 		}
 	}
-	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+	vm.copy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	require.NoError(t, EnsureNetwork("bubble-foo-0000000000000000", config.Config{}, "bubble-foo_default"))
+	require.NoError(t, Ensure(vm, "bubble-foo_default"))
 	require.True(t, linkDeleted, "the create path must clear an orphaned bridge link")
 	require.True(t, deletedBeforeCreate,
 		"the orphaned link must be deleted BEFORE network create — otherwise nerdctl counts the live "+
 			"stale bridge's subnet as used, allocates a different /24, and the CNI bridge ADD then fails")
 	require.Equal(t,
-		[]string{"sudo", "ip", "link", "delete", bridgeInterfaceFor("bubble-foo_default")}, linkArgs,
+		[]string{"sudo", "ip", "link", "delete", BridgeFor("bubble-foo_default")}, linkArgs,
 		"only the bridge derived from THIS network's name may be deleted")
 }
 
-func TestEnsureNetwork_ExistingNetworkNeverDeletesTheBridge(t *testing.T) {
-	origShell, origCopy := runShellExec, runCopy
-	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+func TestEnsure_ExistingNetworkNeverDeletesTheBridge(t *testing.T) {
+	vm := &fakeVM{}
 
-	runShellExec = func(name string, args ...string) ([]byte, error) {
+	vm.run = func(args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "network inspect"):
@@ -108,50 +103,46 @@ func TestEnsureNetwork_ExistingNetworkNeverDeletesTheBridge(t *testing.T) {
 			return nil, nil
 		}
 	}
-	runCopy = func(src, dst string) ([]byte, error) { return nil, nil }
+	vm.copy = func(src, dst string) ([]byte, error) { return nil, nil }
 
-	require.NoError(t, EnsureNetwork("bubble-foo-0000000000000000", config.Config{}, "bubble-foo_default"))
+	require.NoError(t, Ensure(vm, "bubble-foo_default"))
 }
 
 func TestRemoveOrphanedBridge_Classification(t *testing.T) {
 	t.Run("missing link is not an error", func(t *testing.T) {
-		origShell := runShellExec
-		t.Cleanup(func() { runShellExec = origShell })
-		runShellExec = func(name string, args ...string) ([]byte, error) {
+		vm := &fakeVM{}
+		vm.run = func(args ...string) ([]byte, error) {
 			return []byte(`Cannot find device "br-e0c60b2b9a71"`), fakeExitError(1)
 		}
-		require.NoError(t, removeOrphanedBridge("bubble-foo-0000000000000000", "bubble-foo_default"),
+		require.NoError(t, removeOrphanedBridge(vm, "bubble-foo_default"),
 			"an absent bridge is the healthy case and must not fail the up")
 	})
 
 	t.Run("real failure propagates", func(t *testing.T) {
-		origShell := runShellExec
-		t.Cleanup(func() { runShellExec = origShell })
-		runShellExec = func(name string, args ...string) ([]byte, error) {
+		vm := &fakeVM{}
+		vm.run = func(args ...string) ([]byte, error) {
 			return []byte("RTNETLINK answers: Operation not permitted"), fakeExitError(1)
 		}
-		err := removeOrphanedBridge("bubble-foo-0000000000000000", "bubble-foo_default")
+		err := removeOrphanedBridge(vm, "bubble-foo_default")
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "Failed to remove orphaned network bridge")
 	})
 
 	t.Run("nerdctl's shared default bridge is never touched", func(t *testing.T) {
-		origShell := runShellExec
-		t.Cleanup(func() { runShellExec = origShell })
-		runShellExec = func(name string, args ...string) ([]byte, error) {
+		vm := &fakeVM{}
+		vm.run = func(args ...string) ([]byte, error) {
 			t.Fatalf("nerdctl0 backs every sibling stack and must never be deleted: %v", args)
 			return nil, nil
 		}
-		require.NoError(t, removeOrphanedBridge("bubble-foo-0000000000000000", nerdctlDefaultNetworkName))
+		require.NoError(t, removeOrphanedBridge(vm, nerdctlDefaultNetworkName))
 	})
 }
 
-func TestEnsureNetwork_ExistingAlreadyPatchedIsNoOpWrite(t *testing.T) {
-	origShell, origCopy := runShellExec, runCopy
-	t.Cleanup(func() { runShellExec, runCopy = origShell, origCopy })
+func TestEnsure_ExistingAlreadyPatchedIsNoOpWrite(t *testing.T) {
+	vm := &fakeVM{}
 
 	var order []string
-	runShellExec = func(name string, args ...string) ([]byte, error) {
+	vm.run = func(args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "network inspect"):
@@ -170,27 +161,21 @@ func TestEnsureNetwork_ExistingAlreadyPatchedIsNoOpWrite(t *testing.T) {
 			return nil, nil
 		}
 	}
-	runCopy = func(src, dst string) ([]byte, error) {
+	vm.copy = func(src, dst string) ([]byte, error) {
 		order = append(order, "copy")
 		return nil, nil
 	}
 
-	require.NoError(t, EnsureNetwork("bubble-foo-0000000000000000", config.Config{}, "bubble-foo_default"))
+	require.NoError(t, Ensure(vm, "bubble-foo_default"))
 	require.Equal(t, []string{"inspect", "cat"}, order,
 		"an existing already-patched network must never re-create nor write the conflist")
 	require.NotContains(t, order, "copy")
 	require.NotContains(t, order, "cp")
 }
 
-func TestNetworkNameFor_ReproducesSpikeProofD(t *testing.T) {
-	require.Equal(t, "bubble-foo-0123456789abcdef_default", networkNameFor("bubble-foo-0123456789abcdef"),
-		"networkNameFor must reproduce nerdctl's <project>_default byte-for-byte (10-SPIKE-FINDINGS Proof d)")
-}
-
-func TestProjectNetworkName_ReproducesDerivedName(t *testing.T) {
-	require.Equal(t, "bubble-foo-0123456789abcdef_default", ProjectNetworkName("bubble-foo-0123456789abcdef"),
-		"the exported wrapper must return the same derived name as networkNameFor (10-SPIKE-FINDINGS Proof d)")
-	require.Equal(t, networkNameFor("bubble-foo-0123456789abcdef"), ProjectNetworkName("bubble-foo-0123456789abcdef"))
+func TestComposeNetwork_ReproducesSpikeProofD(t *testing.T) {
+	require.Equal(t, "bubble-foo-0123456789abcdef_default", ComposeNetwork("bubble-foo-0123456789abcdef"),
+		"ComposeNetwork must reproduce nerdctl's <project>_default byte-for-byte (10-SPIKE-FINDINGS Proof d)")
 }
 
 func pluginTypes(t *testing.T, conflist []byte) []string {
@@ -289,18 +274,18 @@ func TestPatchLoopbackConflist_LoopbackOnlyConflistConverges(t *testing.T) {
 	require.Equal(t, in, out)
 }
 
-func TestBridgeInterfaceFor_ReproducesNerdctlDerivation(t *testing.T) {
-	require.Equal(t, "br-dc2028d39c31", bridgeInterfaceFor("bubble-property-agent-be30f96341c62098_default"),
+func TestBridgeFor_ReproducesNerdctlDerivation(t *testing.T) {
+	require.Equal(t, "br-dc2028d39c31", BridgeFor("bubble-property-agent-be30f96341c62098_default"),
 		"must reproduce nerdctl's `br-`+hex(sha256(name))[:12] (netutil_unix.go:129 + netutil.go networkID); "+
 			"this exact value is the bridge leaked in the reported compose-down-cni-bridge-leak failure")
 
-	require.Equal(t, nerdctlDefaultBridgeInterface, bridgeInterfaceFor(nerdctlDefaultNetworkName),
+	require.Equal(t, nerdctlDefaultBridgeInterface, BridgeFor(nerdctlDefaultNetworkName),
 		"nerdctl names the default network's bridge nerdctl0, not br-<hash>")
 
-	require.Equal(t, bridgeInterfaceFor("bubble-foo_default"), bridgeInterfaceFor("bubble-foo_default"),
+	require.Equal(t, BridgeFor("bubble-foo_default"), BridgeFor("bubble-foo_default"),
 		"the derivation must be deterministic — that stability is exactly why a leaked link collides on recreate")
-	require.NotEqual(t, bridgeInterfaceFor("bubble-foo_default"), bridgeInterfaceFor("bubble-bar_default"))
-	require.Len(t, bridgeInterfaceFor("bubble-foo_default"), len("br-")+12)
+	require.NotEqual(t, BridgeFor("bubble-foo_default"), BridgeFor("bubble-bar_default"))
+	require.Len(t, BridgeFor("bubble-foo_default"), len("br-")+12)
 }
 
 func TestComposeProjectName_AdversarialContainsNoShellMetacharactersOrTraversal(t *testing.T) {
@@ -317,7 +302,7 @@ func TestComposeProjectName_AdversarialContainsNoShellMetacharactersOrTraversal(
 
 	for _, in := range adversarial {
 		t.Run(in, func(t *testing.T) {
-			got := composeProjectNameFor(in)
+			got := ComposeProject(in)
 			require.NotContains(t, got, "..", "output must never contain a path-traversal token")
 			for _, ch := range disallowed {
 				require.NotContains(t, got, ch, "output must never contain %q", ch)
@@ -331,14 +316,14 @@ func TestComposeProjectName_EmptyAndJunkFallBackToBubble(t *testing.T) {
 	cases := []string{"", "!!!", "///", "---", "___", "-_-", "  "}
 	for _, in := range cases {
 		t.Run(in, func(t *testing.T) {
-			require.Equal(t, "bubble", composeProjectNameFor(in),
+			require.Equal(t, "bubble", ComposeProject(in),
 				"empty/junk input must fall back to \"bubble\", never a bare _default or leading separator")
 		})
 	}
 }
 
 func TestComposeProjectName_Deterministic(t *testing.T) {
-	require.Equal(t, composeProjectNameFor("bubble-foo-0123456789abcdef"), composeProjectNameFor("bubble-foo-0123456789abcdef"))
+	require.Equal(t, ComposeProject("bubble-foo-0123456789abcdef"), ComposeProject("bubble-foo-0123456789abcdef"))
 }
 
 func TestConflistPath_RejectsTraversalBeforeBuildingPath(t *testing.T) {
@@ -359,12 +344,11 @@ func TestConflistPath_ValidNameYieldsNamespacedPath(t *testing.T) {
 		"user-created conflists live in the namespaced default/ subdir (10-SPIKE-FINDINGS Proof a)")
 }
 
-func TestRemoveNetwork_IssuesRmAndConflistCleanup(t *testing.T) {
-	origShell := runShellExec
-	t.Cleanup(func() { runShellExec = origShell })
+func TestRemove_IssuesRmAndConflistCleanup(t *testing.T) {
+	vm := &fakeVM{}
 
 	var order []string
-	runShellExec = func(name string, args ...string) ([]byte, error) {
+	vm.run = func(args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "network rm"):
@@ -378,17 +362,16 @@ func TestRemoveNetwork_IssuesRmAndConflistCleanup(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, RemoveNetwork("bubble-foo-0000000000000000", "bubble-foo_default"))
+	require.NoError(t, Remove(vm, "bubble-foo_default"))
 	require.Equal(t, []string{"rm", "rm-conflist"}, order,
-		"RemoveNetwork must issue both network rm and the conflist rm -f (Pitfall-5)")
+		"Remove must issue both network rm and the conflist rm -f (Pitfall-5)")
 }
 
-func TestRemoveNetwork_NotFoundNetworkReturnsNil(t *testing.T) {
-	origShell := runShellExec
-	t.Cleanup(func() { runShellExec = origShell })
+func TestRemove_NotFoundNetworkReturnsNil(t *testing.T) {
+	vm := &fakeVM{}
 
 	var conflistRemoved bool
-	runShellExec = func(name string, args ...string) ([]byte, error) {
+	vm.run = func(args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "network rm"):
@@ -401,58 +384,54 @@ func TestRemoveNetwork_NotFoundNetworkReturnsNil(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, RemoveNetwork("bubble-foo-0000000000000000", "bubble-foo_default"),
+	require.NoError(t, Remove(vm, "bubble-foo_default"),
 		"a not-found network rm must be treated as success (idempotent)")
 	require.True(t, conflistRemoved, "the conflist must still be cleaned up even when the network was already gone")
 }
 
-func TestRemoveNetwork_RealRmErrorPropagates(t *testing.T) {
-	origShell := runShellExec
-	t.Cleanup(func() { runShellExec = origShell })
+func TestRemove_RealRmErrorPropagates(t *testing.T) {
+	vm := &fakeVM{}
 
-	runShellExec = func(name string, args ...string) ([]byte, error) {
+	vm.run = func(args ...string) ([]byte, error) {
 		if strings.Contains(strings.Join(args, " "), "network rm") {
 			return []byte("permission denied"), fakeExitError(1)
 		}
 		return nil, nil
 	}
 
-	err := RemoveNetwork("bubble-foo-0000000000000000", "bubble-foo_default")
+	err := Remove(vm, "bubble-foo_default")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "Failed to remove network")
 }
 
-func TestNetworkExists_Classification(t *testing.T) {
+func TestExists_Classification(t *testing.T) {
 	t.Run("exists", func(t *testing.T) {
-		origShell := runShellExec
-		t.Cleanup(func() { runShellExec = origShell })
-		runShellExec = func(name string, args ...string) ([]byte, error) { return []byte("[{}]"), nil }
+		vm := &fakeVM{}
+		vm.run = func(args ...string) ([]byte, error) { return []byte("[{}]"), nil }
 
-		exists, err := NetworkExists("bubble-foo-0000000000000000", "bubble-foo_default")
+		exists, err := Exists(vm, "bubble-foo_default")
 		require.NoError(t, err)
 		require.True(t, exists)
 	})
 
 	t.Run("not found maps to false,nil", func(t *testing.T) {
-		origShell := runShellExec
-		t.Cleanup(func() { runShellExec = origShell })
-		runShellExec = func(name string, args ...string) ([]byte, error) {
+		vm := &fakeVM{}
+		vm.run = func(args ...string) ([]byte, error) {
 			return []byte(realNetworkNotFound), fakeExitError(1)
 		}
 
-		exists, err := NetworkExists("bubble-foo-0000000000000000", "bubble-foo_default")
+		exists, err := Exists(vm, "bubble-foo_default")
 		require.NoError(t, err, "auto-join must treat nerdctl 2.3.4's real not-found wording as absent")
 		require.False(t, exists)
 	})
 
 	t.Run("unclassified error propagates", func(t *testing.T) {
-		origShell := runShellExec
-		t.Cleanup(func() { runShellExec = origShell })
-		runShellExec = func(name string, args ...string) ([]byte, error) {
+		vm := &fakeVM{}
+		vm.run = func(args ...string) ([]byte, error) {
 			return []byte("permission denied"), fakeExitError(1)
 		}
 
-		exists, err := NetworkExists("bubble-foo-0000000000000000", "bubble-foo_default")
+		exists, err := Exists(vm, "bubble-foo_default")
 		require.Error(t, err)
 		require.False(t, exists)
 	})

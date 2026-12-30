@@ -16,6 +16,7 @@ import (
 	"bubble/internal/config"
 	"bubble/internal/export"
 	"bubble/internal/naming"
+	"bubble/internal/network"
 	"bubble/internal/preset"
 	"bubble/internal/vm"
 )
@@ -1022,7 +1023,7 @@ func TestStatus_NetworkLine(t *testing.T) {
 
 		out, err := execRoot(t, []string{"status"})
 		require.NoError(t, err)
-		require.Contains(t, out, vm.ProjectNetworkName(name))
+		require.Contains(t, out, network.ComposeNetwork(name))
 		require.Contains(t, out, "(attached)")
 		require.Equal(t, 1, strings.Count(out, "Compose network:"), "exactly one network line, no service/stack enumeration")
 	})

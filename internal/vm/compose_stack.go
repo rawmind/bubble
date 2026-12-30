@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bubble/internal/config"
+	"bubble/internal/network"
 	"bubble/internal/subprocess"
 )
 
@@ -120,11 +121,11 @@ func composeStackFile(services, volumes []string, netName string, ordered bool) 
 }
 
 func stageComposeStack(vmName string, cfg config.Config, services, volumes []string, ordered bool) (argv []string, cleanup func(), err error) {
-	data, err := composeStackFile(services, volumes, networkNameFor(cfg.Name), ordered)
+	data, err := composeStackFile(services, volumes, network.ComposeNetwork(cfg.Name), ordered)
 	if err != nil {
 		return nil, nil, err
 	}
-	proj := composeProjectNameFor(cfg.Name)
+	proj := network.ComposeProject(cfg.Name)
 	staged, _, cleanup, err := stageComposeFiles(vmName, proj, data, nil)
 	if err != nil {
 		return nil, nil, err

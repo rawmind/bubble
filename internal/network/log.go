@@ -1,4 +1,4 @@
-package vm
+package network
 
 import (
 	"bytes"
@@ -11,23 +11,23 @@ import (
 )
 
 const (
-	networkLogMark   = "bubble-net"
-	networkLogFields = 13
-	networkLogLines  = "20000"
+	logMark   = "bubble-net"
+	logFields = 13
+	logLines  = "20000"
 )
 
-type RequestResult string
+type Result string
 
 const (
-	RequestAllowed RequestResult = "allowed"
-	RequestBlocked RequestResult = "blocked"
-	RequestFailed  RequestResult = "failed"
+	Allowed Result = "allowed"
+	Blocked Result = "blocked"
+	Failed  Result = "failed"
 )
 
-// NetworkRequest is one request or HTTPS connection of a sandbox to the proxy for allowed sites.
-type NetworkRequest struct {
+// Request is one request or HTTPS connection of a sandbox to the proxy for allowed sites.
+type Request struct {
 	Time   time.Time
-	Result RequestResult
+	Result Result
 	// Site is empty if the proxy could not read the request.
 	Site string
 	Port string
@@ -40,21 +40,21 @@ type NetworkRequest struct {
 	Received int64
 }
 
-// NetworkLog holds the requests in the order they started. Unreadable counts log lines that were cut off or damaged.
-type NetworkLog struct {
-	Requests   []NetworkRequest
+// Log holds the requests in the order they started. Unreadable counts log lines that were cut off or damaged.
+type Log struct {
+	Requests   []Request
 	Unreadable int
 }
 
-// ReadNetworkLog returns what the proxy for allowed sites logged for this sandbox.
-func ReadNetworkLog(vmName string, cfg config.Config) (NetworkLog, error) {
-	unit := "bubble-proxy-" + limitID(limitedNetworkNameFor(cfg.Name)) + ".service"
-	out, err := answerFromVM(vmName, "sudo", "journalctl", "--quiet", "--no-pager", "--output=cat", "--lines="+networkLogLines,
+// ReadLog returns what the proxy for allowed sites logged for this sandbox.
+func ReadLog(vm VM, cfg config.Config) (Log, error) {
+	unit := "bubble-proxy-" + limitID(limitedNetwork(cfg.Name)) + ".service"
+	out, err := vm.AskOutput("sudo", "journalctl", "--quiet", "--no-pager", "--output=cat", "--lines="+logLines,
 		"_SYSTEMD_UNIT="+unit, "_TRANSPORT=syslog")
 	if err != nil {
-		return NetworkLog{}, subprocess.WrapExitError("Failed to read the network log", out, err)
+		return Log{}, subprocess.WrapExitError("Failed to read the network log", out, err)
 	}
-	return parseNetworkLog(out), nil
+	return parseLog(out), nil
 }
 
 type proxyLogLine struct {
@@ -68,12 +68,12 @@ type proxyLogLine struct {
 	sent, received      int64
 }
 
-func parseNetworkLog(data []byte) NetworkLog {
-	var log NetworkLog
+func parseLog(data []byte) Log {
+	var log Log
 	open := map[string]int{}
 	for raw := range bytes.Lines(data) {
 		fields := strings.Fields(string(raw))
-		if len(fields) == 0 || fields[0] != networkLogMark {
+		if len(fields) == 0 || fields[0] != logMark {
 			continue
 		}
 		line, ok := parseProxyLogLine(fields)
@@ -103,7 +103,7 @@ func parseNetworkLog(data []byte) NetworkLog {
 }
 
 func parseProxyLogLine(fields []string) (proxyLogLine, bool) {
-	if len(fields) != networkLogFields {
+	if len(fields) != logFields {
 		return proxyLogLine{}, false
 	}
 	value := func(i int) string {
@@ -126,27 +126,27 @@ func parseProxyLogLine(fields []string) (proxyLogLine, bool) {
 	}, true
 }
 
-func (l proxyLogLine) request() NetworkRequest {
-	r := NetworkRequest{Time: l.time, Result: RequestAllowed, Site: l.host, Port: l.port, Ended: true, Sent: l.sent, Received: l.received}
+func (l proxyLogLine) request() Request {
+	r := Request{Time: l.time, Result: Allowed, Site: l.host, Port: l.port, Ended: true, Sent: l.sent, Received: l.received}
 	switch {
 	// The status code does not tell: a blocked HTTPS request is logged with 200.
 	case strings.HasPrefix(l.status, "TCP_DENIED"):
-		r.Result = RequestBlocked
+		r.Result = Blocked
 	case l.tls == "terminate":
-		r.Result = RequestBlocked
+		r.Result = Blocked
 		if l.serverName != "" && l.serverName != l.host {
 			r.Site, r.AskedFor = l.serverName, l.host
 		}
 	case l.host == "":
-		r.Result = RequestFailed
+		r.Result = Failed
 	case l.method == "CONNECT":
 		if l.tls != "splice" || l.code != 200 {
-			r.Result = RequestFailed
+			r.Result = Failed
 		} else if !strings.HasPrefix(l.status, "TCP_TUNNEL") {
 			r.Ended, r.Sent, r.Received = false, 0, 0
 		}
 	case l.problem != "":
-		r.Result = RequestFailed
+		r.Result = Failed
 	}
 	return r
 }

@@ -16,6 +16,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/naming"
+	"bubble/internal/network"
 	"bubble/internal/readout"
 	"bubble/internal/vm"
 	"bubble/internal/workspace"
@@ -27,7 +28,7 @@ var imageMarkerSelection = vm.ImageMarkerSelection
 var imageExists = vm.ImageExists
 var isProvisioned = vm.IsProvisioned
 var sessionContainerLogs = vm.SessionContainerLogs
-var netExists = vm.NetworkExists
+var netExists = func(vmName, name string) (bool, error) { return network.Exists(vm.Guest(vmName), name) }
 var workspaceStateProbe = vm.WorkspaceState
 
 var statusLogFlag bool
@@ -138,7 +139,7 @@ a read-only tail of the VM console and this project's container logs.`,
 			if wsErr == nil {
 				workspaceState = state
 			}
-			netName := vm.ProjectNetworkName(name)
+			netName := network.ComposeNetwork(name)
 			ok, netErr := netExists(vmName, netName)
 			if errors.Is(netErr, vm.ErrVMNotAnswering) {
 				return netErr

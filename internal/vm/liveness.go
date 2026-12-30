@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"bubble/internal/config"
+	"bubble/internal/network"
 	"bubble/internal/subprocess"
 )
 
@@ -54,7 +55,7 @@ func composeStackRunningFor(vmName string, cfg config.Config) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	project := composeProjectNameFor(cfg.Name)
+	project := network.ComposeProject(cfg.Name)
 	for _, row := range rows {
 		if row.Project == project {
 			return true, nil
