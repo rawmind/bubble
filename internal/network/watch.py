@@ -12,11 +12,14 @@ MAX_START = 16384
 NAME_WAIT = 2.0
 CONNECT_WAIT = 20.0
 HOLD_WAIT = 30.0
+ANSWER_WAIT = 60.0
+RESTART_AGE = 30
 SHORTEST_LIFE = 5.0
 LINE_RATE = 200
 LINE_BURST = 10000
 SO_RCVBUFFORCE = 33
 TIME_WAIT, CLOSED = 7, 8
+ASSURED = 4
 FIN, SYN, RST, ACK = 1, 2, 4, 16
 METHODS = (b"GET ", b"HEAD ", b"POST ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH ")
 PLAIN = frozenset(b"abcdefghijklmnopqrstuvwxyz0123456789.-_")
@@ -95,7 +98,8 @@ class Flow:
         self.began, self.proto, self.address, self.port, self.seq = now, proto, address, port, seq
         self.parts = {}
         self.name = None
-        self.opened = self.acked = self.ending = False
+        self.opened = self.acked = self.ending = self.failed = False
+        self.heard = None
 
 
 class Watcher:
@@ -123,6 +127,11 @@ class Watcher:
             flow.opened = True
             self.log("open", key, flow)
 
+    def fail(self, key, flow):
+        if not flow.failed:
+            flow.failed = True
+            self.log("fail", key, flow)
+
     def settle(self, flow, name):
         self.held -= sum(map(len, flow.parts.values()))
         flow.parts = {}
@@ -132,6 +141,12 @@ class Watcher:
         flow = self.flows[key[4]].pop(key)
         self.settle(flow, flow.name)
         return flow
+
+    def evict(self, now, key):
+        flow = self.drop(key)
+        if not flow.failed:
+            self.open(key, flow)
+        self.lost(now)
 
     def collect(self, flow, seq, payload):
         at = (seq - flow.seq - 1) & 0xFFFFFFFF
@@ -166,16 +181,15 @@ class Watcher:
         key = (source, sport, address, dport, data[9])
         if data[9] == 17:
             if key not in self.flows[17]:
-                self.start(key, Flow(now, "udp", address, dport, 0))
+                self.start(now, key, Flow(now, "udp", address, dport, 0))
                 self.open(key, self.flows[17][key])
         elif data[9] == 6 and len(body) >= 20:
             self.tcp(now, key, body)
 
-    def start(self, key, flow):
+    def start(self, now, key, flow):
         flows = self.flows[key[4]]
         if len(flows) >= MAX_FLOWS[key[4]]:
-            oldest = next(iter(flows))
-            self.open(oldest, self.drop(oldest))
+            self.evict(now, next(iter(flows)))
         flows[key] = flow
 
     def tcp(self, now, key, body):
@@ -183,10 +197,12 @@ class Watcher:
         offset, flags = (body[12] >> 4) * 4, body[13]
         flow = self.flows[6].get(key)
         if flags & SYN:
+            if flags & ACK:
+                return
             if flow is None or flow.seq != seq:
                 if flow is not None:
-                    self.open(key, self.drop(key))
-                self.start(key, Flow(now, "tcp", key[2], key[3], seq))
+                    self.evict(now, key)
+                self.start(now, key, Flow(now, "tcp", key[2], key[3], seq))
             return
         if flow is None or offset < 20:
             return
@@ -198,18 +214,24 @@ class Watcher:
         if flow.name is not None or flow.ending:
             self.open(key, flow)
 
-    def counted(self, now, destroyed, key, state, sent, received):
+    def counted(self, now, destroyed, key, state, assured, sent, received):
         flow = self.flows.get(key[4], {}).get(key)
         if flow is None:
             return
         if destroyed:
             if now - flow.began < SHORTEST_LIFE:
                 return
-        elif not flow.ending or state not in (TIME_WAIT, CLOSED):
-            return
+            flow.acked = flow.acked or assured
+        else:
+            flow.heard = now
+            if assured:
+                flow.acked = True
+                self.open(key, flow)
+            if not flow.ending or state not in (TIME_WAIT, CLOSED):
+                return
         self.drop(key)
         if key[4] == 6 and not flow.acked:
-            self.log("fail", key, flow)
+            self.fail(key, flow)
         elif sent is not None and received is not None:
             self.log("end", key, flow, sent, received)
         else:
@@ -220,20 +242,23 @@ class Watcher:
         if self.lost_at is not None:
             self.write("bubble-seen lost %.3f" % self.lost_at)
             self.lost_at = None
-        ending = []
+        asked = []
         for key, flow in list(self.flows[6].items()):
             age = now - flow.began
-            if not flow.acked:
-                if age > CONNECT_WAIT:
-                    self.log("fail", key, self.drop(key))
-                continue
-            if age > NAME_WAIT:
+            if not flow.acked and age > CONNECT_WAIT:
+                self.fail(key, flow)
+            if flow.acked and age > NAME_WAIT:
                 self.open(key, flow)
             if age > HOLD_WAIT and flow.name is None:
                 self.settle(flow, b"")
-            if flow.ending:
-                ending.append(key)
-        return ending
+            if flow.ending or flow.failed and not flow.acked:
+                if flow.heard is None:
+                    flow.heard = now
+                if now - flow.heard > ANSWER_WAIT:
+                    self.drop(key)
+                else:
+                    asked.append(key)
+        return asked
 
 
 def attribute(kind, value):
@@ -288,11 +313,12 @@ def counters(data):
             key = (socket.inet_ntoa(ip[1]), struct.unpack("!H", ports[2])[0],
                    socket.inet_ntoa(ip[2]), struct.unpack("!H", ports[3])[0], ports[1][0])
             state = dict(attributes(dict(attributes(fields.get(4, b""))).get(1, b""))).get(1, b"\0")[0]
+            assured = struct.unpack("!I", fields.get(3, bytes(4)))[0] & ASSURED != 0
             sizes = [dict(attributes(fields.get(n, b""))).get(2) for n in (9, 10)]
             sent, received = [None if s is None else struct.unpack("!Q", s)[0] for s in sizes]
         except (KeyError, IndexError, OSError, struct.error):
             continue
-        yield kind == 1 << 8 | 2, key, state, sent, received
+        yield kind == 1 << 8 | 2, key, state, assured, sent, received
 
 
 def configure(sock, group, settings):
@@ -323,7 +349,7 @@ def receive(sock):
         return None
 
 
-def main(group):
+def main(group, launched):
     seen, tracked = netlink(0), netlink(1 << 2)
     configure(seen, group, attribute(1, b"\1"))
     configure(seen, group, attribute(2, struct.pack("!IBB", 4096, 2, 0)) + attribute(4, struct.pack("!I", 1)) + attribute(5, struct.pack("!I", 1)))
@@ -332,6 +358,8 @@ def main(group):
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ready:
         ready.sendto(b"READY=1", os.environ["NOTIFY_SOCKET"].replace("@", "\0", 1))
     watcher = Watcher(lambda line: print(line, flush=True))
+    if time.time() - launched > RESTART_AGE:
+        watcher.lost(time.time())
     swept = time.monotonic()
     while True:
         readable = select.select([seen, tracked], [], [], 1)[0]
@@ -356,4 +384,4 @@ def main(group):
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]))
+    main(int(sys.argv[1]), int(sys.argv[2]))

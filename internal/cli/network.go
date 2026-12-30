@@ -34,7 +34,8 @@ var networkLogCmd = &cobra.Command{
 	Long: `List the requests of this project's sandbox, oldest first: the time, whether the
 request was allowed, the site, and how much was sent and received.
 
-Every session is logged. The log is written outside the sandbox, so the agent cannot edit
+Every session is logged, unless BUBBLE_NETWORK_LOG=off is set on your Mac or bubble warned
+that it could not start the log. The log is written outside the sandbox, so the agent cannot edit
 it. It holds sites, addresses and sizes, never paths or content.
 
   open      the workspace has no allow:, so nothing is blocked. The address in brackets is
@@ -98,7 +99,7 @@ func printNetworkLog(out, notes io.Writer, log network.Log, onlyBlocked bool, ta
 		fmt.Fprintln(notes, "bubble: warning: the network log is too long to read in full; the oldest entries are not shown")
 	}
 	if !log.Lost.IsZero() {
-		fmt.Fprintf(notes, "bubble: warning: the sandbox opened too many connections at once, last at %s; some of them are not in the log\n", log.Lost.Local().Format("2006-01-02 15:04:05"))
+		fmt.Fprintf(notes, "bubble: warning: some connections or their sizes are missing from the log, last at %s; the sandbox opened too many at once, or the log restarted\n", log.Lost.Local().Format("2006-01-02 15:04:05"))
 	}
 	requests := log.Requests
 	if onlyBlocked {
@@ -113,7 +114,7 @@ func printNetworkLog(out, notes io.Writer, log network.Log, onlyBlocked bool, ta
 		if onlyBlocked && len(log.Requests) > 0 {
 			fmt.Fprintln(notes, "bubble: no blocked requests in the log")
 		} else {
-			fmt.Fprintln(notes, "bubble: the network log is empty; sessions started by an older bubble are not logged")
+			fmt.Fprintln(notes, "bubble: the network log is empty; sessions started by an older bubble, or with BUBBLE_NETWORK_LOG=off, are not logged")
 		}
 		return nil
 	}

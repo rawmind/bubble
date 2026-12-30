@@ -184,6 +184,10 @@ func (log *Log) addWatched(fields []string, open map[string]int) {
 	key := strings.Join([]string{fields[1], fields[3], fields[4], fields[6], fields[7]}, " ")
 	switch fields[2] {
 	case "open":
+		if started, ok := open[key]; ok {
+			log.Requests[started] = r
+			return
+		}
 		open[key] = len(log.Requests)
 	case "end":
 		r.Ended, r.Sent, r.Received = true, sent, received
@@ -194,6 +198,7 @@ func (log *Log) addWatched(fields []string, open map[string]int) {
 		}
 	case "fail":
 		r.Ended, r.Result = true, Failed
+		open[key] = len(log.Requests)
 	default:
 		log.Unreadable++
 		return

@@ -35,6 +35,24 @@ bubble-seen nonsense
 	require.Equal(t, int64(105), log.Lost.Unix())
 }
 
+func TestALateAnswerReplacesTheFailure(t *testing.T) {
+	failed := "bubble-seen 100.000 fail 10.4.7.2:5000 tcp - 1.2.3.4 443 0 0\n"
+	opened := "bubble-seen 100.000 open 10.4.7.2:5000 tcp a.example 1.2.3.4 443 0 0\n"
+	ended := "bubble-seen 100.000 end 10.4.7.2:5000 tcp a.example 1.2.3.4 443 5 6\n"
+
+	log := parseLog([]byte(failed + opened))
+	require.Len(t, log.Requests, 1)
+	require.Equal(t, Open, log.Requests[0].Result)
+	require.False(t, log.Requests[0].Ended)
+
+	for _, lines := range []string{failed + ended, failed + opened + ended} {
+		log = parseLog([]byte(lines))
+		require.Len(t, log.Requests, 1)
+		require.Equal(t, Open, log.Requests[0].Result)
+		require.Equal(t, int64(5), log.Requests[0].Sent)
+	}
+}
+
 func TestWatchAndReadUseTheSameLog(t *testing.T) {
 	var got []string
 	vm := &fakeVM{run: func(args ...string) ([]byte, error) { got = args; return nil, nil }}

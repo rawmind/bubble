@@ -124,7 +124,11 @@ and the site. The VM must be running. It never changes anything.
 - Lookups at the DNS server of the VM are not in the log, and neither is ping. **Without `allow`, an agent can
   hide data in the names it looks up.** With `allow`, there is no DNS, but programs that ignore the proxy are
   blocked without a trace.
-- Only this project's own sandboxes are in the log. What the services of `bubble compose` connect to is not.
+- Only this project's own sandboxes are in the log. What the services of `bubble compose` connect to is not, and
+  neither are connections from the sandbox to those services. **A service can pass data on without a trace.**
+- Without `allow`, only IPv4 is logged. If you give the sandbox a network with IPv6, its IPv6 connections are
+  missing.
+- A site that takes more than 20 seconds to answer is `failed` until it does.
 - Sizes without `allow` include packet headers, and appear a second or more after a connection ends.
 - If the log cannot be started, the session starts anyway and prints a warning. That is also so when `--network`
   names a network that is not a bridge.
@@ -132,7 +136,9 @@ and the site. The VM must be running. It never changes anything.
   log is part of the limit and stays on.
 - `bubble reset` keeps the log, `bubble destroy` deletes it. The VM drops the oldest entries when its logs get
   too big. With `allow`, the sandbox can open only about 50 connections a second after the first 1000. Without
-  it, about 200 a second are logged after the first 10,000. bubble says so when entries are missing.
+  it, about 200 a second are logged after the first 10,000. bubble warns when
+  connections were not logged, or when the log is too long to read. It cannot tell when the VM dropped old
+  entries, which in a shared VM can also be due to another project.
 
 ## `bubble repo`
 

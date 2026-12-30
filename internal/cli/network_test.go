@@ -48,7 +48,7 @@ func TestPrintNetworkLogSaysWhatIsMissing(t *testing.T) {
 	require.Empty(t, out.String())
 	require.Contains(t, notes.String(), "2 line(s)")
 	require.Contains(t, notes.String(), "oldest entries are not shown")
-	require.Contains(t, notes.String(), "too many connections at once")
+	require.Contains(t, notes.String(), "missing from the log")
 	require.Contains(t, notes.String(), "sessions started by an older bubble")
 }
 

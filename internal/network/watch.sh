@@ -14,14 +14,14 @@ if ! systemctl is-active --quiet "$unit" || ! cmp -s "$dir/$id.new" "$dir/$id.py
   systemctl stop "$unit" 2>/dev/null || true
   systemctl reset-failed "$unit" 2>/dev/null || true
   mv "$dir/$id.new" "$dir/$id.py"
-  systemd-run --quiet --unit "$unit" --service-type=notify -p TimeoutStartSec=20 -p Restart=on-failure \
+  systemd-run --quiet --unit "$unit" --service-type=notify -p TimeoutStartSec=20 -p Restart=on-failure -p RestartSec=3 \
     -p SyslogIdentifier="$unit" -p DynamicUser=yes -p NotifyAccess=main \
     -p AmbientCapabilities=CAP_NET_ADMIN -p CapabilityBoundingSet=CAP_NET_ADMIN -p NoNewPrivileges=yes \
     -p ProtectHome=yes -p ProtectSystem=strict -p PrivateDevices=yes -p ProtectKernelTunables=yes \
     -p ProtectKernelModules=yes -p ProtectControlGroups=yes -p RestrictNamespaces=yes -p LockPersonality=yes \
     -p RestrictAddressFamilies="AF_NETLINK AF_UNIX" -p SystemCallFilter=@system-service \
     -p MemoryMax=256M -p TasksMax=8 -p LogRateLimitIntervalSec=0 \
-    /usr/bin/python3 -I "$dir/$id.py" "$group" 9>&-
+    /usr/bin/python3 -I "$dir/$id.py" "$group" "$(date +%s)" 9>&-
 fi
 rm -f "$dir/$id.new"
 

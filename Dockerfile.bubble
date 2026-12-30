@@ -5,7 +5,7 @@ COPY --from=go /usr/local/go /usr/local/go
 RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
 ENV LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
-  git curl ripgrep ca-certificates openssh-client bash make gcc libc6-dev rsync sudo iproute2 procps \
+  git curl ripgrep ca-certificates openssh-client bash make gcc libc6-dev rsync sudo iproute2 procps python3 \
   && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -s /bin/bash wanderer \
   && echo "wanderer ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/wanderer \
