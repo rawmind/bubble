@@ -89,8 +89,6 @@ shutdown_lifetime 1 second
 pid_filename none
 coredump_dir none
 cache_log /dev/null
-# Names from the sandbox are URL-encoded (%#), so they cannot forge a field or a line.
-# Paths stay out of the log because they can hold secrets.
 logformat bubble bubble-net %ts.%03tu %>a:%>p %Ss %>Hs %ssl::bump_mode %rm %#>rd %>rP %#ssl::>sni %>st %<st %err_code
 access_log syslog:daemon.info bubble
 C

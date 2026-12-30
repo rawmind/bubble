@@ -1,6 +1,5 @@
 package vm
 
-// Guest names a VM and runs commands in it for other packages.
 type Guest string
 
 func (g Guest) Run(args ...string) ([]byte, error)  { return runShellExec(string(g), args...) }

@@ -10,7 +10,6 @@ import (
 	"bubble/internal/config"
 )
 
-// Lines that squid wrote with the log format of limit.sh.
 const proxyLog = `Starting Squid Cache
 bubble-net 1798634465.352 10.4.7.2:29322 NONE_NONE 0 - - - - - 0 0 ERR_CLIENT_GONE
 bubble-net 1798634465.367 10.4.7.2:35562 NONE_NONE 200 splice CONNECT github.com 443 github.com 112 0 -

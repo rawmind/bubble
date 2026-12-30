@@ -24,29 +24,22 @@ const (
 	Failed  Result = "failed"
 )
 
-// Request is one request or HTTPS connection of a sandbox to the proxy for allowed sites.
 type Request struct {
-	Time   time.Time
-	Result Result
-	// Site is empty if the proxy could not read the request.
-	Site string
-	Port string
-	// AskedFor is the site named to the proxy, if the connection then named another one.
+	Time     time.Time
+	Result   Result
+	Site     string
+	Port     string
 	AskedFor string
-	// Ended is false while a connection is open, or if the proxy stopped before it could log the end.
-	// Sent and Received are known only after the end.
 	Ended    bool
 	Sent     int64
 	Received int64
 }
 
-// Log holds the requests in the order they started. Unreadable counts log lines that were cut off or damaged.
 type Log struct {
 	Requests   []Request
 	Unreadable int
 }
 
-// ReadLog returns what the proxy for allowed sites logged for this sandbox.
 func ReadLog(vm VM, cfg config.Config) (Log, error) {
 	unit := "bubble-proxy-" + limitID(limitedNetwork(cfg.Name)) + ".service"
 	out, err := vm.AskOutput("sudo", "journalctl", "--quiet", "--no-pager", "--output=cat", "--lines="+logLines,
@@ -85,7 +78,6 @@ func parseLog(data []byte) Log {
 			continue
 		}
 
-		// The proxy logs an allowed HTTPS connection when it starts and again when it ends.
 		started, isOpen := open[line.client]
 		delete(open, line.client)
 		request := line.request()
@@ -129,7 +121,6 @@ func parseProxyLogLine(fields []string) (proxyLogLine, bool) {
 func (l proxyLogLine) request() Request {
 	r := Request{Time: l.time, Result: Allowed, Site: l.host, Port: l.port, Ended: true, Sent: l.sent, Received: l.received}
 	switch {
-	// The status code does not tell: a blocked HTTPS request is logged with 200.
 	case strings.HasPrefix(l.status, "TCP_DENIED"):
 		r.Result = Blocked
 	case l.tls == "terminate":
