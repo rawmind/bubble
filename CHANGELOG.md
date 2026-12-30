@@ -6,6 +6,11 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `bubble compose --help` now explains how to start, with examples, what `-f` means for each command, and
+  that `down -v` deletes data.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added
