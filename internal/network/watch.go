@@ -17,7 +17,7 @@ var watchProgram string
 
 const removeWatchScript = `set -eu
 exec 9>/run/bubble-watch-network.lock
-flock 9
+flock -w 30 9
 systemctl stop "bubble-watch-$1" 2>/dev/null || true
 systemctl reset-failed "bubble-watch-$1" 2>/dev/null || true
 rm -f "/etc/bubble/watch/$1.py"

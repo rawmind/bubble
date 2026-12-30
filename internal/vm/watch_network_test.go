@@ -2,11 +2,14 @@ package vm
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"bubble/internal/config"
 )
 
 func TestWatchedSandboxGetsTheAddressThatIsWatched(t *testing.T) {
@@ -57,4 +60,56 @@ func TestResetRemovesTheWatcher(t *testing.T) {
 	runShellExec = func(_ string, args ...string) ([]byte, error) { got = args; return nil, nil }
 	require.NoError(t, realRemoveWatch("vm0", bareRunArgsTestConfig(t, "bubble-x", "wanderer")))
 	require.Contains(t, got, "bubble-remove-watch")
+}
+
+func TestWatchingCanBeTurnedOff(t *testing.T) {
+	origExec, origRead, origSink := runShellExec, readFromVM, warnSink
+	t.Cleanup(func() { runShellExec, readFromVM, warnSink = origExec, origRead, origSink })
+	var warnings bytes.Buffer
+	warnSink = &warnings
+	calls := 0
+	runShellExec = func(string, ...string) ([]byte, error) { calls++; return nil, nil }
+	cfg := bareRunArgsTestConfig(t, "bubble-x", "wanderer")
+
+	t.Setenv(networkLogSwitch, "off")
+	require.Empty(t, realWatchSandbox("vm0", cfg, ""))
+	require.Zero(t, calls)
+	require.Empty(t, warnings.String())
+
+	t.Setenv(networkLogSwitch, "of")
+	require.NotEmpty(t, realWatchSandbox("vm0", cfg, ""), "a typing mistake must not turn the log off silently")
+	require.Contains(t, warnings.String(), `unknown BUBBLE_NETWORK_LOG "of"`)
+}
+
+func TestOnlyBridgeNetworksAreWatched(t *testing.T) {
+	origExec, origRead, origSink := runShellExec, readFromVM, warnSink
+	t.Cleanup(func() { runShellExec, readFromVM, warnSink = origExec, origRead, origSink })
+	var warnings bytes.Buffer
+	warnSink = &warnings
+	runShellExec = func(string, ...string) ([]byte, error) { return nil, nil }
+	conflist := limitedConflist
+	readFromVM = func(string, ...string) ([]byte, error) { return []byte(conflist), nil }
+	cfg := bareRunArgsTestConfig(t, "bubble-x", "wanderer")
+
+	require.NotEmpty(t, realWatchSandbox("vm0", cfg, "mynet"))
+	require.Empty(t, warnings.String())
+	conflist = strings.Replace(limitedConflist, `"type":"bridge"`, `"type":"ipvlan"`, 1)
+	require.Empty(t, realWatchSandbox("vm0", cfg, "mynet"))
+	require.Contains(t, warnings.String(), "mynet is not a bridge network")
+}
+
+func TestResetGoesOnWhenTheWatcherCannotBeRemoved(t *testing.T) {
+	origRemove, origSink := removeWatch, warnSink
+	t.Cleanup(func() { removeWatch, warnSink = origRemove, origSink })
+	var warnings bytes.Buffer
+	warnSink = &warnings
+	removeWatch = func(string, config.Config) error { return errors.New("nft: not found") }
+	stageFakeLimaSSHConfig(t, "bubble-testshell-0000000000000000")
+	cfg := syncWorkspaceTestConfig(t)
+	stubResetLiveSessions(t, nil)
+	_, copies, _ := stubResetVMCalls(t)
+
+	require.NoError(t, ResetWorkspace(cfg.Name, cfg, t.TempDir(), true))
+	require.Equal(t, 1, *copies)
+	require.Contains(t, warnings.String(), "nft: not found")
 }

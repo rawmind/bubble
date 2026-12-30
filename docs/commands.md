@@ -126,7 +126,10 @@ and the site. The VM must be running. It never changes anything.
   blocked without a trace.
 - Only this project's own sandboxes are in the log. What the services of `bubble compose` connect to is not.
 - Sizes without `allow` include packet headers, and appear a second or more after a connection ends.
-- If the log cannot be started, the session starts anyway and prints a warning.
+- If the log cannot be started, the session starts anyway and prints a warning. That is also so when `--network`
+  names a network that is not a bridge.
+- To turn the log off, set `BUBBLE_NETWORK_LOG=off` on your Mac before you start the sandbox. With `allow`, the
+  log is part of the limit and stays on.
 - `bubble reset` keeps the log, `bubble destroy` deletes it. The VM drops the oldest entries when its logs get
   too big. With `allow`, the sandbox can open only about 50 connections a second after the first 1000. Without
   it, about 200 a second are logged after the first 10,000. bubble says so when entries are missing.

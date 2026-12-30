@@ -8,6 +8,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/network"
+	"bubble/internal/readout"
 )
 
 const resetBusyRefusal = "bubble: error: refusing to reset the sandbox workspace while another bubble session, run, reset or compose start is using it or just starting — wait for it to finish or exit it first, then re-run"
@@ -87,7 +88,7 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 			return err
 		}
 		if err := removeWatch(vmName, cfg); err != nil {
-			return err
+			fmt.Fprintf(warnSink, "bubble: warning: the program that logs connections was not removed; the reset goes on: %s\n", readout.Inline(strings.TrimPrefix(err.Error(), "bubble: error: ")))
 		}
 		return populateWorkspace(lock, vmName, cfg, projectDir)
 	})

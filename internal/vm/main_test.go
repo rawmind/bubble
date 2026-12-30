@@ -20,7 +20,7 @@ var realWatchSandbox = watchSandbox
 var realRemoveWatch = removeWatch
 
 func TestMain(m *testing.M) {
-	watchSandbox = func(string, config.Config) string { return "" }
+	watchSandbox = func(string, config.Config, string) string { return "" }
 	removeWatch = func(string, config.Config) error { return nil }
 	defaultRecordedCopy = recordedCopy
 	defaultSaveCopyListing = saveCopyListing

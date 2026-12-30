@@ -227,3 +227,23 @@ func EnsureLoopback(vm VM, networkName string) error {
 
 	return nil
 }
+
+func IsBridge(vm VM, networkName string) (bool, error) {
+	path, err := conflistPathFor(networkName)
+	if err != nil {
+		return false, err
+	}
+	raw, err := vm.Read("sudo", "cat", path)
+	if err != nil {
+		return false, subprocess.WrapExitError("Failed to read network conflist", raw, err)
+	}
+	var parsed struct {
+		Plugins []struct {
+			Type string `json:"type"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return false, fmt.Errorf("bubble: error: could not parse CNI conflist: %w", err)
+	}
+	return len(parsed.Plugins) > 0 && parsed.Plugins[0].Type == "bridge", nil
+}

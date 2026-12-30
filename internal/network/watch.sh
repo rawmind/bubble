@@ -5,7 +5,7 @@ group=$((0x$(printf %s "$id" | cut -c1-4)))
 [ "$group" -ne 0 ] || group=1
 
 exec 9>/run/bubble-watch-network.lock
-flock 9
+flock -w 30 9
 
 dir=/etc/bubble/watch
 mkdir -p "$dir"
