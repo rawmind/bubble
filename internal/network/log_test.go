@@ -108,3 +108,24 @@ func TestReadLogSaysWhenItDidNotReadEverything(t *testing.T) {
 		require.Equal(t, truncated, log.Truncated, lines)
 	}
 }
+
+func TestABlockedRequestNeverReplacesAnAllowedOne(t *testing.T) {
+	const start = "bubble-net 1.000 10.4.7.2:1 NONE_NONE 200 splice CONNECT github.com 443 github.com 5 0 -\n"
+	for _, blocked := range []string{
+		"bubble-net 2.000 10.4.7.2:1 NONE_NONE 200 terminate CONNECT github.com 443 evil.example 65 0 -\n",
+		"bubble-net 2.000 10.4.7.2:1 TCP_DENIED 200 bump CONNECT github.com 443 - 108 0 TCP_RESET\n",
+	} {
+		log := parseLog([]byte(start + blocked))
+		require.Len(t, log.Requests, 2)
+		require.Equal(t, Allowed, log.Requests[0].Result)
+		require.Equal(t, Blocked, log.Requests[1].Result)
+	}
+}
+
+func TestReadLogGivesUpEarlyOnAStuckVM(t *testing.T) {
+	calls := 0
+	vm := &fakeVM{run: func(...string) ([]byte, error) { calls++; return nil, fakeExitError(1) }}
+	_, err := ReadLog(vm, config.Config{Name: "bubble-x"})
+	require.Error(t, err)
+	require.Equal(t, 1, calls, "reading a long log may take minutes, so the VM must answer something short first")
+}

@@ -34,17 +34,22 @@ var networkLogCmd = &cobra.Command{
 	Long: `List the requests of this project's sandbox, oldest first: the time, whether the
 request was allowed, the site, and how much was sent and received.
 
-There is a log only for sessions of a workspace with allow:, because only those go
-through bubble's proxy. The proxy runs outside the sandbox, so the agent cannot edit
-the log. It holds site names, never paths or content.
+Every session is logged, unless BUBBLE_NETWORK_LOG=off is set on your Mac or bubble warned
+that it could not start the log. The log is written outside the sandbox, so the agent cannot edit
+it. It holds sites, addresses and sizes, never paths or content.
 
+  open      the workspace has no allow:, so nothing is blocked. The address in brackets is
+            where the connection went; the name is what the program in the sandbox called
+            it, and it can lie. Without a name, only the address is shown
   allowed   the site is in allow:
   blocked   the site or port is not allowed. "through X" means that the connection
             asked for X, which is allowed, and then named another site
-  failed    the site is allowed but did not answer, or the request was broken
+  failed    the site did not answer, or the request was broken
 
-A "-" for the sizes means that the connection is still open, or that the proxy stopped
-before it ended. Programs that do not use the proxy have no network and leave no trace here.
+A "-" for the sizes means that the connection is still open, or that its end was not seen.
+Without allow:, sizes include packet headers, and lookups at the DNS server of the VM are not
+logged. With allow:, programs that do not use the proxy have no network and leave no trace
+here.
 
 Site names come from the sandbox and are untrusted.
 
@@ -93,6 +98,9 @@ func printNetworkLog(out, notes io.Writer, log network.Log, onlyBlocked bool, ta
 	if log.Truncated {
 		fmt.Fprintln(notes, "bubble: warning: the network log is too long to read in full; the oldest entries are not shown")
 	}
+	if !log.Lost.IsZero() {
+		fmt.Fprintf(notes, "bubble: warning: some connections or their sizes are missing from the log, last at %s; the sandbox opened too many at once, or the log restarted\n", log.Lost.Local().Format("2006-01-02 15:04:05"))
+	}
 	requests := log.Requests
 	if onlyBlocked {
 		requests = nil
@@ -106,7 +114,7 @@ func printNetworkLog(out, notes io.Writer, log network.Log, onlyBlocked bool, ta
 		if onlyBlocked && len(log.Requests) > 0 {
 			fmt.Fprintln(notes, "bubble: no blocked requests in the log")
 		} else {
-			fmt.Fprintln(notes, "bubble: the network log is empty; only sessions of a workspace with allow: are logged")
+			fmt.Fprintln(notes, "bubble: the network log is empty; sessions started by an older bubble, or with BUBBLE_NETWORK_LOG=off, are not logged")
 		}
 		return nil
 	}
@@ -123,9 +131,19 @@ func printNetworkLog(out, notes io.Writer, log network.Log, onlyBlocked bool, ta
 			sent, received = byteCount(r.Sent), byteCount(r.Received)
 		}
 		site := "(unreadable request)"
-		if r.Site != "" {
-			site = sanitizeInline(r.Site + ":" + r.Port)
+		switch {
+		case r.Site != "":
+			site = r.Site + ":" + r.Port
+		case r.Address != "":
+			site = r.Address + ":" + r.Port
 		}
+		if r.UDP {
+			site += "/udp"
+		}
+		if r.Site != "" && r.Address != "" && r.Site != r.Address {
+			site += " (" + r.Address + ")"
+		}
+		site = sanitizeInline(site)
 		if r.AskedFor != "" {
 			site += " (through " + sanitizeInline(r.AskedFor) + ")"
 		}

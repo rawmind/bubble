@@ -11,9 +11,9 @@ All notable changes to bubble are documented here. The format follows
 - `allow:` in a workspace file limits the sandbox to the sites you list, such as `github.com` or
   `"*.npmjs.org"`. Everything else is blocked, including DNS and direct connections. See
   [Allowed sites](docs/workspaces.md#allowed-sites) for what it does not cover.
-- `bubble network log` lists the sites that a sandbox with `allow:` asked for, which were blocked, and how much
-  was sent and received. `--blocked` shows only the blocked ones. See
-  [Commands](docs/commands.md#bubble-network-log).
+- `bubble network log` lists the sites that the sandbox connected to, which were blocked, and how much was sent
+  and received. Every session is logged, with or without `allow:`; `BUBBLE_NETWORK_LOG=off` turns the log off for
+  sessions without `allow:`. See [Commands](docs/commands.md#bubble-network-log).
 
 ## [0.6.1] - 2026-12-30
 

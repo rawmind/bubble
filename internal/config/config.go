@@ -27,6 +27,7 @@ type Config struct {
 	LimitSites     bool
 	AllowedSites   []string
 	SiteProxy      string
+	SandboxMAC     string
 }
 
 func BaseDir() (string, error) {

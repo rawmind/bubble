@@ -138,6 +138,9 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	if networkName != "" {
 		args = append(args, "--network", networkName)
 	}
+	if cfg.SandboxMAC != "" {
+		args = append(args, "--mac-address", cfg.SandboxMAC)
+	}
 	proxyArgs, err := network.ProxyArgs(cfg, networkName)
 	if err != nil {
 		return nil, err
@@ -819,6 +822,9 @@ func ensureShellImage(vmName string, cfg config.Config) error {
 func sessionNetwork(vmName string, cfg config.Config, explicit string) (string, config.Config, error) {
 	if !cfg.LimitSites {
 		name, err := resolveShellNetwork(vmName, cfg, explicit)
+		if err == nil {
+			cfg.SandboxMAC = watchSandbox(vmName, cfg, explicit)
+		}
 		return name, cfg, err
 	}
 	if explicit != "" {
@@ -829,7 +835,40 @@ func sessionNetwork(vmName string, cfg config.Config, explicit string) (string, 
 		name, cfg.SiteProxy, err = network.Limit(Guest(vmName), cfg)
 		return err
 	})
+	if _, locked := errors.AsType[*workspaceLockedError](err); locked {
+		err = errors.New("bubble: error: another bubble command is still setting up the network for allow:, or is copying files of this project. The first setup installs a proxy and can take a few minutes; wait for it to finish and try again")
+	}
 	return name, cfg, err
+}
+
+const networkLogSwitch = "BUBBLE_NETWORK_LOG"
+
+var watchSandbox = func(vmName string, cfg config.Config, explicit string) string {
+	switch value := os.Getenv(networkLogSwitch); value {
+	case "off":
+		return ""
+	case "", "on":
+	default:
+		fmt.Fprintf(warnSink, "bubble: warning: unknown %s %q, so connections are logged; use off to turn the log off\n", networkLogSwitch, value)
+	}
+	mac, err := watchOnBridge(vmName, cfg, explicit)
+	if err != nil {
+		fmt.Fprintf(warnSink, "bubble: warning: the connections of this session are not logged: %s\n", readout.Inline(strings.TrimPrefix(err.Error(), "bubble: error: ")))
+	}
+	return mac
+}
+
+func watchOnBridge(vmName string, cfg config.Config, explicit string) (string, error) {
+	if explicit != "" {
+		bridge, err := network.IsBridge(Guest(vmName), explicit)
+		if err != nil {
+			return "", err
+		}
+		if !bridge {
+			return "", fmt.Errorf("network %s is not a bridge network", explicit)
+		}
+	}
+	return network.Watch(Guest(vmName), cfg)
 }
 
 func resolveShellNetwork(vmName string, cfg config.Config, explicit string) (string, error) {

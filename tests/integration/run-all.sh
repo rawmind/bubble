@@ -22,13 +22,21 @@ start() {
   seen+=(0)
 }
 
+output_of() {
+  awk -v name="$1" '$1 == "===" && $2 == "RUN" && $3 == name { on = 1 } on { print } on && /^--- / && $3 == name { exit }' "$2"
+}
+
 report() {
-  local i line
+  local i line name
   for i in "${!names[@]}"; do
     while IFS= read -r line; do
       seen[$i]=$((seen[i] + 1))
       finished=$((finished + 1))
       echo "[$finished/$total] ${line#--- }"
+      case $line in "--- FAIL"*)
+        name=${line#--- FAIL: }
+        output_of "${name%% *}" "$logs/${names[$i]}.log"
+      esac
     done < <(grep -E '^--- (PASS|FAIL|SKIP)' "$logs/${names[$i]}.log" 2>/dev/null | tail -n "+$((seen[i] + 1))")
   done
 }
@@ -37,6 +45,11 @@ stop() {
   trap '' INT TERM HUP
   kill -TERM "${pids[@]}" 2>/dev/null
   wait
+  report
+  for i in "${!names[@]}"; do
+    echo "last lines of the ${names[$i]} group:"
+    tail -n 40 "$logs/${names[$i]}.log"
+  done
   exit 1
 }
 trap stop INT TERM HUP

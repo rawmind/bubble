@@ -11,6 +11,7 @@ bubble.
 - [Non-interactive runs and the trust boundary](#non-interactive-runs-and-the-trust-boundary)
 - [Compose networks](#compose-networks)
 - [The network for allowed sites](#the-network-for-allowed-sites)
+- [The network log](#the-network-log)
 
 ## The layering
 
@@ -402,6 +403,15 @@ internet. nftables drops everything from its bridge except connections to a prox
 accepts connections only from that bridge, so other projects in the shared VM cannot use it. It checks the
 requested name and, for HTTPS, the server name inside the connection, without decrypting it. It runs as its own
 user, outside the sandbox. A sandbox that should be limited does not start if this is not in place.
+
+## The network log
+
+With `allow:`, the proxy writes the log. Without it, each sandbox container gets a random MAC address, and nftables
+copies the first and last packets it sends to a small program in the VM (`internal/network/watch.py`). The program
+logs the site name and the address, and takes the size from the kernel's connection tracking. It gets only copies,
+so it cannot slow down or stop a connection. It runs without root and without files, one per project. The rules
+match the MAC address, so projects that share a network do not appear in each other's logs. `bubble reset` removes
+the program and its rules, and the next session starts them again.
 
 ## Working on bubble inside bubble
 

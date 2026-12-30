@@ -17,7 +17,7 @@ cannot do.
 | The rest of your Mac | Not visible in the sandbox |
 | Your Mac's logins and keys | Not in the sandbox, unless you use a preset that copies one |
 | Your project's code | The agent can read it and send it out |
-| The internet | Open. The agent can reach every site, unless you [list the allowed ones](workspaces.md#allowed-sites) |
+| The internet | Open. The agent can reach every site, unless you [list the allowed ones](workspaces.md#allowed-sites). [See where it went](commands.md#bubble-network-log) |
 | Other projects | Not visible, unless you add them |
 
 ## How it is isolated
@@ -65,6 +65,9 @@ Replace such a secret with a new one.
 - **Review each patch** before you apply it, and again before you run the result. Look closely at scripts,
   build files, CI workflows and files that instruct AI agents, such as `CLAUDE.md`.
 - **Do not trust output from the sandbox.** It may try to mislead you, or another agent that reads it.
+- **Do not rely on the network log as proof that nothing left the sandbox.** It does not show everything, such as
+  data hidden in DNS lookups. See [what is missing](commands.md#bubble-network-log). To limit where data can go,
+  use [`allow`](workspaces.md#allowed-sites).
 - **Give it few keys,** each with as little access as possible.
 - **Use only presets and Dockerfiles you trust.** They run code.
 
