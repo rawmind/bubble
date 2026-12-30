@@ -19,6 +19,7 @@ func TestIntegration_SharedRealSandbox(t *testing.T) {
 
 	bin := buildBinary(t)
 	proj := scratchProject(t)
+	destroySharedBestEffort(t, bin, proj)
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
@@ -26,7 +27,6 @@ func TestIntegration_SharedRealSandbox(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
-		destroySharedBestEffort(t, bin, proj)
 		_ = os.RemoveAll(cfg.OutputDir())
 		_ = os.RemoveAll(cfg.SandboxDir)
 	})

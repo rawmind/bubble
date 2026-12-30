@@ -21,6 +21,7 @@ New here? Start with [Getting started](getting-started.md).
 
 - [Security](security.md): what is protected, and what is not
 - [Architecture](architecture.md): how bubble works inside
+- [Testing](testing.md): how to run and write the tests
 
 ## Words used here
 

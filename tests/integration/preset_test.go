@@ -35,19 +35,10 @@ func TestIntegration_LocalFromResolves(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, err := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", err, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
 
 	up := enterShell(t, bin, proj, "true")
 	require.NotContains(t, up, "Failed to copy Dockerfile into VM", up)
@@ -112,19 +103,7 @@ func TestIntegration_PresetsWithCustomDockerfile(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
-
-	name, err := naming.NameWithPostfix(proj)
-	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		out, err := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", err, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
+	proj := reusedProject(t)
 
 	dockerfile := filepath.Join(proj, "My.Dockerfile")
 	require.NoError(t, os.WriteFile(dockerfile, []byte(customDockerfileEndingOnRoot), 0o644))
@@ -154,6 +133,7 @@ func TestIntegration_SharedPresetNamespacing(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
+	emptySharedVM(t)
 	projA := scratchProject(t)
 	projB := scratchProject(t)
 
@@ -168,7 +148,6 @@ func TestIntegration_SharedPresetNamespacing(t *testing.T) {
 	require.NotEqual(t, cfgA.Name, cfgB.Name, "the two scratch projects must derive distinct sandbox names")
 
 	t.Cleanup(func() {
-		destroySharedBestEffort(t, bin, projA)
 		for _, c := range []config.Config{cfgA, cfgB} {
 			_ = os.RemoveAll(c.OutputDir())
 			_ = os.RemoveAll(c.SandboxDir)

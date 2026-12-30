@@ -137,20 +137,12 @@ func TestIntegration_ComposeSelectiveLaunch(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(composeSelectiveManifest), 0o644))
-
-	name, err := naming.NameWithPostfix(proj)
-	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
 
 	t.Cleanup(func() {
 		out, err := runBubble(t, bin, proj, "compose", "down")
 		t.Logf("teardown: bubble compose down (%v): %s", err, strings.TrimSpace(out))
-		out, err = runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", err, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.SandboxDir)
 	})
 
 	up, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up", "web")
@@ -171,6 +163,7 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
+	emptySharedVM(t)
 
 	projA := scratchProject(t)
 	require.NoError(t, os.WriteFile(filepath.Join(projA, "compose.yaml"), []byte(composePortManifest), 0o644))
@@ -206,7 +199,6 @@ func TestIntegration_SharedComposeCoexist(t *testing.T) {
 		t.Logf("teardown: project B compose down (%v): %s", err, strings.TrimSpace(out))
 		out, err = runBubble(t, bin, projC, "compose", "down")
 		t.Logf("teardown: project C compose down (%v): %s", err, strings.TrimSpace(out))
-		destroySharedBestEffort(t, bin, projA)
 		_ = os.RemoveAll(cfgA.SandboxDir)
 		_ = os.RemoveAll(cfgB.SandboxDir)
 		_ = os.RemoveAll(cfgC.SandboxDir)
@@ -278,12 +270,10 @@ func TestIntegration_ComposeDeclaredNetworkJoinsSessionNetwork(t *testing.T) {
 	requireRealVM(t)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(composeDeclaredNetworkManifest), 0o644))
 
 	name, err := naming.NameWithPostfix(proj)
-	require.NoError(t, err)
-	cfg, err := config.New(name)
 	require.NoError(t, err)
 
 	sessionNet := network.ComposeNetwork(name)
@@ -292,9 +282,6 @@ func TestIntegration_ComposeDeclaredNetworkJoinsSessionNetwork(t *testing.T) {
 	t.Cleanup(func() {
 		out, err := runBubble(t, bin, proj, "compose", "down")
 		t.Logf("teardown: bubble compose down (%v): %s", err, strings.TrimSpace(out))
-		out, err = runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", err, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.SandboxDir)
 	})
 
 	up, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")

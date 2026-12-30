@@ -72,8 +72,8 @@ Always review the changes before you run them.
 ## Contributing
 
 Bug reports and ideas are welcome as [issues](https://github.com/rawmind/bubble/issues). For a larger
-change, please open an issue before you write the code. Report security problems
-[privately](SECURITY.md).
+change, please open an issue before you write the code. [Testing](docs/testing.md) explains how to
+run and write the tests. Report security problems [privately](SECURITY.md).
 
 ## License
 

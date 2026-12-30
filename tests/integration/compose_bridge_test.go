@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"bubble/internal/config"
 	"bubble/internal/naming"
 	"bubble/internal/network"
 )
@@ -87,15 +86,13 @@ func TestIntegration_ComposeNetworklessBridgeReclaim(t *testing.T) {
 	fixture := composeFixture(t, networklessComposeFixture)
 
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), fixture, 0o644),
 		"the fixture bytes read from disk must be written into the scratch project as compose.yaml so bubble's "+
 			"ordinary compose discovery (compose.yaml → compose.yml → docker-compose.yml) picks them up: a file "+
 			"literally named %s is never auto-discovered", networklessComposeFixture)
 
 	name, err := naming.NameWithPostfix(proj)
-	require.NoError(t, err)
-	cfg, err := config.New(name)
 	require.NoError(t, err)
 
 	netName := network.ComposeNetwork(name)
@@ -104,9 +101,6 @@ func TestIntegration_ComposeNetworklessBridgeReclaim(t *testing.T) {
 	t.Cleanup(func() {
 		out, err := runBubble(t, bin, proj, "compose", "down", "--volumes")
 		t.Logf("teardown: bubble compose down --volumes (%v): %s", err, strings.TrimSpace(out))
-		out, err = runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", err, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.SandboxDir)
 	})
 
 	for cycle := 1; cycle <= 2; cycle++ {

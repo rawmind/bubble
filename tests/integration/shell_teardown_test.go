@@ -16,7 +16,6 @@ import (
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/require"
 
-	"bubble/internal/config"
 	"bubble/internal/naming"
 )
 
@@ -107,18 +106,9 @@ func (s *liveShell) wait(t *testing.T) int {
 func TestIntegration_ShellTeardown(t *testing.T) {
 	requireRealVM(t)
 	bin := buildBinary(t)
-	proj := scratchProject(t)
+	proj := reusedProject(t)
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
-	cfg, err := config.New(name)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		out, derr := runBubble(t, bin, proj, "destroy")
-		t.Logf("teardown: bubble destroy (%v): %s", derr, strings.TrimSpace(out))
-		_ = os.RemoveAll(cfg.OutputDir())
-		_ = os.RemoveAll(cfg.SandboxDir)
-	})
-
 	t.Run("exit code passes through and nothing is left", func(t *testing.T) {
 		for script, want := range map[string]int{"exit 0": 0, "exit 7": 7} {
 			s := openShell(t, bin, proj)
