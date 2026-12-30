@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -17,7 +16,6 @@ import (
 )
 
 const networklessComposeFixture = "docker-compose-wo-network.yml"
-const mongoStackTimeout = 20 * time.Minute
 
 func composeFixture(t *testing.T, name string) []byte {
 	t.Helper()
@@ -104,7 +102,7 @@ func TestIntegration_ComposeNetworklessBridgeReclaim(t *testing.T) {
 	})
 
 	for cycle := 1; cycle <= 2; cycle++ {
-		up, err := runBubbleTimeout(t, bin, proj, mongoStackTimeout, "compose", "up")
+		up, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
 		require.NoError(t, err,
 			"cycle %d: a compose file with no top-level networks key must come up cleanly on every cycle — "+
 				"cycle 2 failing where cycle 1 succeeded is the exact reported bridge-leak symptom: %s",
