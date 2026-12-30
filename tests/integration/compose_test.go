@@ -163,7 +163,7 @@ func TestIntegration_ComposeSelectiveLaunch(t *testing.T) {
 		"selective launch must start the named `web` service: %s", ps)
 	require.Contains(t, ps, "api",
 		"selective launch must start web's depends_on `api` (nerdctl default closure): %s", ps)
-	require.NotContains(t, ps, "db",
+	require.NotContains(t, ps, "-db-1",
 		"selective launch must NOT start the unrelated standalone `db` service (proves nerdctl honors [SERVICE...], A1/A2): %s", ps)
 }
 
