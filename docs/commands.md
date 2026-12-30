@@ -136,9 +136,9 @@ and the site. The VM must be running. It never changes anything.
   log is part of the limit and stays on.
 - `bubble reset` keeps the log, `bubble destroy` deletes it. The VM drops the oldest entries when its logs get
   too big. With `allow`, the sandbox can open only about 50 connections a second after the first 1000. Without
-  it, about 200 a second are logged after the first 10,000. bubble warns when
-  connections were not logged, or when the log is too long to read. It cannot tell when the VM dropped old
-  entries, which in a shared VM can also be due to another project.
+  it, about 200 a second are logged after the first 10,000. bubble warns when connections were not
+  logged, or when the log is too long to read. It cannot tell when the VM dropped old entries, which in a shared
+  VM can also be due to another project.
 
 ## `bubble repo`
 
