@@ -6,6 +6,8 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
 ### Changed
 
 - `bubble compose --help` now explains how to start, with examples, what `-f` means for each command, and
@@ -368,7 +370,8 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/rawmind/bubble/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/rawmind/bubble/compare/v0.5.5...v0.6.0
 [0.5.5]: https://github.com/rawmind/bubble/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/rawmind/bubble/compare/v0.5.3...v0.5.4
