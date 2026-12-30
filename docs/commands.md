@@ -13,7 +13,7 @@ Run these commands on your Mac, in your project's folder. Most of them take `--w
 | [`bubble ls`](#bubble-ls) | Lists all sandboxes |
 | [`bubble repo`](#bubble-repo) | Lists or removes added repos |
 | [`bubble presets ls`](#bubble-presets-ls) | Lists presets |
-| [`bubble compose`](#bubble-compose) | Runs databases and other services |
+| [`bubble compose`](#bubble-compose) | Runs databases and other services safely in the sandbox |
 | [`bubble destroy`](#bubble-destroy) | Deletes the sandbox |
 
 ## `bubble shell`

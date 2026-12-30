@@ -14,7 +14,7 @@ New here? Start with [Getting started](getting-started.md).
 ## Going further
 
 - [Writing presets](writing-presets.md): install your own tools
-- [Compose](compose-networking.md): run databases and other services
+- [Compose](compose-networking.md): run databases and other services safely in the sandbox
 - [Claude Code handoff](claude-code.md): let Claude on your Mac give tasks to an agent in a sandbox
 
 ## Background

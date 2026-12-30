@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"bubble/internal/config"
@@ -22,6 +23,20 @@ func TestComposeCmd_RegisteredOnRoot(t *testing.T) {
 		}
 	}
 	require.True(t, found, "compose command group must be registered on rootCmd")
+}
+
+func TestComposeCmd_HelpMatchesShortF(t *testing.T) {
+	out, err := execRoot(t, []string{"compose", "--help"})
+	require.NoError(t, err)
+	require.Contains(t, out, composeCmd.Long)
+
+	require.Contains(t, composeCmd.Long, `-f is the compose file for "up" and "down", but means follow for "logs"`)
+	require.Equal(t, "file", composeUpCmd.Flags().ShorthandLookup("f").Name)
+	require.Equal(t, "file", composeDownCmd.Flags().ShorthandLookup("f").Name)
+	require.Equal(t, "follow", composeLogsCmd.Flags().ShorthandLookup("f").Name)
+	for _, cmd := range []*cobra.Command{composePsCmd, composeRestartCmd} {
+		require.Nil(t, cmd.Flags().ShorthandLookup("f"), "%s must not give -f a meaning the help leaves out", cmd.Name())
+	}
 }
 
 func TestComposeUp_UnknownFlagRejected(t *testing.T) {

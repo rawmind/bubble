@@ -31,6 +31,29 @@ var composeLogsTail int
 var composeCmd = &cobra.Command{
 	Use:   "compose",
 	Short: "Manage the project's compose stack inside the sandbox",
+	Long: `Run the services of the project's compose file, such as a database, inside the
+sandbox. You do not need Docker on the host.
+
+Start the sandbox once with "bubble shell", leave it, then run "bubble compose up" from
+the project's folder on the host. Shells opened after that reach each service by its
+name, for example db:5432. A shell that was already open cannot; open a new one.
+
+The compose file in the sandbox must be the same as the one on the host. Services need
+a ready-made image: build is refused, as are settings that could reach outside the
+sandbox.
+
+-f is the compose file for "up" and "down", but means follow for "logs". Use --file to
+pick the compose file for "logs", "ps" and "restart".
+
+Examples:
+  bubble compose up             # start all services
+  bubble compose ps             # see what is running
+  bubble compose logs -f db     # follow the log of one service
+  bubble compose restart db     # restart one service
+  bubble compose down           # stop them; data in named volumes is kept
+  bubble compose down -v        # stop them and delete that data
+
+Guide: https://github.com/rawmind/bubble/blob/master/docs/compose-networking.md`,
 }
 
 var composeUpCmd = &cobra.Command{
@@ -52,8 +75,12 @@ workspace.`,
 var composeDownCmd = &cobra.Command{
 	Use:   "down",
 	Short: "Tear the project's compose stack and its network down inside the sandbox",
-	Args:  cobra.NoArgs,
-	RunE:  runComposeDown,
+	Long: `Tear the project's compose stack and its network down inside the sandbox.
+
+Data in named volumes is kept, unless you pass -v. bubble does not ask before it
+deletes them.`,
+	Args: cobra.NoArgs,
+	RunE: runComposeDown,
 }
 
 var composeLogsCmd = &cobra.Command{
@@ -80,7 +107,7 @@ var composeRestartCmd = &cobra.Command{
 func init() {
 	composeUpCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
 	composeDownCmd.Flags().StringVarP(&composeFileFlag, "file", "f", "", "path to the compose file (overrides auto-detection)")
-	composeDownCmd.Flags().BoolVarP(&composeDownVolumes, "volumes", "v", false, "also remove named volumes declared in the compose file")
+	composeDownCmd.Flags().BoolVarP(&composeDownVolumes, "volumes", "v", false, "also delete the named volumes declared in the compose file, with their data")
 	composeLogsCmd.Flags().StringVar(&composeFileFlag, "file", "", "path to the compose file (overrides auto-detection)")
 	composeLogsCmd.Flags().BoolVarP(&composeLogsFollow, "follow", "f", false, "stream new log output until interrupted")
 	composeLogsCmd.Flags().IntVar(&composeLogsTail, "tail", 0, "number of trailing lines to show per service (0 shows all)")
