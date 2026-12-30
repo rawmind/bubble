@@ -44,11 +44,12 @@ func TestPrintNetworkLogFilters(t *testing.T) {
 
 func TestPrintNetworkLogSaysWhatIsMissing(t *testing.T) {
 	var out, notes bytes.Buffer
-	require.NoError(t, printNetworkLog(&out, &notes, network.Log{Unreadable: 2, Truncated: true}, false, 0))
+	require.NoError(t, printNetworkLog(&out, &notes, network.Log{Unreadable: 2, Truncated: true, Lost: time.Unix(5, 0)}, false, 0))
 	require.Empty(t, out.String())
 	require.Contains(t, notes.String(), "2 line(s)")
 	require.Contains(t, notes.String(), "oldest entries are not shown")
-	require.Contains(t, notes.String(), "only sessions of a workspace with allow:")
+	require.Contains(t, notes.String(), "too many connections at once")
+	require.Contains(t, notes.String(), "sessions started by an older bubble")
 }
 
 func TestNetworkLogNeverStartsAVM(t *testing.T) {
@@ -62,4 +63,16 @@ func TestNetworkLogNeverStartsAVM(t *testing.T) {
 	})
 	err := networkLogCmd.RunE(networkLogCmd, nil)
 	require.ErrorContains(t, err, "not running (state: stopped)")
+}
+
+func TestPrintNetworkLogShowsWhereAnOpenConnectionWent(t *testing.T) {
+	var out, notes bytes.Buffer
+	require.NoError(t, printNetworkLog(&out, &notes, network.Log{Requests: []network.Request{
+		{Result: network.Open, Site: "github.com", Address: "140.82.112.3", Port: "443", Ended: true},
+		{Result: network.Open, Address: "140.82.112.4", Port: "22"},
+		{Result: network.Open, Address: "1.1.1.1", Port: "443", UDP: true},
+	}}, false, 0))
+	require.Contains(t, out.String(), "github.com:443 (140.82.112.3)\n")
+	require.Contains(t, out.String(), "140.82.112.4:22\n")
+	require.Contains(t, out.String(), "1.1.1.1:443/udp\n")
 }

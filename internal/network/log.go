@@ -11,15 +11,18 @@ import (
 )
 
 const (
-	logMark   = "bubble-net"
-	logFields = 13
-	logLines  = 500_000
+	logMark     = "bubble-net"
+	logFields   = 13
+	watchMark   = "bubble-seen"
+	watchFields = 10
+	logLines    = 500_000
 )
 
 type Result string
 
 const (
 	Allowed Result = "allowed"
+	Open    Result = "open"
 	Blocked Result = "blocked"
 	Failed  Result = "failed"
 )
@@ -30,6 +33,8 @@ type Request struct {
 	Site     string
 	Port     string
 	AskedFor string
+	Address  string
+	UDP      bool
 	Ended    bool
 	Sent     int64
 	Received int64
@@ -39,12 +44,13 @@ type Log struct {
 	Requests   []Request
 	Unreadable int
 	Truncated  bool
+	Lost       time.Time
 }
 
 func ReadLog(vm VM, cfg config.Config) (Log, error) {
 	unit := "bubble-proxy-" + limitID(limitedNetwork(cfg.Name)) + ".service"
 	out, err := vm.AskOutput("sudo", "journalctl", "--quiet", "--no-pager", "--output=cat", "--lines="+strconv.Itoa(logLines),
-		"_SYSTEMD_UNIT="+unit, "_TRANSPORT=syslog")
+		"_SYSTEMD_UNIT="+unit, "_TRANSPORT=syslog", "+", "SYSLOG_IDENTIFIER="+"bubble-watch-"+watchID(cfg.Name), "_TRANSPORT=stdout")
 	if err != nil {
 		return Log{}, subprocess.WrapExitError("Failed to read the network log", out, err)
 	}
@@ -67,8 +73,13 @@ type proxyLogLine struct {
 func parseLog(data []byte) Log {
 	var log Log
 	open := map[string]int{}
+	watched := map[string]int{}
 	for raw := range bytes.Lines(data) {
 		fields := strings.Fields(string(raw))
+		if len(fields) > 0 && fields[0] == watchMark {
+			log.addWatched(fields, watched)
+			continue
+		}
 		if len(fields) == 0 || fields[0] != logMark {
 			continue
 		}
@@ -143,4 +154,46 @@ func (l proxyLogLine) request() Request {
 		r.Result = Failed
 	}
 	return r
+}
+
+func (log *Log) addWatched(fields []string, open map[string]int) {
+	if len(fields) == 3 && fields[1] == "lost" {
+		if at, err := strconv.ParseFloat(fields[2], 64); err == nil {
+			log.Lost = time.UnixMilli(int64(at * 1000))
+			return
+		}
+	}
+	if len(fields) != watchFields {
+		log.Unreadable++
+		return
+	}
+	at, timeErr := strconv.ParseFloat(fields[1], 64)
+	sent, sentErr := strconv.ParseInt(fields[8], 10, 64)
+	received, receivedErr := strconv.ParseInt(fields[9], 10, 64)
+	if timeErr != nil || sentErr != nil || receivedErr != nil {
+		log.Unreadable++
+		return
+	}
+	r := Request{Time: time.UnixMilli(int64(at * 1000)), Result: Open, Address: fields[6], Port: fields[7], UDP: fields[4] == "udp"}
+	if fields[5] != "-" {
+		r.Site = fields[5]
+	}
+	key := strings.Join([]string{fields[1], fields[3], fields[4], fields[6], fields[7]}, " ")
+	switch fields[2] {
+	case "open":
+		open[key] = len(log.Requests)
+	case "end":
+		r.Ended, r.Sent, r.Received = true, sent, received
+		if started, ok := open[key]; ok {
+			delete(open, key)
+			log.Requests[started] = r
+			return
+		}
+	case "fail":
+		r.Ended, r.Result = true, Failed
+	default:
+		log.Unreadable++
+		return
+	}
+	log.Requests = append(log.Requests, r)
 }

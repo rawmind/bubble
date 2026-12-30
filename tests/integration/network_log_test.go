@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -91,4 +92,37 @@ func TestIntegration_AllowLeavesNoWayAroundTheProxy(t *testing.T) {
 	stdout, stderr, code = runBubbleRun(t, bin, project, "", "--", "sh", "-c",
 		`curl -sS -m 5 -o /dev/null "$1"; [ $? = 28 ] && curl -sS -m 30 -o /dev/null https://github.com/`, "sh", proxy)
 	require.Zero(t, code, "a sandbox outside the limited network reached its proxy, or had no network at all\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+}
+
+func TestIntegration_NetworkLogShowsConnectionsOfAnOpenSandbox(t *testing.T) {
+	requireRealVM(t)
+	bin := buildBinary(t)
+	project := reusedProject(t)
+
+	stdout, stderr, code := runBubbleRun(t, bin, project, "", "--", "sh", "-c",
+		`curl -sS -m 30 -o /dev/null https://github.com/ && curl -sS -m 30 -o /dev/null http://example.com/ || exit 1
+curl -s -m 5 -o /dev/null http://1.1.1.1:53/
+curl -s -m 5 -o /dev/null --http0.9 "http://$(hostname -i | cut -d" " -f1 | sed "s/[.][0-9]*$/.1/"):22/"
+sleep 4`)
+	require.Zero(t, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
+	require.NotContains(t, stderr, "not logged")
+
+	out, err := runBubble(t, bin, project, "network", "log")
+	require.NoError(t, err, out)
+	require.Regexp(t, `open +\d.*B +\d.*B +github\.com:443 \(\d+\.\d+\.\d+\.\d+\)`, out)
+	require.Regexp(t, `open +\d.*B +\d.*B +example\.com:80 \(\d+\.\d+\.\d+\.\d+\)`, out)
+	require.Regexp(t, `1\.1\.1\.1:53\n`, out, "only lookups at the DNS server of the VM may be left out")
+	require.Regexp(t, `open .* \d+\.\d+\.\d+\.1:22\n`, out, "connections to the VM itself must be logged")
+
+	out, err = runBubble(t, bin, project, "reset", "--force")
+	require.NoError(t, err, out)
+	vmName, err := naming.NameWithPostfix(project)
+	require.NoError(t, err)
+	left, err := exec.Command("limactl", "shell", "--workdir", "/", vmName, "--", "sudo", "sh", "-c",
+		"systemctl list-units --no-legend --plain 'bubble-watch-*'; nft list tables | grep bubble_watch; ls /etc/bubble/watch; true").CombinedOutput()
+	require.NoError(t, err, "%s", left)
+	require.Empty(t, strings.TrimSpace(string(left)))
+	out, err = runBubble(t, bin, project, "network", "log")
+	require.NoError(t, err, out)
+	require.Contains(t, out, "github.com:443", "reset must keep the log")
 }

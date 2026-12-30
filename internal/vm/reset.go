@@ -52,6 +52,10 @@ func guardAgainstLiveResetClobber(vmName string, cfg config.Config) error {
 	return nil
 }
 
+var removeWatch = func(vmName string, cfg config.Config) error {
+	return network.RemoveWatch(Guest(vmName), cfg)
+}
+
 func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirmed bool) error {
 	session, err := acquireExclusiveSession(cfg)
 	if errors.Is(err, errWorkspaceInUse) {
@@ -80,6 +84,9 @@ func ResetWorkspace(vmName string, cfg config.Config, projectDir string, confirm
 			return err
 		}
 		if err := network.RemoveLimit(Guest(vmName), cfg); err != nil {
+			return err
+		}
+		if err := removeWatch(vmName, cfg); err != nil {
 			return err
 		}
 		return populateWorkspace(lock, vmName, cfg, projectDir)

@@ -138,6 +138,9 @@ func buildContainerArgs(vmName, vmWorkspacePath string, cfg config.Config, termi
 	if networkName != "" {
 		args = append(args, "--network", networkName)
 	}
+	if cfg.SandboxMAC != "" {
+		args = append(args, "--mac-address", cfg.SandboxMAC)
+	}
 	proxyArgs, err := network.ProxyArgs(cfg, networkName)
 	if err != nil {
 		return nil, err
@@ -819,6 +822,9 @@ func ensureShellImage(vmName string, cfg config.Config) error {
 func sessionNetwork(vmName string, cfg config.Config, explicit string) (string, config.Config, error) {
 	if !cfg.LimitSites {
 		name, err := resolveShellNetwork(vmName, cfg, explicit)
+		if err == nil {
+			cfg.SandboxMAC = watchSandbox(vmName, cfg)
+		}
 		return name, cfg, err
 	}
 	if explicit != "" {
@@ -830,6 +836,14 @@ func sessionNetwork(vmName string, cfg config.Config, explicit string) (string, 
 		return err
 	})
 	return name, cfg, err
+}
+
+var watchSandbox = func(vmName string, cfg config.Config) string {
+	mac, err := network.Watch(Guest(vmName), cfg)
+	if err != nil {
+		fmt.Fprintf(warnSink, "bubble: warning: the connections of this session are not logged: %s\n", readout.Inline(strings.TrimPrefix(err.Error(), "bubble: error: ")))
+	}
+	return mac
 }
 
 func resolveShellNetwork(vmName string, cfg config.Config, explicit string) (string, error) {

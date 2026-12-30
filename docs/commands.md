@@ -11,7 +11,7 @@ Run these commands on your Mac, in your project's folder. Most of them take `--w
 | [`bubble reset`](#bubble-reset) | Copies your project in again |
 | [`bubble status`](#bubble-status) | Shows this project's sandbox |
 | [`bubble ls`](#bubble-ls) | Lists all sandboxes |
-| [`bubble network log`](#bubble-network-log) | Lists the sites the sandbox asked for |
+| [`bubble network log`](#bubble-network-log) | Lists the sites the sandbox connected to |
 | [`bubble repo`](#bubble-repo) | Lists or removes added repos |
 | [`bubble presets ls`](#bubble-presets-ls) | Lists presets |
 | [`bubble compose`](#bubble-compose) | Runs databases and other services safely in the sandbox |
@@ -104,9 +104,14 @@ anything.
 
 ## `bubble network log`
 
-Lists the sites the sandbox asked for, if its saved setup has [`allow`](workspaces.md#allowed-sites). Each row
-has the time, the result, how much was sent and received, and the site. The VM must be running. It never
-changes anything.
+Lists the sites the sandbox connected to. Each row has the time, the result, how much was sent and received,
+and the site. The VM must be running. It never changes anything.
+
+| Result | Meaning |
+|---|---|
+| `open` | The saved setup has no [`allow`](workspaces.md#allowed-sites), so nothing is blocked |
+| `allowed`, `blocked` | The site is on the list, or not |
+| `failed` | The site did not answer, or the request was broken |
 
 | Option | Meaning |
 |---|---|
@@ -114,10 +119,17 @@ changes anything.
 | `--tail <n>` | Show the latest `n` requests instead of 100. `0` shows all |
 
 - The log is written outside the sandbox, so the agent cannot edit it. It holds site names, not paths.
-- Programs that do not use the proxy are blocked, but leave no trace in the log.
+- Without `allow`, the address in brackets is where the connection went. The name in front of it is what the
+  program in the sandbox called the site, **and it can lie**. SSH and some others give no name.
+- Lookups at the DNS server of the VM are not in the log, and neither is ping. **Without `allow`, an agent can
+  hide data in the names it looks up.** With `allow`, there is no DNS, but programs that ignore the proxy are
+  blocked without a trace.
+- Only this project's own sandboxes are in the log. What the services of `bubble compose` connect to is not.
+- Sizes without `allow` include packet headers, and appear a second or more after a connection ends.
+- If the log cannot be started, the session starts anyway and prints a warning.
 - `bubble reset` keeps the log, `bubble destroy` deletes it. The VM drops the oldest entries when its logs get
-  too big. To keep an agent from pushing them out quickly, it can open only about 50 connections a second
-  after the first 1000. bubble says so when a log is too long to read in full.
+  too big. With `allow`, the sandbox can open only about 50 connections a second after the first 1000. Without
+  it, about 200 a second are logged after the first 10,000. bubble says so when entries are missing.
 
 ## `bubble repo`
 
