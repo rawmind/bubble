@@ -128,7 +128,8 @@ The built-in presets use the same format, so they are good examples:
 
 - **A mistake in the file** is reported before anything is built, with all mistakes at once.
 - **A failed `install` or `verify`** stops the start. The output is in
-  `~/.config/bubble/sandboxes/<sandbox>/build.log`; `bubble status` shows the exact path.
+  `~/.config/bubble/sandboxes/<sandbox>/build.log`. `bubble status` shows that folder as `Sandbox dir`, and
+  `bubble status --log` prints the file.
 - **Two presets that keep the same path** cannot be used together.
 
 > Do not print keys or tokens in `install`. The build log is a plain file on your Mac.

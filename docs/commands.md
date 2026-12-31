@@ -55,7 +55,8 @@ bubble run --sync -- make test
 | `--no-sync` | Never copy the project in, even the first time |
 
 - Everything after `--` goes to the command exactly as you typed it.
-- The exit code is the command's own. It is 125 if bubble itself fails.
+- The exit code is the command's own. It is 125 if bubble itself fails, and 128 plus the signal number if
+  bubble is interrupted, such as 130 after Ctrl-C.
 - It does not start while another session of the same project is open.
 - **Treat its output as untrusted,** especially if another AI agent reads it.
 
@@ -96,6 +97,9 @@ anything.
 | Option | Meaning |
 |---|---|
 | `--log` | Also show the logs |
+
+To get more detail in bubble's own log, set `BUBBLE_LOG_LEVEL=debug` on your Mac. The levels are `debug`, `info`,
+`warn` (the default) and `error`.
 
 ## `bubble ls`
 
@@ -182,6 +186,9 @@ touched.
 VM, and it refuses while a session is open. Export what you want to keep.
 
 For a project in the shared VM, `bubble destroy` without `--shared` does not delete its sandbox.
+
+`--shared` keeps the patches you already exported from those projects. The projects also stay set to the
+shared VM, so the next `bubble shell --shared` creates it again.
 
 ## Tab completion
 

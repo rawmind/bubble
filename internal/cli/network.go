@@ -35,8 +35,9 @@ var networkLogCmd = &cobra.Command{
 request was allowed, the site, and how much was sent and received.
 
 Every session is logged, unless BUBBLE_NETWORK_LOG=off is set on your Mac or bubble warned
-that it could not start the log. The log is written outside the sandbox, so the agent cannot edit
-it. It holds sites, addresses and sizes, never paths or content.
+that it could not start the log. With allow:, BUBBLE_NETWORK_LOG=off has no effect. The log is
+written outside the sandbox, so the agent cannot edit it. It holds sites, addresses and sizes,
+never paths or content.
 
   open      the workspace has no allow:, so nothing is blocked. The address in brackets is
             where the connection went; the name is what the program in the sandbox called
