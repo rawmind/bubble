@@ -191,19 +191,6 @@ func missing(name, file string) error {
 	return fmt.Errorf("bubble: error: there is no workspace %s (%q); bubble workspaces ls lists those you have, and bubble workspaces create saves a new one", name, file)
 }
 
-func ExistingFile(name string) (string, error) {
-	file, err := filePath(name)
-	if err != nil {
-		return "", err
-	}
-	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
-		return "", missing(name, file)
-	} else if err != nil {
-		return "", fmt.Errorf("bubble: error: cannot read workspace %s (%q): %w", name, file, err)
-	}
-	return file, nil
-}
-
 func filePath(name string) (string, error) {
 	if !nameRe.MatchString(name) {
 		return "", fmt.Errorf("bubble: error: workspace name %q is not allowed: use up to 32 lowercase letters, digits and '-', starting with a letter or digit", name)

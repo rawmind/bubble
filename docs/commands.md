@@ -179,9 +179,10 @@ If the project already has a sandbox, `create` also takes:
 - the Dockerfile of its last finished image build, unless you give `-f`. Use `-f ""` for none.
 
 `edit` uses `$EDITOR`, or else `$VISUAL` or `vi`, and checks the file when you close the editor. For VS Code, set
-`EDITOR="code --wait"`, so that bubble waits for you. Changes apply at the next start with `--ws`.
+`EDITOR="code --wait"`, so that bubble waits for you. Changes apply at the next start with `--ws`. A new `main:` applies to every
+command with `--ws` right away.
 
-`ls` shows `invalid` for a file that bubble cannot use, with the reason below the table. `workspace` and `ws`
+`ls` shows `invalid` for a workspace that cannot start, such as one with a missing preset or repo, with the reason below the table. `workspace` and `ws`
 are short for `workspaces`.
 
 ## `bubble presets ls`

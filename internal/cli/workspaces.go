@@ -201,11 +201,7 @@ func noteOtherSandbox(notes io.Writer, mainFolder string) {
 }
 
 func hasSandboxState(folder string) bool {
-	sandbox, err := naming.NameWithPostfix(folder)
-	if err != nil {
-		return false
-	}
-	cfg, err := newConfig(sandbox)
+	cfg, err := sandboxConfigFor(folder)
 	if err != nil {
 		return false
 	}
@@ -221,11 +217,7 @@ type sandboxSetup struct {
 }
 
 func readSandboxSetup(mainFolder string) (sandboxSetup, error) {
-	sandbox, err := naming.NameWithPostfix(mainFolder)
-	if err != nil {
-		return sandboxSetup{}, err
-	}
-	cfg, err := newConfig(sandbox)
+	cfg, err := sandboxConfigFor(mainFolder)
 	if err != nil {
 		return sandboxSetup{}, err
 	}
@@ -308,11 +300,11 @@ func presetsOfLastBuild(refs []string) ([]string, error) {
 	return names, nil
 }
 
-func resolveQuietly(ref string) ([]preset.Preset, error) {
+func resolveQuietly(refs ...string) ([]preset.Preset, error) {
 	warnings := preset.WarningWriter
 	preset.WarningWriter = io.Discard
 	defer func() { preset.WarningWriter = warnings }()
-	return preset.ResolveOutsideProject([]string{ref})
+	return preset.ResolveOutsideProject(refs)
 }
 
 func userPresetName(ref string) string {
@@ -355,6 +347,45 @@ func pathFrom(cwd, home, p string) string {
 	return filepath.Clean(p)
 }
 
+func checkWorkspace(name string) (workspace.Workspace, error) {
+	w, err := workspace.Load(name)
+	if err != nil {
+		return w, err
+	}
+	if err := checkWorkspaceStart(w); err != nil {
+		advice := ""
+		if hasAdvice(err) {
+			advice = fmt.Sprintf(" (add --ws %s to the bubble commands above)", name)
+		}
+		return w, fmt.Errorf("bubble: error: workspace %s (%q) cannot start: %s%s", name, w.File, strings.TrimPrefix(err.Error(), "bubble: error: "), advice)
+	}
+	return w, nil
+}
+
+func checkWorkspaceStart(w workspace.Workspace) error {
+	if w.Dockerfile != "" {
+		if err := checkDockerfile("dockerfile:", w.Dockerfile); err != nil {
+			return err
+		}
+	}
+	if _, err := resolveQuietly(w.Presets...); err != nil {
+		return err
+	}
+	cfg, err := sandboxConfigFor(w.Main)
+	if err != nil {
+		return err
+	}
+	return loadRepos(&cfg, w.Main, w.Main, w.WithArgs(), w.As)
+}
+
+func sandboxConfigFor(folder string) (config.Config, error) {
+	sandbox, err := naming.NameWithPostfix(folder)
+	if err != nil {
+		return config.Config{}, err
+	}
+	return newConfig(sandbox)
+}
+
 func listWorkspaces(out, notes io.Writer) error {
 	names, err := workspace.Names()
 	if err != nil {
@@ -369,7 +400,7 @@ func listWorkspaces(out, notes io.Writer) error {
 	var problems []string
 	for _, name := range names {
 		status := "ok"
-		if _, err := workspace.Load(name); err != nil {
+		if _, err := checkWorkspace(name); err != nil {
 			status = "invalid"
 			problems = append(problems, fmt.Sprintf("  %s: %s", name, presetText(strings.TrimPrefix(err.Error(), "bubble: error: "))))
 		}
