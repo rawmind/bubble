@@ -6,12 +6,16 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-31
+
 ### Changed
 
 - `bubble compose up`, `down` and `restart` of the same project no longer change the stack at the same time: the
   second one waits, for up to an hour. While the first is still checking the VM, the second stops with an error, as
   before. To stop a stack that is still starting, press Ctrl-C in the `up`, then run `bubble compose down`, which
   also ends what the `up` left running in the VM.
+- If a `bubble compose` command is interrupted or stops waiting after 8 minutes, for example during a large download,
+  the next `up`, `down` or `restart` ends what is left of it in the VM instead of letting it finish.
 
 ### Fixed
 
@@ -434,7 +438,8 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/rawmind/bubble/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/rawmind/bubble/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/rawmind/bubble/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/rawmind/bubble/compare/v0.5.5...v0.6.0
