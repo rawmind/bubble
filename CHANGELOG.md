@@ -6,6 +6,8 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
 ### Added
 
 - `allow:` in a workspace file limits the sandbox to the sites you list, such as `github.com` or
@@ -19,6 +21,11 @@ All notable changes to bubble are documented here. The format follows
   VM and the presets and Dockerfile of its last image build. `bubble workspaces edit <name>` opens the file
   in your editor and checks it afterwards, and `bubble workspaces ls` lists your workspaces and says which files
   are not valid. See [Save your setup](docs/workspaces.md#save-your-setup).
+
+### Changed
+
+- If another command is already building the image of the same sandbox, bubble now says so and waits for it, for up
+  to 75 minutes. While another command sets up the shared VM, it waits for up to 2 hours instead of 1.
 
 ### Security
 
@@ -36,6 +43,8 @@ All notable changes to bubble are documented here. The format follows
   of a newer build. bubble now stops such a build before it starts another, and builds the image again if the
   last build did not finish.
 - An image build step may now take 30 minutes instead of 8.
+- The handoff skill described a mount of your project, saved presets and an export error that no longer exist.
+  If you use it, install it again as described in [Claude Code](docs/claude-code.md).
 
 ## [0.6.1] - 2026-12-30
 
@@ -401,7 +410,8 @@ Internal version, never published.
   older build still mounts the export output directory.
 - One session or run per project directory at a time.
 
-[Unreleased]: https://github.com/rawmind/bubble/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/rawmind/bubble/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/rawmind/bubble/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/rawmind/bubble/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/rawmind/bubble/compare/v0.5.5...v0.6.0
 [0.5.5]: https://github.com/rawmind/bubble/compare/v0.5.4...v0.5.5
