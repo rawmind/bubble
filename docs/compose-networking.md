@@ -62,6 +62,9 @@ refuses, so you can fix them all at once.
 - Logging works only with `json-file`, `max-size` and `max-file`.
 - A service gets exactly the folder or file that bubble checked, even if the agent swaps it for a link later.
   If you replace a mounted file or folder, run `bubble compose restart` so that the service sees the new one.
+- Only folders and regular files can be mounted, not sockets or pipes. An `env_file` can be up to 1 MiB.
+- If a service started by bubble 0.6.1 or older still mounts a project folder, `bubble compose restart` refuses the
+  whole project, even if you name another service. Run `bubble compose up` once.
 - `external` of a volume must be `true` or `false`.
 
 </details>

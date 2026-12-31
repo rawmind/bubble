@@ -6,6 +6,29 @@ All notable changes to bubble are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `bubble compose up`, `down` and `restart` of the same project no longer change the stack at the same time: the
+  second one waits, for up to an hour. While the first is still checking the VM, the second stops with an error, as
+  before. To stop a stack that is still starting, press Ctrl-C in the `up`, then run `bubble compose down`, which
+  also ends what the `up` left running in the VM.
+
+### Fixed
+
+- `bubble compose down` during a `bubble compose up` could leave a service with an empty folder in place of one it
+  mounts, while `up` reported success. If an interrupted command still leaves a service like that, `up` and
+  `restart` now say so and name the service.
+- `bubble compose up` failed if bubble's list of mounted folders in the VM was damaged, for example after the VM
+  stopped suddenly. It now writes a new list, and `restart` tells you to run `up` if it needs one.
+- The first `bubble compose up` of two projects in the shared VM could fail if both ran at the same time.
+- An `env_file` with `required: False` or `FALSE` was treated as required.
+- `bubble workspaces ls` now shows `needs --shared` for a project that uses the shared VM when the file lacks
+  `shared: true`. It showed `ok`, although the workspace starts only with `--shared`.
+- `bubble workspaces ls` hung if `dockerfile:` named a pipe. bubble now refuses a Dockerfile that is not a regular
+  file, also with `-f`.
+- The docs now say what `bubble compose` refuses to mount, how large an `env_file` may be, and when `restart` refuses
+  the whole project. See [what a compose file can use](docs/compose-networking.md#what-a-compose-file-can-use).
+
 ## [0.7.0] - 2026-12-31
 
 ### Added

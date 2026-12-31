@@ -128,6 +128,66 @@ func TestIntegration_ComposeFolderSwapStaysInside(t *testing.T) {
 	require.Empty(t, strings.TrimSpace(out), "down must remove the mounts and the record")
 }
 
+func TestIntegration_ComposeUpAndDownAtOnce(t *testing.T) {
+	requireRealVM(t)
+	bin := buildBinary(t)
+	proj := reusedProject(t)
+	name, err := naming.NameWithPostfix(proj)
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(proj, "d"), 0o755))
+	body := "services:\n  web:\n    image: alpine:3\n    command: ['sh', '-c', 'ls /mnt; exec sleep 100000']\n    volumes: ['./d:/mnt']\n"
+	for file, text := range map[string]string{"compose.yaml": body, "d/inside": "x\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(proj, file), []byte(text), 0o644))
+	}
+	t.Cleanup(func() {
+		out, err := runBubble(t, bin, proj, "compose", "down")
+		t.Logf("teardown: compose down (%v): %s", err, strings.TrimSpace(out))
+	})
+	up := func() {
+		out, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
+		require.NoError(t, err, out)
+	}
+	up()
+	type result struct {
+		out string
+		err error
+	}
+	waited := 0
+	for gap := 500 * time.Millisecond; gap <= 3500*time.Millisecond; gap += 500 * time.Millisecond {
+		started := make(chan result, 1)
+		go func() {
+			out, err := runBubble(t, bin, proj, "compose", "up")
+			started <- result{out, err}
+		}()
+		time.Sleep(gap)
+		out, err := runBubble(t, bin, proj, "compose", "down")
+		upResult := <-started
+		t.Logf("gap %s: up %v, down %v: %.200s", gap, upResult.err, err, strings.TrimSpace(out))
+		for _, r := range []result{upResult, {out, err}} {
+			if r.err != nil {
+				require.Contains(t, r.out, "already setting up")
+			}
+			if strings.Contains(r.out, "starting, stopping or restarting this project's compose stack") {
+				waited++
+			}
+		}
+	}
+	require.Positive(t, waited, "no attempt waited for the other command, so this proved nothing")
+
+	interrupted := exec.Command(bin, "compose", "up")
+	interrupted.Dir = proj
+	require.NoError(t, interrupted.Start())
+	time.Sleep(2500 * time.Millisecond)
+	require.NoError(t, interrupted.Process.Kill())
+	_ = interrupted.Wait()
+	out, err := runBubble(t, bin, proj, "compose", "down")
+	require.NoError(t, err, out)
+	up()
+	require.Eventually(t, func() bool {
+		return strings.Contains(serviceLogs(t, name, name, "web"), "inside")
+	}, time.Minute, time.Second, "the service must see the folder of the project")
+}
+
 func TestIntegration_SharedVolumesStayApart(t *testing.T) {
 	requireRealVM(t)
 	bin := buildBinary(t)

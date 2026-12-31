@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"bubble/internal/config"
@@ -80,26 +79,9 @@ func acquireBuildLock(cfg config.Config) (release func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("bubble: error: could not open image build lock file %q: %w", path, err)
 	}
-	started := time.Now()
-	announced := false
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { _ = f.Close() }, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			f.Close()
-			return nil, fmt.Errorf("bubble: error: could not acquire image build lock %q: %w", path, err)
-		}
-		since := time.Since(started)
-		if since > buildLockTimeout {
-			f.Close()
-			return nil, fmt.Errorf("bubble: error: another bubble command has been building this project's sandbox image for more than %s (lock held on %q). If it is stuck, stop it and run this again", buildLockTimeout, path)
-		}
-		if !announced && since > buildLockNotice {
-			announced = true
-			fmt.Fprintln(warnSink, "bubble: waiting for another bubble command that is building this project's sandbox image (Ctrl-C to stop waiting)...")
-		}
-		time.Sleep(workspaceLockPoll)
+	if err := waitForLock(f, buildLockTimeout, buildLockNotice, "building this project's sandbox image"); err != nil {
+		f.Close()
+		return nil, err
 	}
+	return func() { _ = f.Close() }, nil
 }

@@ -386,6 +386,11 @@ func sandboxConfigFor(folder string) (config.Config, error) {
 	return newConfig(sandbox)
 }
 
+func needsSharedFlag(w workspace.Workspace) bool {
+	saved, err := readSandboxSetup(w.Main)
+	return err == nil && saved.shared && !w.Shared
+}
+
 func listWorkspaces(out, notes io.Writer) error {
 	names, err := workspace.Names()
 	if err != nil {
@@ -400,7 +405,11 @@ func listWorkspaces(out, notes io.Writer) error {
 	var problems []string
 	for _, name := range names {
 		status := "ok"
-		if _, err := checkWorkspace(name); err != nil {
+		w, err := checkWorkspace(name)
+		if err == nil && needsSharedFlag(w) {
+			status = "needs --shared"
+		}
+		if err != nil {
 			status = "invalid"
 			problems = append(problems, fmt.Sprintf("  %s: %s", name, presetText(strings.TrimPrefix(err.Error(), "bubble: error: "))))
 		}

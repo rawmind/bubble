@@ -174,6 +174,9 @@ func checkDockerfile(setting, path string) error {
 	if info.IsDir() {
 		return fmt.Errorf("bubble: error: %s path %q is a directory, not a Dockerfile", setting, path)
 	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("bubble: error: %s path %q is not a regular file", setting, path)
+	}
 	probe, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("bubble: error: cannot read Dockerfile %q: %w", path, err)

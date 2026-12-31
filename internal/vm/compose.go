@@ -491,6 +491,12 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	}
 	warnMissingCopyRecords(workspaceNoticeWriter, cfg)
 
+	unlock, err := startComposeChange(vmName, cfg)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	proj, vmWorkspace, vmFile, err := composeVMPaths(vmName, cfg, vmRelComposeFile)
 	if err != nil {
 		return err
@@ -581,6 +587,12 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 }
 
 func ComposeDown(vmName string, cfg config.Config, _, _ string, dropVolumes bool) error {
+	unlock, err := startComposeChange(vmName, cfg)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	proj := network.ComposeProject(cfg.Name)
 	services, err := composeStackServices(vmName, proj)
 	if err != nil {
@@ -676,6 +688,12 @@ func ComposeRestart(vmName string, cfg config.Config, _, service string) error {
 		return err
 	}
 	defer session.release()
+
+	unlock, err := startComposeChange(vmName, cfg)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	services, err := composeStackServices(vmName, network.ComposeProject(cfg.Name))
 	if err != nil {

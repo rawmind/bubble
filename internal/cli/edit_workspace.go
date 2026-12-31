@@ -89,7 +89,7 @@ func editWorkspace(cmd *cobra.Command, name string) error {
 		return fmt.Errorf("bubble: error: %w; the workspace file is valid", editorErr)
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "bubble: workspace %s is valid; start it with `bubble shell --ws %s`\n", name, name)
-	if saved, err := readSandboxSetup(w.Main); err == nil && saved.shared && !w.Shared {
+	if needsSharedFlag(w) {
 		fmt.Fprintln(cmd.ErrOrStderr(), "bubble: note: this project uses the shared VM; add shared: true to the file, or give --shared at every start")
 	}
 	return nil

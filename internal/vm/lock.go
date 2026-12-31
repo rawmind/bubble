@@ -14,11 +14,14 @@ import (
 
 const lockFileName = "ensure.lock"
 const workspaceLockFileName = "workspace.lock"
+const composeLockFileName = "compose.lock"
 
 var workspaceLockTimeout = 2 * time.Minute
 var workspaceLockPoll = 200 * time.Millisecond
 var sharedLockTimeout = 2 * time.Hour
 var sharedLockNotice = 2 * time.Second
+var composeLockTimeout = time.Hour
+var composeLockNotice = 2 * time.Second
 
 func acquireSharedLock() (release func(), err error) {
 	base, err := config.BaseDir()
@@ -63,6 +66,45 @@ func acquireSharedLock() (release func(), err error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}, nil
+}
+
+func waitForLock(f *os.File, timeout, notice time.Duration, doing string) error {
+	started := time.Now()
+	announced := false
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("bubble: error: could not acquire the lock %q: %w", f.Name(), err)
+		}
+		waited := time.Since(started)
+		if waited > timeout {
+			return fmt.Errorf("bubble: error: another bubble command has been %s for more than %s (lock held on %q). If it is stuck, stop it and run this again", doing, timeout, f.Name())
+		}
+		if !announced && waited > notice {
+			announced = true
+			fmt.Fprintf(warnSink, "bubble: waiting for another bubble command that is %s (Ctrl-C to stop waiting)...\n", doing)
+		}
+		time.Sleep(workspaceLockPoll)
+	}
+}
+
+func acquireComposeLock(cfg config.Config) (release func(), err error) {
+	if err := os.MkdirAll(cfg.SandboxDir, 0o755); err != nil {
+		return nil, fmt.Errorf("bubble: error: could not create sandbox directory %q: %w", cfg.SandboxDir, err)
+	}
+	path := filepath.Join(cfg.SandboxDir, composeLockFileName)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("bubble: error: could not open compose lock file %q: %w", path, err)
+	}
+	if err := waitForLock(f, composeLockTimeout, composeLockNotice, "starting, stopping or restarting this project's compose stack"); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 type workspaceLockedError struct{ path string }
