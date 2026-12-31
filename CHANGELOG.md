@@ -15,6 +15,11 @@ All notable changes to bubble are documented here. The format follows
   and received. Every session is logged, with or without `allow:`; `BUBBLE_NETWORK_LOG=off` turns the log off for
   sessions without `allow:`. See [Commands](docs/commands.md#bubble-network-log).
 
+- `bubble workspaces create <name>` saves your setup as a named workspace, so you no longer write the file by
+  hand. It takes the options of `bubble shell` and, if the project already has a sandbox, its repos, its shared
+  VM and the presets and Dockerfile of its last image build. `bubble workspaces ls` lists your workspaces and
+  says which files are not valid. See [Save your setup](docs/workspaces.md#save-your-setup).
+
 ### Fixed
 
 - After an image build was interrupted or took too long, it could go on in the VM and later replace the image

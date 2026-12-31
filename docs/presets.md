@@ -9,7 +9,7 @@ bubble shell --preset claude-code --preset zsh
 
 Give the presets **every time**, because bubble does not remember them. If you leave one out, bubble
 rebuilds the sandbox without that tool. To avoid typing them,
-[save your setup](workspaces.md#save-your-setup).
+[save your setup](workspaces.md#save-your-setup) with `bubble workspaces create <name>`.
 
 ## Built-in presets
 

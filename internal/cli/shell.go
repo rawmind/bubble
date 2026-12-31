@@ -63,6 +63,8 @@ With --ws <name> it starts a named workspace instead, from any folder. The file
     - path: ~/work/lib
       writable: true
 
+"bubble workspaces create <name>" writes such a file for you.
+
 Relative paths in --with, --preset and -f still start at the current folder.
 -f replaces the Dockerfile of the workspace.`,
 	RunE: func(cmd *cobra.Command, args []string) error {

@@ -82,8 +82,18 @@ bubble reset --repo lib       # copy one in again
 
 ## Save your setup
 
-bubble calls a saved setup a *named workspace*, and `--ws` is short for it. Write yours to
-`~/.config/bubble/workspaces/acme.yaml`:
+bubble calls a saved setup a *named workspace*, and `--ws` is short for it. In your project's folder, run:
+
+```
+bubble workspaces create acme
+```
+
+If the project already has a sandbox, this takes over its repos and the presets of its last image build. For a
+new project, add the options you would give to `bubble shell`, such as `--preset claude-code --with ../lib`. See
+[all options](commands.md#bubble-workspaces).
+
+The command writes `~/.config/bubble/workspaces/acme.yaml` and prints it. You can edit that file, or write it
+yourself:
 
 ```yaml
 main: ~/work/app
