@@ -1,4 +1,5 @@
 import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -6,10 +7,29 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
+import time
 
 PINS = "/run/bubble/pins"
 RECORDS = "/var/lib/bubble/compose"
+PROGRAM = "/etc/bubble/compose-paths.py"
+UNIT = "/etc/systemd/system/bubble-compose-paths.service"
+UNIT_TEXT = """[Unit]
+Description=Folders that bubble compose services mount
+After=local-fs.target
+Before=containerd.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60
+ExecStart=/usr/bin/python3 -I %s '{"action": "restore"}'
+
+[Install]
+WantedBy=multi-user.target
+""" % PROGRAM
+PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
+UNSAFE = " → could not be opened safely: it kept changing, or a part of it is not a folder"
 MAX_ENV = 1 << 20
 MS_BIND = 4096
 MNT_DETACH = 2
@@ -27,7 +47,7 @@ def walk(workspace, path, create):
     base = os.path.realpath(workspace)
     try:
         real = os.path.realpath(os.path.join(base, path))
-    except OSError as err:
+    except (OSError, RecursionError) as err:
         raise Moved(path) from err
     if real != base and not real.startswith(base + "/"):
         raise Escapes(path)
@@ -95,6 +115,12 @@ def remove_target(target):
         os.unlink(target)
     except FileNotFoundError:
         pass
+    except OSError as err:
+        if err.errno != errno.ENOTEMPTY:
+            raise
+        lost = os.path.join(os.path.dirname(os.path.dirname(target)), "lost")
+        os.makedirs(lost, 0o700, exist_ok=True)
+        os.rename(target, os.path.join(lost, str(time.monotonic_ns())))
 
 
 def pin(fd, target):
@@ -144,10 +170,10 @@ def copy_env(workspace, path, target):
     try:
         fd = open_inside(workspace, path)
     except FileNotFoundError:
-        return
+        return False
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return
+            return False
         with open("/proc/self/fd/%d" % fd, "rb") as source:
             data = source.read(MAX_ENV + 1)
     finally:
@@ -155,6 +181,7 @@ def copy_env(workspace, path, target):
     if len(data) > MAX_ENV:
         raise ValueError("is larger than 1 MiB")
     write_private(target, data)
+    return True
 
 
 def record_path(project):
@@ -169,6 +196,11 @@ def read_record(project):
         return {"workspace": "", "binds": []}
 
 
+def write_record(project, workspace, binds):
+    record = {"workspace": workspace, "binds": sorted(binds)}
+    write_private(record_path(project), json.dumps(record).encode())
+
+
 def pin_bind(project, workspace, path, create):
     fd = open_inside(workspace, path, create)
     try:
@@ -178,17 +210,18 @@ def pin_bind(project, workspace, path, create):
 
 
 def up(project, workspace, binds, envs):
-    answer = {"binds": {}, "envs": {}, "escaped": [], "failed": []}
+    answer = {"binds": {}, "envs": {}, "missing": [], "escaped": [], "failed": []}
     os.makedirs(os.path.dirname(env_path(project, ".env")), 0o700, exist_ok=True)
     for path in envs:
         target = env_path(project, path)
         try:
-            copy_env(workspace, path, target)
+            if not copy_env(workspace, path, target):
+                answer["missing"].append(path)
             answer["envs"][path] = target
         except Escapes:
             answer["escaped"].append(path)
         except Moved:
-            answer["failed"].append(path + " → kept changing while bubble read it")
+            answer["failed"].append(path + UNSAFE)
         except (OSError, ValueError) as err:
             answer["failed"].append("%s → %s" % (path, err))
     for path in binds:
@@ -201,31 +234,47 @@ def up(project, workspace, binds, envs):
         except Escapes:
             answer["escaped"].append(path)
         except Moved:
-            answer["failed"].append(path + " → kept changing while bubble read it")
+            answer["failed"].append(path + UNSAFE)
         except (OSError, ValueError) as err:
             answer["failed"].append("%s → %s" % (path, err))
     pinned = [p for p in answer["binds"] if os.path.normpath(p) != "."]
     kept = read_record(project)["binds"]
-    record = {"workspace": workspace, "binds": sorted(set(pinned) | set(kept))}
-    write_private(record_path(project), json.dumps(record).encode())
+    write_record(project, workspace, set(pinned) | set(kept))
     return answer
 
 
 def refresh(project):
-    answer = {"escaped": [], "failed": []}
+    answer = {"escaped": [], "failed": [], "kept": []}
     record = read_record(project)
     for path in record["binds"]:
         try:
             pin_bind(project, record["workspace"], path, False)
+            continue
         except FileNotFoundError:
-            if not is_mounted(pin_path(project, path)):
-                answer["failed"].append(path + " → is missing in the sandbox")
+            problem = path + " → is missing in the sandbox"
         except Escapes:
-            answer["escaped"].append(path)
+            problem = path + " → now leads outside the workspace"
         except Moved:
-            answer["failed"].append(path + " → kept changing while bubble read it")
+            problem = path + UNSAFE
         except (OSError, ValueError) as err:
-            answer["failed"].append("%s → %s" % (path, err))
+            problem = "%s → %s" % (path, err)
+        answer["kept" if is_mounted(pin_path(project, path)) else "failed"].append(problem)
+    return answer
+
+
+def settle(project, used):
+    answer = {"failed": []}
+    record = read_record(project)
+    kept = []
+    for path in record["binds"]:
+        target = pin_path(project, path)
+        if target not in used:
+            remove_target(target)
+            continue
+        kept.append(path)
+        if not is_mounted(target):
+            answer["failed"].append(path)
+    write_record(project, record["workspace"], kept)
     return answer
 
 
@@ -243,8 +292,38 @@ def drop(project):
     return {}
 
 
+def restore_all():
+    failed = []
+    for name in sorted(os.listdir(RECORDS)) if os.path.isdir(RECORDS) else []:
+        if not name.endswith(".json"):
+            continue
+        project = name[: -len(".json")]
+        try:
+            failed += [project + ": " + problem for problem in locked(project, lambda: refresh(project))["failed"]]
+        except Exception as err:
+            failed.append("%s: %s" % (project, err))
+    return {"failed": failed}
+
+
+def install(program):
+    wanted = {PROGRAM: program, UNIT: UNIT_TEXT}
+    for path, text in wanted.items():
+        try:
+            with open(path) as current:
+                if current.read() == text:
+                    continue
+        except FileNotFoundError:
+            pass
+        os.makedirs(os.path.dirname(path), 0o755, exist_ok=True)
+        with open(path + ".new", "w") as out:
+            out.write(text)
+        os.replace(path + ".new", path)
+    subprocess.run(["systemctl", "daemon-reload"], check=True, capture_output=True)
+    subprocess.run(["systemctl", "enable", os.path.basename(UNIT)], check=True, capture_output=True)
+
+
 def locked(project, action):
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
+    if not PROJECT.fullmatch(project):
         raise SystemExit("not a compose project name: %r" % project)
     os.makedirs(PINS, 0o755, exist_ok=True)
     with open(os.path.join(PINS, project + ".lock"), "w") as lock:
@@ -257,18 +336,17 @@ def main():
     request = json.loads(sys.argv[1])
     action, project = request["action"], request.get("project", "")
     if action == "up":
+        if request["binds"]:
+            install(sys.argv[2])
         answer = locked(project, lambda: up(project, request["workspace"], request["binds"] or [], request["envs"] or []))
     elif action == "refresh":
         answer = locked(project, lambda: refresh(project))
     elif action == "drop":
         answer = locked(project, lambda: drop(project))
+    elif action == "settle":
+        answer = locked(project, lambda: settle(project, request["used"] or []))
     elif action == "restore":
-        answer = {"escaped": [], "failed": []}
-        for name in sorted(os.listdir(RECORDS)) if os.path.isdir(RECORDS) else []:
-            project = name[: -len(".json")]
-            result = locked(project, lambda: refresh(project))
-            answer["escaped"] += result["escaped"]
-            answer["failed"] += result["failed"]
+        answer = restore_all()
     else:
         raise SystemExit("unknown action: %r" % action)
     print("bubble-compose-paths " + json.dumps(answer))

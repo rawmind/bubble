@@ -19,8 +19,9 @@ All notable changes to bubble are documented here. The format follows
 
 - `bubble compose`: a service or the agent could swap a mounted folder for a symlink after bubble had checked it,
   and so reach files elsewhere in the VM, including other projects in the shared VM. Services now get exactly
-  what bubble checked. **Run `bubble compose up` once for each stack that is already running;** until then
-  `bubble compose restart` refuses services that mount such a folder. Named volumes are kept.
+  what bubble checked. **Run `bubble compose up` once for each stack that is already running,** without naming a
+  service. Until then its services stay exposed, and `bubble compose restart` refuses those that mount such a
+  folder. Named volumes are kept.
 - `bubble compose` in the shared VM: a compose file could use the volumes of another project through `name:` or
   `external: true`. bubble now refuses volumes that the project did not create itself.
 

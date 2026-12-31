@@ -571,6 +571,9 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	if err := verifyServicesSandboxed(vmName, proj); err != nil {
 		return err
 	}
+	if err := settleComposePaths(vmName, proj); err != nil {
+		return err
+	}
 
 	fmt.Fprintf(os.Stdout, "→ network %s ready\n", netName)
 	fmt.Fprintf(os.Stdout, "✓ started %d services (see %s)\n", countStarted(out), cfg.ComposeLogPath())

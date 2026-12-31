@@ -42,6 +42,18 @@ const composeSwapManifest = `services:
         if [ -e /mnt/inside ]; then echo SAW-INSIDE; else echo SAW-OTHER; ls -a /mnt; fi
         echo "conf $$(cat /etc/app.conf) env $$FROM_ENV"
         sleep 2
+  steady:
+    image: alpine:3
+    user: "0"
+    depends_on: [swapper]
+    volumes: ['./d:/mnt', './app.conf:/etc/app.conf:ro']
+    command:
+      - sh
+      - -c
+      - |
+        if [ -e /mnt/inside ]; then echo SAW-INSIDE; else echo SAW-OTHER; ls -a /mnt; fi
+        echo "conf $$(cat /etc/app.conf)"
+        exec sleep 100000
 `
 
 func serviceLogs(t *testing.T, vmName, project, service string) string {
@@ -83,37 +95,37 @@ func TestIntegration_ComposeFolderSwapStaysInside(t *testing.T) {
 	require.Contains(t, restarts(3), "conf first env yes")
 
 	for range 3 {
-		out, err = runBubble(t, bin, proj, "compose", "restart", "victim")
-		if err != nil {
-			require.Contains(t, out, "bubble: error: this compose file cannot run in the sandbox", out)
-		}
+		out, err = runBubble(t, bin, proj, "compose", "restart", "steady")
+		require.NoError(t, err, out)
 	}
-	logs := serviceLogs(t, name, name, "victim")
-	require.NotContains(t, logs, "SAW-OTHER")
+	require.Eventually(t, func() bool {
+		return strings.Count(serviceLogs(t, name, name, "steady"), "SAW-INSIDE") >= 4
+	}, time.Minute, time.Second)
+	require.NotContains(t, serviceLogs(t, name, name, "steady"), "SAW-OTHER")
 
 	out, err = vmExec(t, name, "sudo nerdctl rm -f $(sudo nerdctl ps -aq --filter label=com.docker.compose.service=swapper)")
 	require.NoError(t, err, out)
 	_, stderr, code := runBubbleRun(t, bin, proj, "", "--", "sh", "-c",
 		"[ -d held ] && { rm -rf d; mv held d; }; echo second > app.conf.new && mv app.conf.new app.conf && test -e d/inside")
 	require.Zero(t, code, stderr)
-	out, err = runBubble(t, bin, proj, "compose", "restart", "victim")
+	out, err = runBubble(t, bin, proj, "compose", "restart", "steady")
 	require.NoError(t, err, out)
 	require.Eventually(t, func() bool {
-		return strings.Contains(serviceLogs(t, name, name, "victim"), "conf second")
+		return strings.Contains(serviceLogs(t, name, name, "steady"), "conf second")
 	}, time.Minute, time.Second, "a restart must see a file that was replaced")
 
 	before := strings.Count(serviceLogs(t, name, name, "victim"), "SAW-INSIDE")
-	stopped, err := exec.Command("limactl", "stop", name).CombinedOutput()
-	require.NoError(t, err, "%s", stopped)
-	_, stderr, code = runBubbleRun(t, bin, proj, "", "--", "true")
-	require.Zero(t, code, stderr)
+	for _, args := range [][]string{{"stop", name}, {"start", name}} {
+		out, err := exec.Command("limactl", args...).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
 	restarts(before + 2)
 
 	out, err = runBubble(t, bin, proj, "compose", "down")
 	require.NoError(t, err, out)
-	out, err = vmExec(t, name, "grep -c ' /run/bubble/pins/' /proc/self/mountinfo; sudo ls -A /var/lib/bubble/compose")
+	out, err = vmExec(t, name, "sudo find /var/lib/bubble/compose -type f; grep ' /run/bubble/pins/' /proc/self/mountinfo || true")
 	require.NoError(t, err, out)
-	require.Equal(t, "0", strings.TrimSpace(out), "down must remove the mounts and the record")
+	require.Empty(t, strings.TrimSpace(out), "down must remove the mounts and the record")
 }
 
 func TestIntegration_SharedVolumesStayApart(t *testing.T) {

@@ -62,7 +62,7 @@ assert len(mounts) == 3, mounts
 assert open(got["envs"]["conf/app.env"]).read() == "app.env"
 assert os.stat(got["envs"]["conf/app.env"]).st_mode & 0o777 == 0o600
 assert os.path.basename(got["envs"][".env"]) == ".env" and open(got["envs"][".env"]).read() == ".env"
-assert not os.path.exists(got["envs"]["missing.env"])
+assert got["missing"] == ["missing.env"] and not os.path.exists(got["envs"]["missing.env"])
 os.unlink(ws + "/.env")
 again = module["up"]("proj", ws, ["./data"], [".env"])
 assert again["binds"]["./data"] == got["binds"]["./data"], "a new path would recreate the containers"
@@ -76,20 +76,73 @@ func TestComposePathsProgram_RefreshAndDrop(t *testing.T) {
 	out := runComposePathsHarness(t, `
 got = module["up"]("proj", ws, [".", "./data", "./conf/app.env"], [])
 mounts.clear()
-assert module["refresh"]("proj") == {"escaped": [], "failed": []}
+assert module["refresh"]("proj") == {"escaped": [], "failed": [], "kept": []}
 assert sorted(mounts.values()) == [ws + "/conf/app.env", ws + "/data"], mounts
 os.rename(ws + "/data", ws + "/old"); os.symlink(outside, ws + "/data")
 kept = dict(mounts)
-assert module["refresh"]("proj")["escaped"] == ["./data"]
+assert module["refresh"]("proj")["kept"] == ["./data → now leads outside the workspace"]
 assert mounts[got["binds"]["./data"]] == kept[got["binds"]["./data"]]
 os.unlink(ws + "/data")
-assert module["refresh"]("proj") == {"escaped": [], "failed": []}, "a running service keeps a deleted folder"
+assert "missing" in module["refresh"]("proj")["kept"][0], "a running service keeps a deleted folder"
 mounts.pop(got["binds"]["./data"])
 assert "missing" in module["refresh"]("proj")["failed"][0]
 module["drop"]("proj")
 assert not mounts and not os.path.exists(top + "/run/proj") and not os.listdir(top + "/records")
-assert module["refresh"]("proj") == {"escaped": [], "failed": []}
+assert module["refresh"]("proj") == {"escaped": [], "failed": [], "kept": []}
 assert os.path.exists(ws + "/conf/app.env") and os.path.exists(outside + "/secret")
+print("ok")
+`)
+	require.Equal(t, "ok", out)
+}
+
+func TestComposePathsProgram_SettleForgetsWhatNoServiceUses(t *testing.T) {
+	out := runComposePathsHarness(t, `
+got = module["up"]("proj", ws, ["./data", "./conf"], [])["binds"]
+assert module["settle"]("proj", [got["./data"]]) == {"failed": []}
+assert list(mounts) == [got["./data"]], mounts
+os.rename(ws + "/conf", ws + "/gone")
+mounts.clear()
+assert module["refresh"]("proj")["failed"] == [], "a folder that no service uses must not block a restart"
+mounts.clear()
+assert module["settle"]("proj", [got["./data"]]) == {"failed": ["./data"]}
+open(got["./data"] + "/written", "w").close()
+assert module["up"]("proj", ws, ["./data"], [])["failed"] == [], "a folder that was filled by mistake must not block the next start"
+assert os.path.isdir(ws + "/data/deep")
+module["drop"]("proj")
+print("ok")
+`)
+	require.Equal(t, "ok", out)
+}
+
+func TestComposePathsProgram_RestoreSurvivesABadProject(t *testing.T) {
+	out := runComposePathsHarness(t, `
+for project in ("a", "b", "c"):
+    module["up"](project, ws, ["./data"], [])
+with open(module["RECORDS"] + "/b.json", "w") as record:
+    record.write("not json")
+open(module["RECORDS"] + "/a.json.new", "w").close()
+for i in range(1500):
+    os.symlink("l%d" % (i + 1), ws + "/l%d" % i)
+bad = module["up"]("deep", ws, ["./l0"], [])
+assert len(bad["failed"]) == 1 and "safely" in bad["failed"][0], bad
+mounts.clear()
+failed = module["restore_all"]()["failed"]
+assert len(failed) == 1 and failed[0].startswith("b: "), failed
+assert len(mounts) == 2, mounts
+print("ok")
+`)
+	require.Equal(t, "ok", out)
+}
+
+func TestComposePathsProgram_InstallsTheRestoreOnce(t *testing.T) {
+	out := runComposePathsHarness(t, `
+module["PROGRAM"], module["UNIT"] = top + "/etc/p.py", top + "/unit/x.service"
+calls = []
+module["subprocess"].run = lambda args, **_: calls.append(args)
+module["install"]("one"); module["install"]("two"); module["install"]("two")
+assert open(top + "/etc/p.py").read() == "two"
+assert "Before=containerd.service" in open(top + "/unit/x.service").read()
+assert ["systemctl", "enable", "x.service"] in calls
 print("ok")
 `)
 	require.Equal(t, "ok", out)
@@ -176,20 +229,22 @@ volumes: {vol: {}}
 func TestPrepareComposePaths_RefusesProblems(t *testing.T) {
 	orig := runShellOutput
 	t.Cleanup(func() { runShellOutput = orig })
-	doc := parseComposeDoc(t, "services: {db: {image: x, volumes: ['./data:/d']}}\n")
+	doc := parseComposeDoc(t, "services: {db: {image: x, volumes: ['./data:/d'], env_file: [db.env, {path: o.env, required: false}]}}\n")
 	for name, tc := range map[string]struct{ out, want string }{
-		"safe":        {`bubble-compose-paths {"binds":{"./data":"/p/d"},"envs":{".env":"/e/.env"}}`, ""},
+		"safe":        {`bubble-compose-paths {"binds":{"./data":"/p/d"},"envs":{".env":"/e/.env","db.env":"/e/db","o.env":"/e/o"}}`, ""},
 		"escaped":     {`bubble-compose-paths {"escaped":["./data"]}`, "./data → leads outside"},
 		"failed":      {`bubble-compose-paths {"failed":["./data → kept changing"]}`, "kept changing"},
 		"not covered": {`bubble-compose-paths {"envs":{".env":"/e/.env"}}`, "no safe path"},
 		"noise":       {"hello", "could not read"},
+		"no env file": {`bubble-compose-paths {"missing":[".env","db.env"]}`, "env_file db.env → is not a file"},
+		"no optional": {`bubble-compose-paths {"binds":{"./data":"/p/d"},"envs":{".env":"/e/.env","db.env":"/e/db","o.env":"/e/o"},"missing":[".env","o.env"]}`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			runShellOutput = func(_ string, args ...string) ([]byte, []byte, error) {
 				require.Equal(t, []string{"sudo", "/usr/bin/python3", "-I", "-c", composePathsProgram}, args[:5])
 				var request composePathsRequest
 				require.NoError(t, json.Unmarshal([]byte(args[5]), &request))
-				require.Equal(t, composePathsRequest{Action: "up", Project: "proj", Workspace: "/h/ws", Binds: []string{"./data"}, Envs: []string{".env"}}, request)
+				require.Equal(t, composePathsRequest{Action: "up", Project: "proj", Workspace: "/h/ws", Binds: []string{"./data"}, Envs: []string{".env", "db.env", "o.env"}}, request)
 				return []byte(tc.out + "\n"), nil, nil
 			}
 			_, err := prepareComposePaths("vm", "proj", "/h/ws", "compose.yaml", doc)
@@ -239,6 +294,26 @@ func TestRefreshPinnedPaths_RefusesServicesOfAnOlderBubble(t *testing.T) {
 			require.False(t, refreshed)
 		})
 	}
+}
+
+func TestSettlePinnedPaths(t *testing.T) {
+	orig := runShellOutput
+	t.Cleanup(func() { runShellOutput = orig })
+	failed := ""
+	runShellOutput = func(_ string, args ...string) ([]byte, []byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "nerdctl ps"):
+			return []byte("abc\n"), nil, nil
+		case strings.Contains(joined, "nerdctl inspect"):
+			return []byte(`[{"ID":"abc","Spec":{"mounts":[{"source":"/run/bubble/pins/proj/binds/1"},{"source":"/run/bubble/pins/proj-2/binds/2"},{"source":"/ws"}]}}]`), nil, nil
+		}
+		require.Contains(t, joined, `"action":"settle","project":"proj","binds":null,"envs":null,"used":["/run/bubble/pins/proj/binds/1"]`)
+		return []byte("bubble-compose-paths {\"failed\":[" + failed + "]}\n"), nil, nil
+	}
+	require.NoError(t, settlePinnedPaths("vm", "proj"))
+	failed = `"./data"`
+	require.ErrorContains(t, settlePinnedPaths("vm", "proj"), "empty folders in place of ./data")
 }
 
 func TestClaimSharedVolumes(t *testing.T) {

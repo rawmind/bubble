@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 	saveCopyListing = func(workspaceLock, string, config.Config, string, string) error { return nil }
 	stopLeftoverCopy = func(string, string) error { return nil }
 	stopLeftoverBuild = func(string, string) error { return nil }
-	restoreComposePaths = func(string) {}
+	settleComposePaths = func(string, string) error { return nil }
 	dropComposePaths = func(string, string) error { return nil }
 	refreshComposePaths = func(string, config.Config) error { return nil }
 	claimComposeVolumes = func(string, string, string, composeDoc) error { return nil }

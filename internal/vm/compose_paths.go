@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 
@@ -13,6 +12,7 @@ import (
 
 	"bubble/internal/config"
 	"bubble/internal/network"
+	"bubble/internal/readout"
 	"bubble/internal/subprocess"
 )
 
@@ -20,6 +20,7 @@ import (
 var composePathsProgram string
 
 const composePathsPrefix = "bubble-compose-paths "
+const composePinsDir = "/run/bubble/pins/"
 
 type composePathsRequest struct {
 	Action    string   `json:"action"`
@@ -27,11 +28,14 @@ type composePathsRequest struct {
 	Workspace string   `json:"workspace,omitempty"`
 	Binds     []string `json:"binds"`
 	Envs      []string `json:"envs"`
+	Used      []string `json:"used"`
 }
 
 type safeComposePaths struct {
 	Binds   map[string]string `json:"binds"`
 	Envs    map[string]string `json:"envs"`
+	Missing []string          `json:"missing"`
+	Kept    []string          `json:"kept"`
 	Escaped []string          `json:"escaped"`
 	Failed  []string          `json:"failed"`
 }
@@ -50,7 +54,7 @@ func runComposePaths(vmName string, request composePathsRequest) (safeComposePat
 	if err != nil {
 		return answer, err
 	}
-	stdout, stderr, err := runShellOutput(vmName, "sudo", "/usr/bin/python3", "-I", "-c", composePathsProgram, string(data))
+	stdout, stderr, err := runShellOutput(vmName, "sudo", "/usr/bin/python3", "-I", "-c", composePathsProgram, string(data), composePathsProgram)
 	if err != nil {
 		return answer, subprocess.WrapExitError("Failed to prepare the compose file's paths inside the sandbox VM", stderr, err)
 	}
@@ -69,7 +73,14 @@ func prepareComposePaths(vmName, proj, vmWorkspace, artifact string, doc compose
 	if err != nil {
 		return paths, err
 	}
-	if problems := paths.problems(); len(problems) > 0 {
+	problems := paths.problems()
+	required := requiredEnvFiles(doc)
+	for _, path := range paths.Missing {
+		if required[path] {
+			problems = append(problems, "env_file "+path+" → is not a file in the sandbox")
+		}
+	}
+	if len(problems) > 0 {
 		return paths, composeRefusal(artifact, problems)
 	}
 	for _, path := range binds {
@@ -202,26 +213,64 @@ func refreshPinnedPaths(vmName string, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	for _, kept := range paths.Kept {
+		fmt.Fprintf(warnSink, "bubble: warning: a service mounts %s; it keeps what it had before\n", readout.Inline(kept))
+	}
 	if problems := paths.problems(); len(problems) > 0 {
-		return composeRefusal("the running stack", problems)
+		return fmt.Errorf("bubble: error: the services mount paths that cannot be used now: %s. Bring them back in the sandbox, or run `bubble compose up`", readout.Inline(strings.Join(problems, "; ")))
 	}
 	return nil
+}
+
+var settleComposePaths = settlePinnedPaths
+
+func settlePinnedPaths(vmName, proj string) error {
+	containers, err := composeContainers(vmName, proj, true)
+	if err != nil {
+		return err
+	}
+	used := map[string]bool{}
+	for _, c := range containers {
+		for _, mount := range c.Spec.Mounts {
+			if strings.HasPrefix(mount.Source, composePinsDir+proj+"/") {
+				used[mount.Source] = true
+			}
+		}
+	}
+	paths, err := runComposePaths(vmName, composePathsRequest{Action: "settle", Project: proj, Used: sortedKeys(used)})
+	if err != nil {
+		return err
+	}
+	if len(paths.Failed) > 0 {
+		return fmt.Errorf("bubble: error: another command took the stack down while it was starting, so its services may see empty folders in place of %s. Run `bubble compose down`, then `bubble compose up`", readout.Inline(strings.Join(paths.Failed, ", ")))
+	}
+	return nil
+}
+
+func requiredEnvFiles(doc composeDoc) map[string]bool {
+	required := map[string]bool{}
+	for _, service := range doc.Services {
+		entries := []*yaml.Node{&service.EnvFile}
+		if service.EnvFile.Kind == yaml.SequenceNode {
+			entries = service.EnvFile.Content
+		}
+		for _, entry := range entries {
+			if entry.Kind == yaml.ScalarNode {
+				required[entry.Value] = true
+				continue
+			}
+			path, optional := composeChild(entry, "path"), composeChild(entry, "required")
+			if path != nil && (optional == nil || optional.Value != "false") {
+				required[path.Value] = true
+			}
+		}
+	}
+	return required
 }
 
 var dropComposePaths = func(vmName, proj string) error {
 	_, err := runComposePaths(vmName, composePathsRequest{Action: "drop", Project: proj})
 	return err
-}
-
-var restoreComposePaths = func(vmName string) {
-	paths, err := runComposePaths(vmName, composePathsRequest{Action: "restore"})
-	if err != nil {
-		slog.Warn("could not restore the folders that compose services mount; run `bubble compose up`", "vm", vmName, "err", err)
-		return
-	}
-	for _, problem := range paths.problems() {
-		slog.Warn("could not restore a folder that a compose service mounts; run `bubble compose up`", "vm", vmName, "path", problem)
-	}
 }
 
 type volumeClaim struct {
