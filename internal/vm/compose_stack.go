@@ -20,7 +20,12 @@ type composeContainer struct {
 	ID        string
 	CreatedAt time.Time
 	Labels    map[string]string
-	Runtime   struct {
+	Spec      struct {
+		Mounts []struct {
+			Source string `json:"source"`
+		} `json:"mounts"`
+	}
+	Runtime struct {
 		Options struct {
 			Value string `json:"value"`
 		}

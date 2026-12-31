@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -69,33 +68,6 @@ func writeStagedComposeFiles(vmName, proj string, compose, override []byte) (com
 
 func stagedComposeDir(composePath string) string {
 	return strings.TrimSuffix(composePath, "/compose.yaml")
-}
-
-var refuseEscapingPaths = checkWorkspacePaths
-
-func checkWorkspacePaths(vmName, vmWorkspace, artifact string, paths []string) error {
-	args := []string{"sudo", "realpath", "-m", "-z", "--", vmWorkspace}
-	for _, path := range paths {
-		args = append(args, vmWorkspace+"/"+path)
-	}
-	stdout, stderr, err := runShellOutput(vmName, args...)
-	if err != nil {
-		return subprocess.WrapExitError("Failed to resolve the compose file's paths inside the sandbox", stderr, err)
-	}
-	resolved := strings.Split(strings.TrimSuffix(string(stdout), "\x00"), "\x00")
-	if len(resolved) != len(paths)+1 || !strings.HasPrefix(resolved[0], "/") {
-		return errors.New("bubble: error: could not read the compose file's resolved paths from the sandbox")
-	}
-	var offenders []string
-	for i, path := range paths {
-		if !withinDir(resolved[0], resolved[i+1]) {
-			offenders = append(offenders, path+" → leads outside the workspace inside the sandbox, through a symlink")
-		}
-	}
-	if len(offenders) > 0 {
-		return composeRefusal(artifact, offenders)
-	}
-	return nil
 }
 
 var verifyServicesSandboxed = checkServicesSandboxed

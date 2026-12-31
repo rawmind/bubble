@@ -28,7 +28,7 @@ const (
 )
 
 var allowedFlags = []string{
-	"add-host", "cap-drop", "cidfile", "cpu-shares", "cpus", "cpuset-cpus", "detach", "dns", "dns-option", "dns-search", "entrypoint", "env",
+	"add-host", "cap-drop", "cgroup-parent", "cidfile", "cpu-shares", "cpus", "cpuset-cpus", "detach", "dns", "dns-option", "dns-search", "entrypoint", "env",
 	"health-cmd", "health-interval", "health-retries", "health-start-interval", "health-start-period", "health-timeout", "hostname", "init",
 	"interactive", "ip", "label", "log-driver", "log-opt", "mac-address", "memory", "name", "net", "no-healthcheck", "pids-limit", "platform",
 	"publish", "pull", "read-only", "restart", "runtime", "security-opt", "shm-size", "stop-signal", "stop-timeout", "tmpfs", "tty", "ulimit",
@@ -115,7 +115,10 @@ func judge(workspace, stage, env string, v verdict) (result outcome) {
 		if slices.Contains(strings.Split(path, "/"), "..") {
 			continue
 		}
-		checked[filepath.Join(workspace, path)] = true
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(workspace, path)
+		}
+		checked[path] = true
 	}
 
 	if project.Name != projectName {
@@ -244,6 +247,9 @@ func checkRun(report func(string, ...any), args []string, image string, command,
 	}
 	if options, _ := flags.GetStringArray("security-opt"); !slices.Equal(options, []string{"no-new-privileges"}) {
 		report("runs with security options %q", options)
+	}
+	if parent, _ := flags.GetString("cgroup-parent"); parent != "" && parent != "bubble.slice" {
+		report("runs in the cgroup %q", parent)
 	}
 	networks, _ := flags.GetStringSlice("net")
 	for _, network := range networks {

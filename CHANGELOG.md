@@ -14,11 +14,20 @@ All notable changes to bubble are documented here. The format follows
 - `bubble network log` lists the sites that the sandbox connected to, which were blocked, and how much was sent
   and received. Every session is logged, with or without `allow:`; `BUBBLE_NETWORK_LOG=off` turns the log off for
   sessions without `allow:`. See [Commands](docs/commands.md#bubble-network-log).
-
 - `bubble workspaces create <name>` saves your setup as a named workspace, so you no longer write the file by
   hand. It takes the options of `bubble shell` and, if the project already has a sandbox, its repos, its shared
   VM and the presets and Dockerfile of its last image build. `bubble workspaces ls` lists your workspaces and
   says which files are not valid. See [Save your setup](docs/workspaces.md#save-your-setup).
+
+### Security
+
+- `bubble compose`: a service or the agent could swap a mounted folder for a symlink after bubble had checked it,
+  and so reach files elsewhere in the VM, including other projects in the shared VM. Services now get exactly
+  what bubble checked. **Run `bubble compose up` once for each stack that is already running,** without naming a
+  service. Until then its services stay exposed, and `bubble compose restart` refuses those that mount such a
+  folder. Named volumes are kept.
+- `bubble compose` in the shared VM: a compose file could use the volumes of another project through `name:` or
+  `external: true`. bubble now refuses volumes that the project did not create itself.
 
 ### Fixed
 
