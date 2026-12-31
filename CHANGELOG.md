@@ -15,6 +15,13 @@ All notable changes to bubble are documented here. The format follows
   and received. Every session is logged, with or without `allow:`; `BUBBLE_NETWORK_LOG=off` turns the log off for
   sessions without `allow:`. See [Commands](docs/commands.md#bubble-network-log).
 
+### Fixed
+
+- After an image build was interrupted or took too long, it could go on in the VM and later replace the image
+  of a newer build. bubble now stops such a build before it starts another, and builds the image again if the
+  last build did not finish.
+- An image build step may now take 30 minutes instead of 8.
+
 ## [0.6.1] - 2026-12-30
 
 ### Changed

@@ -257,6 +257,12 @@ func buildImage(name string, cfg config.Config) error {
 		staged = append(staged, stagedFile{Name: stageTwoDockerfileName, Content: src.Stage2})
 	}
 	staged = append(staged, presetScriptFiles(cfg.Presets)...)
+	if err := stopLeftoverBuild(name, stagingDir); err != nil {
+		return err
+	}
+	if err := markBuildUnfinished(cfg); err != nil {
+		return err
+	}
 	if out, err := runShellExec(name, "sh", "-lc", "sudo mkdir -p "+quotedStagingDir+" && sudo chown $(id -u):$(id -g) "+quotedStagingDir); err != nil {
 		return subprocess.WrapExitError("Failed to prepare build context in VM", out, err)
 	}
@@ -276,7 +282,7 @@ func buildImage(name string, cfg config.Config) error {
 		}
 	}
 	runBuild := func(args ...string) ([]byte, error) {
-		out, err := runShellExec(name, args...)
+		out, err := runBuildCommand(name, args...)
 		buildLog.Write(out)
 		flushBuildLog()
 		return out, err
@@ -334,7 +340,7 @@ func buildImage(name string, cfg config.Config) error {
 		return fmt.Errorf("bubble: error: could not write image-built marker: %w", err)
 	}
 
-	return nil
+	return markBuildFinished(cfg)
 }
 
 const (
@@ -400,6 +406,10 @@ func hydrateFromMarker(cfg config.Config) config.Config {
 }
 
 func imageMarkerIsCurrent(vmName string, cfg config.Config) (bool, error) {
+	if unfinished, err := buildUnfinished(cfg); err != nil || unfinished {
+		return false, err
+	}
+
 	data, err := os.ReadFile(cfg.ImageBuiltMarkerPath())
 	if err != nil {
 		if os.IsNotExist(err) {

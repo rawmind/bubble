@@ -18,9 +18,12 @@ import (
 
 var realProbeVM = probeVM
 
+var realRunBuildCommand = runBuildCommand
+
 func init() {
 	probeVM = func(name string, args ...string) ([]byte, error) { return runShellExec(name, args...) }
 	askVM = func(name string, args ...string) ([]byte, error) { return runShellExec(name, args...) }
+	runBuildCommand = func(name string, args ...string) ([]byte, error) { return runShellExec(name, args...) }
 }
 
 const hangingLimactl = "sleep 20 &\nwait"
@@ -44,7 +47,7 @@ func (b *syncedBuffer) String() string {
 
 func shrinkLimaTimeouts(t *testing.T) *syncedBuffer {
 	t.Helper()
-	limits := []*time.Duration{&defaultSubprocessTimeout, &limaQueryTimeout, &limaStartGrace, &vmAnswerTimeout, &vmAnswerNotice, &outputWaitDelay}
+	limits := []*time.Duration{&defaultSubprocessTimeout, &imageBuildTimeout, &limaQueryTimeout, &limaStartGrace, &vmAnswerTimeout, &vmAnswerNotice, &outputWaitDelay}
 	for _, limit := range limits {
 		orig := *limit
 		t.Cleanup(func() { *limit = orig })
@@ -60,6 +63,7 @@ func shrinkLimaTimeouts(t *testing.T) *syncedBuffer {
 func TestLimaCalls_EndWhenLimaHangs(t *testing.T) {
 	cases := map[string]func() error{
 		"shell":        func() error { _, err := runShellExec("vm0", "true"); return err },
+		"build":        func() error { _, err := realRunBuildCommand("vm0", "true"); return err },
 		"shell output": func() error { _, _, err := runShellOutput("vm0", "true"); return err },
 		"shell input":  func() error { _, err := runShellInput("vm0", []byte("x"), "true"); return err },
 		"copy":         func() error { _, err := runCopy("a", "vm0:b"); return err },
