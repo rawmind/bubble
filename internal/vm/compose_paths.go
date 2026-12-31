@@ -32,12 +32,14 @@ type composePathsRequest struct {
 }
 
 type safeComposePaths struct {
-	Binds   map[string]string `json:"binds"`
-	Envs    map[string]string `json:"envs"`
-	Missing []string          `json:"missing"`
-	Kept    []string          `json:"kept"`
-	Escaped []string          `json:"escaped"`
-	Failed  []string          `json:"failed"`
+	Binds     map[string]string `json:"binds"`
+	Envs      map[string]string `json:"envs"`
+	Missing   []string          `json:"missing"`
+	Kept      []string          `json:"kept"`
+	Escaped   []string          `json:"escaped"`
+	Unmounted []string          `json:"unmounted"`
+	Lost      []string          `json:"lost"`
+	Failed    []string          `json:"failed"`
 }
 
 func (p safeComposePaths) problems() []string {
@@ -69,8 +71,16 @@ var secureComposePaths = prepareComposePaths
 
 func prepareComposePaths(vmName, proj, vmWorkspace, artifact string, doc composeDoc) (safeComposePaths, error) {
 	binds, envs := composeWorkspacePaths(doc)
-	paths, err := runComposePaths(vmName, composePathsRequest{Action: "up", Project: proj, Workspace: vmWorkspace, Binds: binds, Envs: envs})
+	containers, err := composeContainers(vmName, proj, true)
 	if err != nil {
+		return safeComposePaths{}, err
+	}
+	users := pinUsers(containers, proj)
+	paths, err := runComposePaths(vmName, composePathsRequest{Action: "up", Project: proj, Workspace: vmWorkspace, Binds: binds, Envs: envs, Used: sortedKeys(users)})
+	if err != nil {
+		return paths, err
+	}
+	if err := unmountedError(users, paths.Unmounted); err != nil {
 		return paths, err
 	}
 	problems := paths.problems()
@@ -209,7 +219,8 @@ func refreshPinnedPaths(vmName string, cfg config.Config) error {
 	if len(old) > 0 {
 		return fmt.Errorf("bubble: error: an older bubble started these compose services: %s. The sandbox could swap the folders they mount, so bubble does not restart them. Run `bubble compose up` to recreate them; named volumes are kept", strings.Join(sortedKeys(old), ", "))
 	}
-	paths, err := runComposePaths(vmName, composePathsRequest{Action: "refresh", Project: proj})
+	users := pinUsers(containers, proj)
+	paths, err := runComposePaths(vmName, composePathsRequest{Action: "refresh", Project: proj, Used: sortedKeys(users)})
 	if err != nil {
 		return err
 	}
@@ -218,6 +229,12 @@ func refreshPinnedPaths(vmName string, cfg config.Config) error {
 	}
 	if problems := paths.problems(); len(problems) > 0 {
 		return fmt.Errorf("bubble: error: the services mount paths that cannot be used now: %s. Bring them back in the sandbox, or run `bubble compose up`", readout.Inline(strings.Join(problems, "; ")))
+	}
+	if err := unmountedError(users, paths.Unmounted); err != nil {
+		return err
+	}
+	if len(paths.Lost) > 0 {
+		return fmt.Errorf("bubble: error: bubble can no longer renew the folders that these compose services mount: %s. Run `bubble compose down`, then `bubble compose up`; named volumes are kept", servicesOf(users, paths.Lost))
 	}
 	return nil
 }
@@ -229,22 +246,39 @@ func settlePinnedPaths(vmName, proj string) error {
 	if err != nil {
 		return err
 	}
-	used := map[string]bool{}
-	for _, c := range containers {
-		for _, mount := range c.Spec.Mounts {
-			if strings.HasPrefix(mount.Source, composePinsDir+proj+"/") {
-				used[mount.Source] = true
-			}
-		}
-	}
-	paths, err := runComposePaths(vmName, composePathsRequest{Action: "settle", Project: proj, Used: sortedKeys(used)})
+	users := pinUsers(containers, proj)
+	paths, err := runComposePaths(vmName, composePathsRequest{Action: "settle", Project: proj, Used: sortedKeys(users)})
 	if err != nil {
 		return err
 	}
-	if len(paths.Failed) > 0 {
-		return fmt.Errorf("bubble: error: another command took the stack down while it was starting, so its services may see empty folders in place of %s. Run `bubble compose down`, then `bubble compose up`", readout.Inline(strings.Join(paths.Failed, ", ")))
+	return unmountedError(users, paths.Unmounted)
+}
+
+func pinUsers(containers []composeContainer, proj string) map[string]string {
+	users := map[string]string{}
+	for _, c := range containers {
+		for _, mount := range c.Spec.Mounts {
+			if strings.HasPrefix(mount.Source, composePinsDir+proj+"/") {
+				users[mount.Source] = c.Labels["com.docker.compose.service"]
+			}
+		}
 	}
-	return nil
+	return users
+}
+
+func unmountedError(users map[string]string, unmounted []string) error {
+	if len(unmounted) == 0 {
+		return nil
+	}
+	return fmt.Errorf("bubble: error: these compose services may see an empty folder in place of one they mount: %s. An earlier command was probably interrupted, or ran while the stack was starting. Run `bubble compose down`, then `bubble compose up`; named volumes are kept, but what the services wrote to the empty folder is lost", servicesOf(users, unmounted))
+}
+
+func servicesOf(users map[string]string, targets []string) string {
+	services := map[string]bool{}
+	for _, target := range targets {
+		services[users[target]] = true
+	}
+	return readout.Inline(strings.Join(sortedKeys(services), ", "))
 }
 
 func requiredEnvFiles(doc composeDoc) map[string]bool {
@@ -260,12 +294,32 @@ func requiredEnvFiles(doc composeDoc) map[string]bool {
 				continue
 			}
 			path, optional := composeChild(entry, "path"), composeChild(entry, "required")
-			if path != nil && (optional == nil || optional.Value != "false") {
+			if path != nil && (optional == nil || !strings.EqualFold(optional.Value, "false")) {
 				required[path.Value] = true
 			}
 		}
 	}
 	return required
+}
+
+var stopLeftoverCompose = func(vmName, proj string) error {
+	_, err := runComposePaths(vmName, composePathsRequest{Action: "stop", Project: proj})
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not end an earlier compose command of this project that may still be running in the sandbox VM; try again in a minute: %w", err)
+	}
+	return nil
+}
+
+func startComposeChange(vmName string, cfg config.Config) (release func(), err error) {
+	release, err = acquireComposeLock(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := stopLeftoverCompose(vmName, network.ComposeProject(cfg.Name)); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 var dropComposePaths = func(vmName, proj string) error {

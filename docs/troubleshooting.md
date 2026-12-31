@@ -279,6 +279,18 @@ older bubble.
 
 **Fix:** run `bubble compose down`, then `bubble compose up`. Named volumes are kept.
 
+### Services may see an empty folder
+
+```
+bubble: error: these compose services may see an empty folder in place of one they mount: ...
+```
+
+**What it means:** an earlier `bubble compose` command was probably interrupted while the stack was starting, so
+the services run without your files.
+
+**Fix:** run `bubble compose down`, then `bubble compose up`. Named volumes are kept. What the services wrote to
+the empty folder is lost.
+
 ### The project network could not be recreated
 
 **What it means:** an earlier `bubble compose down` left a network bridge behind in the VM. The message names

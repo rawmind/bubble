@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -96,11 +97,31 @@ func TestWorkspacesEditChecksWhatAStartChecks(t *testing.T) {
 	_, notes, err := editWith("main: ~/app\npresets: [claude-code]\nrepos: [{path: ~/lib}]\n", "acme")
 	require.NoError(t, err)
 	require.Contains(t, notes, "add shared: true to the file")
+	out, _, err := runWorkspaces(t, "ls")
+	require.NoError(t, err)
+	require.Regexp(t, `acme .*needs --shared\n`, out)
+	require.NotContains(t, out, "Problems")
+
+	_, notes, err = editWith("main: ~/app\nshared: true\npresets: [claude-code]\nrepos: [{path: ~/lib}]\n", "acme")
+	require.NoError(t, err)
+	require.NotContains(t, notes, "add shared: true")
+	out, _, err = runWorkspaces(t, "ls")
+	require.NoError(t, err)
+	require.Regexp(t, `acme .*ok\n`, out)
 
 	require.NoError(t, config.WriteRepos(cfg, config.Repos{Main: "app", Added: []config.Repo{{Name: "gone", Path: filepath.Join(home, "gone")}}}))
 	_, _, err = editWith("main: ~/app\n", "acme")
 	require.ErrorContains(t, err, "bubble repo rm gone")
 	require.ErrorContains(t, err, "add --ws acme to the bubble commands above")
+}
+
+func TestWorkspacesLsDoesNotWaitForAPipe(t *testing.T) {
+	home, file := editFixture(t)
+	require.NoError(t, syscall.Mkfifo(filepath.Join(home, "pipe"), 0o600))
+	require.NoError(t, os.WriteFile(file, []byte("main: ~/app\ndockerfile: ~/pipe\n"), 0o600))
+	out, _, err := runWorkspaces(t, "ls")
+	require.NoError(t, err)
+	require.Contains(t, out, "is not a regular file")
 }
 
 func TestWorkspacesEditAfterTheEditorFailed(t *testing.T) {

@@ -20,6 +20,7 @@ var realWatchSandbox = watchSandbox
 var realRemoveWatch = removeWatch
 
 func TestMain(m *testing.M) {
+	stopLeftoverCompose = func(string, string) error { return nil }
 	watchSandbox = func(string, config.Config, string) string { return "" }
 	removeWatch = func(string, config.Config) error { return nil }
 	defaultRecordedCopy = recordedCopy

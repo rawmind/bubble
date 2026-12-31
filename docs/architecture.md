@@ -395,7 +395,10 @@ the agent cannot change the file in between. The paths in the file get the same 
 (`internal/vm/compose_paths.py`) opens each one step by step without following links, and bind-mounts what it
 opened under `/run/bubble/pins`, where the agent cannot reach. `nerdctl` gets only those paths, so a symlink cannot
 lead out of the workspace, also not after a restart. `.env` and `env_file` are copied the same way. `down` removes
-the mounts, `restart` renews them, and a systemd unit brings them back when the VM starts, before containerd. In the shared VM, bubble
+the mounts, `restart` renews them, and a systemd unit brings them back when the VM starts, before containerd.
+`up`, `down` and `restart` of one project hold `compose.lock` in its sandbox folder, so only one
+of them changes the stack at a time. Before it starts, each also ends what an interrupted one left running in the VM.
+In the shared VM, bubble
 creates each volume with the project's label before the start and refuses a volume with another label. In the shared VM, bubble also looks for clashes of published ports and of
 `container_name` with other projects before it starts anything.
 

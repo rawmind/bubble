@@ -165,6 +165,8 @@ bubble workspaces ls              # list your saved setups
 `create` writes one file, `~/.config/bubble/workspaces/acme.yaml`, and prints it. It starts nothing and never
 replaces a file. See [Save your setup](workspaces.md#save-your-setup).
 
+`ls` shows `needs --shared` for a project that uses the shared VM when its file lacks `shared: true`.
+
 | Option of `create` | Meaning |
 |---|---|
 | `--main <folder>` | The main project. Default: the current folder |
