@@ -63,6 +63,19 @@ func ImageMarkerIsCurrent(vmName string, cfg config.Config) (bool, error) {
 }
 
 func ImageMarkerSelection(cfg config.Config) (string, error) {
+	return imageMarkerLine(cfg, markerLineSelection)
+}
+
+func ImageMarkerPresets(cfg config.Config) ([]string, error) {
+	line, err := imageMarkerLine(cfg, markerLineSelection)
+	return parseSelectionLine(line), err
+}
+
+func ImageMarkerDockerfile(cfg config.Config) (string, error) {
+	return imageMarkerLine(cfg, markerLineDockerfile)
+}
+
+func imageMarkerLine(cfg config.Config, line int) (string, error) {
 	data, err := os.ReadFile(cfg.ImageBuiltMarkerPath())
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -70,7 +83,7 @@ func ImageMarkerSelection(cfg config.Config) (string, error) {
 		}
 		return "", err
 	}
-	return markerLine(data, markerLineSelection), nil
+	return markerLine(data, line), nil
 }
 
 func ImageExists(vmName string, cfg config.Config) (bool, error) {

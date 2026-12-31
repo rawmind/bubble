@@ -173,22 +173,32 @@ func NamesBySandbox() map[string]string {
 }
 
 func read(name string) (Workspace, error) {
-	if !nameRe.MatchString(name) {
-		return Workspace{}, fmt.Errorf("bubble: error: workspace name %q is not allowed: use up to 32 lowercase letters, digits and '-', starting with a letter or digit", name)
-	}
-	dir, err := Dir()
+	file, err := filePath(name)
 	if err != nil {
 		return Workspace{}, err
 	}
-	file := filepath.Join(dir, name+fileExt)
 	data, err := readFile(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return Workspace{}, fmt.Errorf("bubble: error: there is no workspace %s; create %q first", name, file)
+		return Workspace{}, fmt.Errorf("bubble: error: there is no workspace %s (%q); bubble workspaces ls lists those you have, and bubble workspaces create saves a new one", name, file)
 	}
 	if err != nil {
 		return Workspace{}, fmt.Errorf("bubble: error: cannot read workspace %s (%q): %w", name, file, err)
 	}
+	return parse(name, file, data)
+}
 
+func filePath(name string) (string, error) {
+	if !nameRe.MatchString(name) {
+		return "", fmt.Errorf("bubble: error: workspace name %q is not allowed: use up to 32 lowercase letters, digits and '-', starting with a letter or digit", name)
+	}
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, name+fileExt), nil
+}
+
+func parse(name, file string, data []byte) (Workspace, error) {
 	w := Workspace{Name: name, File: file}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)

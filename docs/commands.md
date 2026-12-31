@@ -13,6 +13,7 @@ Run these commands on your Mac, in your project's folder. Most of them take `--w
 | [`bubble ls`](#bubble-ls) | Lists all sandboxes |
 | [`bubble network log`](#bubble-network-log) | Lists the sites the sandbox connected to |
 | [`bubble repo`](#bubble-repo) | Lists or removes added repos |
+| [`bubble workspaces`](#bubble-workspaces) | Saves a setup under a name, or lists the saved ones |
 | [`bubble presets ls`](#bubble-presets-ls) | Lists presets |
 | [`bubble compose`](#bubble-compose) | Runs databases and other services safely in the sandbox |
 | [`bubble destroy`](#bubble-destroy) | Deletes the sandbox |
@@ -152,6 +153,32 @@ bubble repo rm lib         # remove one; the folder on your Mac stays
 ```
 
 `rm` refuses if a writable repo has changes that are not on your Mac. `--force` drops them.
+
+## `bubble workspaces`
+
+```
+bubble workspaces create acme     # save the setup of this project as acme
+bubble workspaces ls              # list your saved setups
+```
+
+`create` writes one file, `~/.config/bubble/workspaces/acme.yaml`, and prints it. It starts nothing and never
+replaces a file. See [Save your setup](workspaces.md#save-your-setup).
+
+| Option of `create` | Meaning |
+|---|---|
+| `--main <folder>` | The main project. Default: the current folder |
+| `--preset <name or path>` | A [preset](presets.md). Names come from your presets folder and the built-ins, never from the current folder |
+| `--with`, `--as`, `-f`, `--shared` | As in [`bubble shell`](#bubble-shell) |
+| `--allow <site>` | Limit the sandbox to [the sites you list](workspaces.md#allowed-sites). Repeat it for more |
+
+If the project already has a sandbox, `create` also takes:
+
+- its added repos, folder name and shared VM, always. `--with` adds to them.
+- the presets of its last finished image build, unless you give `--preset`. Use `--preset ""` for none.
+- the Dockerfile of its last finished image build, unless you give `-f`. Use `-f ""` for none.
+
+`ls` shows `invalid` for a file that bubble cannot use, with the reason below the table. `workspace` and `ws`
+are short for `workspaces`.
 
 ## `bubble presets ls`
 
