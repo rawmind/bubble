@@ -92,8 +92,9 @@ If the project already has a sandbox, this takes over its repos and the presets 
 new project, add the options you would give to `bubble shell`, such as `--preset claude-code --with ../lib`. See
 [all options](commands.md#bubble-workspaces).
 
-The command writes `~/.config/bubble/workspaces/acme.yaml` and prints it. You can edit that file, or write it
-yourself:
+The command writes `~/.config/bubble/workspaces/acme.yaml` and prints it. Change it later with
+`bubble workspaces edit acme`, which opens it in your editor and checks it afterwards. You can also write the
+file yourself:
 
 ```yaml
 main: ~/work/app

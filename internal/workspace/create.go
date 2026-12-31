@@ -176,7 +176,7 @@ func writeWithoutLink(file string, content []byte) error {
 }
 
 func alreadyExists(name, file string) error {
-	return fmt.Errorf("bubble: error: workspace %s already exists (%q); edit that file, or remove it and run this again", name, file)
+	return fmt.Errorf("bubble: error: workspace %s already exists (%q); change it with `bubble workspaces edit %s`, or remove the file and run this again", name, file, name)
 }
 
 func couldNotWrite(name, file string, err error) error {

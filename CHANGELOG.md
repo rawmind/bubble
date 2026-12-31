@@ -16,8 +16,9 @@ All notable changes to bubble are documented here. The format follows
   sessions without `allow:`. See [Commands](docs/commands.md#bubble-network-log).
 - `bubble workspaces create <name>` saves your setup as a named workspace, so you no longer write the file by
   hand. It takes the options of `bubble shell` and, if the project already has a sandbox, its repos, its shared
-  VM and the presets and Dockerfile of its last image build. `bubble workspaces ls` lists your workspaces and
-  says which files are not valid. See [Save your setup](docs/workspaces.md#save-your-setup).
+  VM and the presets and Dockerfile of its last image build. `bubble workspaces edit <name>` opens the file
+  in your editor and checks it afterwards, and `bubble workspaces ls` lists your workspaces and says which files
+  are not valid. See [Save your setup](docs/workspaces.md#save-your-setup).
 
 ### Security
 
