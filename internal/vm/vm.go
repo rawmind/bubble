@@ -154,6 +154,7 @@ func ensure(name string, cfg config.Config, announceSelection bool) error {
 		if out, err := runStart(name, resumeStartTimeout); err != nil {
 			return subprocess.WrapExitError("Failed to start VM", out, err)
 		}
+		restoreComposePaths(name)
 
 	case stateRunning:
 	}
@@ -199,6 +200,7 @@ func EnsureExisting(name string, cfg config.Config) error {
 		if out, err := runStart(name, resumeStartTimeout); err != nil {
 			return subprocess.WrapExitError("Failed to start VM", out, err)
 		}
+		restoreComposePaths(name)
 
 	case stateRunning:
 	}

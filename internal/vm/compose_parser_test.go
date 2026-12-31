@@ -48,9 +48,21 @@ func judgeComposeCase(c composeParserCase) (verdict composeParserVerdict) {
 	if err != nil {
 		return refuse(err)
 	}
+	binds, envs := composeWorkspacePaths(doc)
+	paths := safeComposePaths{Binds: map[string]string{}, Envs: map[string]string{}}
+	for i, path := range binds {
+		paths.Binds[path] = fmt.Sprintf("/pins/%d", i)
+		verdict.Paths = append(verdict.Paths, paths.Binds[path])
+	}
+	for _, path := range envs {
+		paths.Envs[path] = path
+		verdict.Paths = append(verdict.Paths, path)
+	}
+	if staged, err = useSafeComposePaths(staged, paths, "compose.yaml"); err != nil {
+		return refuse(err)
+	}
 	verdict.Compose = string(staged)
 	verdict.Override = string(override)
-	verdict.Paths = composeWorkspacePaths(doc)
 	return verdict
 }
 

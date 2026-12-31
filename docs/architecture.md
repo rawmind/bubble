@@ -391,8 +391,12 @@ under `runsc` comes up with its loopback device down, and `localhost` does not w
 bubble refuses to use a network that lacks the plugin.
 
 `up` checks the workspace copy of the compose file, then runs a root-owned copy of exactly those bytes, so
-the agent cannot change the file in between. Paths are resolved inside the VM as well, so a symlink cannot
-lead out of the workspace. In the shared VM, bubble also looks for clashes of published ports and of
+the agent cannot change the file in between. The paths in the file get the same care: a program in the VM
+(`internal/vm/compose_paths.py`) opens each one step by step without following links, and bind-mounts what it
+opened under `/run/bubble/pins`, where the agent cannot reach. `nerdctl` gets only those paths, so a symlink cannot
+lead out of the workspace, also not after a restart. `.env` and `env_file` are copied the same way. `down` removes
+the mounts, `restart` renews them, and bubble brings them back after the VM was stopped. In the shared VM, bubble
+creates each volume with the project's label before the start and refuses a volume with another label. In the shared VM, bubble also looks for clashes of published ports and of
 `container_name` with other projects before it starts anything.
 
 The allowed settings are `allowedComposeServiceKeys` in `internal/vm/compose_check.go`.

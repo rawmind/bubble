@@ -15,6 +15,15 @@ All notable changes to bubble are documented here. The format follows
   and received. Every session is logged, with or without `allow:`; `BUBBLE_NETWORK_LOG=off` turns the log off for
   sessions without `allow:`. See [Commands](docs/commands.md#bubble-network-log).
 
+### Security
+
+- `bubble compose`: a service or the agent could swap a mounted folder for a symlink after bubble had checked it,
+  and so reach files elsewhere in the VM, including other projects in the shared VM. Services now get exactly
+  what bubble checked. **Run `bubble compose up` once for each stack that is already running;** until then
+  `bubble compose restart` refuses services that mount such a folder. Named volumes are kept.
+- `bubble compose` in the shared VM: a compose file could use the volumes of another project through `name:` or
+  `external: true`. bubble now refuses volumes that the project did not create itself.
+
 ### Fixed
 
 - After an image build was interrupted or took too long, it could go on in the VM and later replace the image
