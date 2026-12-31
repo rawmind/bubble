@@ -179,12 +179,29 @@ func read(name string) (Workspace, error) {
 	}
 	data, err := readFile(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return Workspace{}, fmt.Errorf("bubble: error: there is no workspace %s (%q); bubble workspaces ls lists those you have, and bubble workspaces create saves a new one", name, file)
+		return Workspace{}, missing(name, file)
 	}
 	if err != nil {
 		return Workspace{}, fmt.Errorf("bubble: error: cannot read workspace %s (%q): %w", name, file, err)
 	}
 	return parse(name, file, data)
+}
+
+func missing(name, file string) error {
+	return fmt.Errorf("bubble: error: there is no workspace %s (%q); bubble workspaces ls lists those you have, and bubble workspaces create saves a new one", name, file)
+}
+
+func ExistingFile(name string) (string, error) {
+	file, err := filePath(name)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		return "", missing(name, file)
+	} else if err != nil {
+		return "", fmt.Errorf("bubble: error: cannot read workspace %s (%q): %w", name, file, err)
+	}
+	return file, nil
 }
 
 func filePath(name string) (string, error) {
