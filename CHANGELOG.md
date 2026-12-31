@@ -19,7 +19,8 @@ All notable changes to bubble are documented here. The format follows
   mounts, while `up` reported success. If an interrupted command still leaves a service like that, `up` and
   `restart` now say so and name the service.
 - `bubble compose up` failed if bubble's list of mounted folders in the VM was damaged, for example after the VM
-  stopped suddenly. It now writes a new list, and `restart` tells you to run `up` if it needs one.
+  stopped suddenly. It now writes a new list, and `restart` tells you
+  to run `down` and `up`.
 - The first `bubble compose up` of two projects in the shared VM could fail if both ran at the same time.
 - An `env_file` with `required: False` or `FALSE` was treated as required.
 - `bubble workspaces ls` now shows `needs --shared` for a project that uses the shared VM when the file lacks

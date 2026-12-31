@@ -21,7 +21,7 @@ import os, sys, json, threading, time
 module = {"__name__": "compose_paths"}
 exec(sys.argv[1], module)
 top = sys.argv[2]
-module["PINS"], module["RECORDS"] = top + "/run", top + "/records"
+module["PINS"], module["RECORDS"], module["STAGED"] = top + "/run", top + "/records", top + "/staged"
 mounts = {}
 module["is_mounted"] = lambda target: target in mounts
 module["unmount"] = lambda target: mounts.pop(target, None)
@@ -127,6 +127,8 @@ assert module["up"]("proj", ws, ["./data"], [], used)["unmounted"] == used
 module["drop"]("proj")
 assert module["up"]("proj", ws, ["./data"], [], used)["unmounted"] == [], "after a restart of the VM the folder is not there yet"
 assert module["settle"]("proj", used) == {"unmounted": []}
+module["drop"]("proj")
+assert module["settle"]("proj", used) == {"unmounted": used}, "a folder that is gone is not mounted either"
 print("ok")
 `)
 	require.Equal(t, "ok", out)
@@ -173,6 +175,8 @@ got = call(restart)
 assert got["lost"] == used and got["unmounted"] == [], got
 assert call({**start, "used": used})["binds"], "up must bring them back"
 assert call(restart)["lost"] == []
+os.unlink(module["RECORDS"] + "/proj.json")
+assert call(restart)["lost"] == used, "a mount that restart cannot renew"
 print("ok")
 `)
 	require.Equal(t, "ok", out)
@@ -186,19 +190,25 @@ for name in ("compose", "run"):
     with open(name, "w") as script:
         script.write("sleep 50 & echo $!; wait")
 def start(*argv):
-    p = subprocess.Popen(["nerdctl", *argv], executable="/bin/sh", stdout=subprocess.PIPE, text=True)
+    p = subprocess.Popen(["nerdctl", *argv], executable="/bin/sh", stdout=subprocess.PIPE, text=True, start_new_session=True)
     return p, int(p.stdout.readline())
 def lives(pid):
     return pid in module["processes"]()
 module["GRACE"] = 1
+proj = "proj%d" % os.getpid()
 label = "-l=com.docker.compose.project="
-flags = ["-f", "a", "-f", "b", "--project-directory", "/d"]
-gone = [start("compose", "-p", "proj", *flags, verb) for verb in ("up", "down", "restart")] + [start("run", label + "proj", "x")]
-stay = [start("compose", "-p", "proj-2", *flags, "up"), start("compose", "-p", "proj", *flags, "logs", "up"), start("run", label + "proj-2", "x")]
+staged = {}
+def flags(project, tag):
+    staged[tag] = folder = "%s/compose-%s-%s" % (module["STAGED"], project, tag * 16)
+    os.makedirs(folder)
+    return ["-f", folder + "/compose.yaml", "-f", folder + "/override.yaml", "--project-directory", "/d"]
+gone = [start("compose", "-p", proj, *flags(proj, tag), verb) for tag, verb in zip("abc", ("up", "down", "restart"))] + [start("run", label + proj, "x")]
+stay = [start("compose", "-p", proj + "-2", *flags(proj + "-2", "d"), "up"), start("compose", "-p", proj, *flags(proj, "e"), "logs", "up"), start("run", label + proj + "-2", "x")]
 try:
-    module["stop"]("proj")
+    module["stop"](proj)
     for p, child in gone:
         assert not lives(p.pid) and not lives(child), p.args
+    assert [tag for tag in "abcde" if os.path.exists(staged[tag])] == ["d", "e"]
     for p, child in stay:
         assert lives(p.pid) and lives(child), p.args
 finally:
@@ -213,23 +223,28 @@ func TestComposePathsProgram_StopLetsAStartedContainerFinish(t *testing.T) {
 	out := runComposePathsHarness(t, `
 clock, killed = [0.0], []
 label = "-l=com.docker.compose.project=proj"
-table = {1: (0, "1", ["init"]), 10: (1, "5", ["nerdctl", "compose", "-p", "proj", "up"]), 11: (10, "6", ["nerdctl", "run", label]), 12: (10, "7", ["nerdctl", "pull", "x"])}
+P = module["Process"]
+up = ["nerdctl", "compose", "-p", "proj", "up"]
+table = {1: P(0, 1, "1", ["init"]), 10: P(1, 9, "5", up), 11: P(10, 9, "6", ["nerdctl", "run", label]), 12: P(10, 9, "7", ["nerdctl", "pull", "x"]), 13: P(10, 9, "8", ["cni"])}
 module["processes"] = lambda: {pid: p for pid, p in table.items() if pid != 11 or clock[0] < 3}
 def kill(pid):
     killed.append((pid, clock[0] > module["GRACE"]))
     table.pop(pid, None)
-    for child, (parent, start, argv) in list(table.items()):
-        if parent == pid:
-            table[child] = (1, start, argv)
+    for child, p in list(table.items()):
+        if p.parent == pid:
+            table[child] = p._replace(parent=1)
+    if pid == 10:
+        table[13] = P(1, 13, "9", ["another", "process"])
+        table[14] = P(1, 9, "9", ["/usr/local/bin/nerdctl", "rm", "-f", "x"])
 module["kill"] = kill
 class Clock:
     monotonic = staticmethod(lambda: clock[0])
     sleep = staticmethod(lambda s: clock.__setitem__(0, clock[0] + s))
 module["time"] = Clock
 module["stop"]("proj")
-assert killed == [(10, False), (12, True)], killed
+assert killed[0] == (10, False) and sorted(killed[1:]) == [(12, True), (14, True)], killed
 
-table[10] = (1, "8", ["nerdctl", "compose", "-p", "proj", "up"])
+table[10] = P(1, 9, "8", up)
 module["kill"] = lambda pid: None
 try:
     module["stop"]("proj")
@@ -598,7 +613,7 @@ func TestRefreshPinnedPaths_ReportsFoldersThatAreNotMounted(t *testing.T) {
 	for answer, want := range map[string]string{
 		`{}`:                               "",
 		`{"unmounted":["` + target + `"]}`: "may see an empty folder in place of one they mount: db",
-		`{"lost":["` + target + `"]}`:      "no longer in place: db. Run `bubble compose up`",
+		`{"lost":["` + target + `"]}`:      "can no longer renew the folders that these compose services mount: db",
 	} {
 		runShellOutput = func(_ string, args ...string) ([]byte, []byte, error) {
 			joined := strings.Join(args, " ")

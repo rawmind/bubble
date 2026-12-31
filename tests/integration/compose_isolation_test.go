@@ -129,62 +129,9 @@ func TestIntegration_ComposeFolderSwapStaysInside(t *testing.T) {
 	require.Empty(t, strings.TrimSpace(out), "down must remove the mounts and the record")
 }
 
-func TestIntegration_ComposeUpAndDownAtOnce(t *testing.T) {
-	requireRealVM(t)
-	bin := buildBinary(t)
-	proj := reusedProject(t)
-	name, err := naming.NameWithPostfix(proj)
-	require.NoError(t, err)
-	require.NoError(t, os.Mkdir(filepath.Join(proj, "d"), 0o755))
-	body := "services:\n  web:\n    image: alpine:3\n    command: ['sh', '-c', 'ls /mnt; exec sleep 100000']\n    volumes: ['./d:/mnt']\n"
-	for file, text := range map[string]string{"compose.yaml": body, "d/inside": "x\n"} {
-		require.NoError(t, os.WriteFile(filepath.Join(proj, file), []byte(text), 0o644))
-	}
-	t.Cleanup(func() {
-		out, err := runBubble(t, bin, proj, "compose", "down")
-		t.Logf("teardown: compose down (%v): %s", err, strings.TrimSpace(out))
-	})
-	up := func() {
-		out, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
-		require.NoError(t, err, out)
-	}
-	up()
-	type result struct {
-		out string
-		err error
-	}
-	waited := 0
-	for gap := 500 * time.Millisecond; gap <= 3500*time.Millisecond; gap += 500 * time.Millisecond {
-		started := make(chan result, 1)
-		go func() {
-			out, err := runBubble(t, bin, proj, "compose", "up")
-			started <- result{out, err}
-		}()
-		time.Sleep(gap)
-		out, err := runBubble(t, bin, proj, "compose", "down")
-		upResult := <-started
-		t.Logf("gap %s: up %v, down %v: %.200s", gap, upResult.err, err, strings.TrimSpace(out))
-		for _, r := range []result{upResult, {out, err}} {
-			if r.err != nil {
-				require.Contains(t, r.out, "already setting up")
-			}
-			if strings.Contains(r.out, "starting, stopping or restarting this project's compose stack") {
-				waited++
-			}
-		}
-	}
-	require.Positive(t, waited, "no attempt waited for the other command, so this proved nothing")
-
-	up()
-	require.Eventually(t, func() bool {
-		return strings.Contains(serviceLogs(t, name, name, "web"), "inside")
-	}, time.Minute, time.Second, "the service must see the folder of the project")
-}
-
-func TestIntegration_ComposeDownEndsAnInterruptedUp(t *testing.T) {
-	requireRealVM(t)
-	bin := buildBinary(t)
-	proj := reusedProject(t)
+func chainOfServices(t *testing.T, bin string) (proj, name string, upRuns func() bool) {
+	t.Helper()
+	proj = reusedProject(t)
 	name, err := naming.NameWithPostfix(proj)
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(proj, "d"), 0o755))
@@ -202,38 +149,79 @@ func TestIntegration_ComposeDownEndsAnInterruptedUp(t *testing.T) {
 	require.NoError(t, err, out)
 	out, err = runBubble(t, bin, proj, "compose", "down")
 	require.NoError(t, err, out)
-
-	composeUp := func() bool {
+	return proj, name, func() bool {
 		found, _ := vmExec(t, name, "pgrep -f '^nerdctl compose -p .* up -d' || true")
 		return strings.TrimSpace(found) != ""
 	}
-	interrupted := exec.Command(bin, "compose", "up")
-	interrupted.Dir = proj
-	require.NoError(t, interrupted.Start())
-	seen := false
-	for deadline := time.Now().Add(time.Minute); !seen && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		seen = composeUp()
+}
+
+func waitUntil(limit time.Duration, done func() bool) bool {
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if done() {
+			return true
+		}
 	}
-	require.NoError(t, interrupted.Process.Kill())
-	_ = interrupted.Wait()
-	require.True(t, seen, "nerdctl compose up never ran")
-	require.True(t, composeUp(), "nerdctl ended with bubble, so this proved nothing")
+	return false
+}
 
-	out, err = runBubble(t, bin, proj, "compose", "down")
-	require.NoError(t, err, out)
-	require.False(t, composeUp(), "down left the interrupted up running")
-	time.Sleep(3 * time.Second)
-	left, err := vmExec(t, name, "sudo nerdctl ps -aq --filter label=com.docker.compose.project")
-	require.NoError(t, err, left)
-	require.Empty(t, strings.TrimSpace(left), "containers of the interrupted up are left")
-
-	out, err = runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
+func requireServicesSeeTheFolder(t *testing.T, bin, proj, name string) {
+	t.Helper()
+	out, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
 	require.NoError(t, err, out)
 	for _, service := range []string{"s00", "s14"} {
 		require.Eventually(t, func() bool {
 			return strings.Contains(serviceLogs(t, name, name, service), "inside")
 		}, time.Minute, time.Second, "%s must see the folder of the project", service)
 	}
+}
+
+func TestIntegration_ComposeUpAndDownAtOnce(t *testing.T) {
+	requireRealVM(t)
+	bin := buildBinary(t)
+	proj, name, upRuns := chainOfServices(t, bin)
+	type result struct {
+		out string
+		err error
+	}
+	started := make(chan result, 1)
+	go func() {
+		out, err := runBubble(t, bin, proj, "compose", "up")
+		started <- result{out, err}
+	}()
+	seen := waitUntil(time.Minute, upRuns)
+	out, err := runBubble(t, bin, proj, "compose", "down")
+	up := <-started
+	require.True(t, seen, "nerdctl compose up never ran: %s", up.out)
+	require.NoError(t, up.err, up.out)
+	require.NoError(t, err, out)
+	require.Contains(t, out, "waiting for another bubble command that is starting, stopping or restarting", "down did not wait, so this proved nothing")
+	left, err := vmExec(t, name, "sudo nerdctl ps -aq --filter label=com.docker.compose.project")
+	require.NoError(t, err, left)
+	require.Empty(t, strings.TrimSpace(left), "down must remove the whole stack")
+	requireServicesSeeTheFolder(t, bin, proj, name)
+}
+
+func TestIntegration_ComposeDownEndsAnInterruptedUp(t *testing.T) {
+	requireRealVM(t)
+	bin := buildBinary(t)
+	proj, name, upRuns := chainOfServices(t, bin)
+	interrupted := exec.Command(bin, "compose", "up")
+	interrupted.Dir = proj
+	require.NoError(t, interrupted.Start())
+	seen := waitUntil(time.Minute, upRuns)
+	require.NoError(t, interrupted.Process.Kill())
+	_ = interrupted.Wait()
+	require.True(t, seen, "nerdctl compose up never ran")
+	require.True(t, upRuns(), "nerdctl ended with bubble, so this proved nothing")
+
+	out, err := runBubble(t, bin, proj, "compose", "down")
+	require.NoError(t, err, out)
+	require.False(t, upRuns(), "down left the interrupted up running")
+	time.Sleep(3 * time.Second)
+	left, err := vmExec(t, name, "sudo nerdctl ps -aq --filter label=com.docker.compose.project; sudo ls -A /run/bubble | grep '^compose-' || true")
+	require.NoError(t, err, left)
+	require.Empty(t, strings.TrimSpace(left), "containers or staged files of the interrupted up are left")
+	requireServicesSeeTheFolder(t, bin, proj, name)
 }
 
 func TestIntegration_SharedVolumesStayApart(t *testing.T) {

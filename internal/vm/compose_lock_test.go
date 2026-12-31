@@ -100,10 +100,9 @@ func TestComposeCommandsStopLeftoversFirst(t *testing.T) {
 	t.Cleanup(func() { stopLeftoverCompose, runShellExec = origStop, origShell })
 	cfg := sharedSyncTestConfig(t, "bubble-compose-0000000000000000")
 	stubComposeRsyncPush(t, cfg.Name, nil)
-	runShellExec = func(_ string, args ...string) ([]byte, error) {
-		require.NotContains(t, args, "compose")
-		return []byte("present"), nil
-	}
+	routeShellOutputToShellExec(t)
+	var order, args []string
+	runShellExec = composeFakeExec(t, &order, &args, nil, nil)
 	stopLeftoverCompose = func(_, proj string) error {
 		require.Equal(t, network.ComposeProject(cfg.Name), proj)
 		_, err := acquireComposeLockWithin(cfg, 20*time.Millisecond)
@@ -113,8 +112,10 @@ func TestComposeCommandsStopLeftoversFirst(t *testing.T) {
 	for name, run := range map[string]func() error{
 		"down":    func() error { return ComposeDown(cfg.Name, cfg, "", "", false) },
 		"restart": func() error { return ComposeRestart(cfg.Name, cfg, "", "") },
+		"up":      func() error { return ComposeUp(cfg.Name, cfg, t.TempDir(), "compose.yaml", nil) },
 	} {
 		require.EqualError(t, run(), "still running", name)
+		require.NotContains(t, order, "compose", name)
 	}
 	release, err := acquireComposeLockWithin(cfg, 20*time.Millisecond)
 	require.NoError(t, err, "a failed command must release the lock")

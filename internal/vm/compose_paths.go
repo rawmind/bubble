@@ -234,7 +234,7 @@ func refreshPinnedPaths(vmName string, cfg config.Config) error {
 		return err
 	}
 	if len(paths.Lost) > 0 {
-		return fmt.Errorf("bubble: error: the folders that these compose services mount are no longer in place: %s. Run `bubble compose up` to recreate the services; named volumes are kept", servicesOf(users, paths.Lost))
+		return fmt.Errorf("bubble: error: bubble can no longer renew the folders that these compose services mount: %s. Run `bubble compose down`, then `bubble compose up`; named volumes are kept", servicesOf(users, paths.Lost))
 	}
 	return nil
 }
@@ -304,7 +304,10 @@ func requiredEnvFiles(doc composeDoc) map[string]bool {
 
 var stopLeftoverCompose = func(vmName, proj string) error {
 	_, err := runComposePaths(vmName, composePathsRequest{Action: "stop", Project: proj})
-	return err
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not end an earlier compose command of this project that may still be running in the sandbox VM; try again in a minute: %w", err)
+	}
+	return nil
 }
 
 func startComposeChange(vmName string, cfg config.Config) (release func(), err error) {
