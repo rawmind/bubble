@@ -282,7 +282,7 @@ func buildImage(name string, cfg config.Config) error {
 		}
 	}
 	runBuild := func(args ...string) ([]byte, error) {
-		out, err := runShellExec(name, args...)
+		out, err := runBuildCommand(name, args...)
 		buildLog.Write(out)
 		flushBuildLog()
 		return out, err

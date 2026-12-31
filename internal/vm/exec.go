@@ -14,6 +14,7 @@ import (
 
 var (
 	defaultSubprocessTimeout = 8 * time.Minute
+	imageBuildTimeout        = 30 * time.Minute
 	limaQueryTimeout         = 30 * time.Second
 	limaStartGrace           = 15 * time.Minute
 	vmAnswerTimeout          = time.Minute
@@ -156,6 +157,10 @@ func queryLima(args ...string) ([]byte, error) {
 
 var runShellExec = func(name string, args ...string) ([]byte, error) {
 	return shellWithin(defaultSubprocessTimeout, name, args...)
+}
+
+var runBuildCommand = func(name string, args ...string) ([]byte, error) {
+	return shellWithin(imageBuildTimeout, name, args...)
 }
 
 func shellWithin(limit time.Duration, name string, args ...string) ([]byte, error) {

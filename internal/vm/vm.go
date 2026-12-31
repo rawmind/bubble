@@ -221,15 +221,13 @@ func ensureRunningAndReady(name string, cfg config.Config, rebuildStale, announc
 			return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
 		}
 		if !current {
-			release, waited, err := acquireBuildLock(cfg)
+			release, err := acquireBuildLock(cfg)
 			if err != nil {
 				return err
 			}
 			defer release()
-			if waited {
-				if current, err = imageMarkerIsCurrent(name, cfg); err != nil {
-					return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
-				}
+			if current, err = imageMarkerIsCurrent(name, cfg); err != nil {
+				return fmt.Errorf("bubble: error: could not check image-built marker: %w", err)
 			}
 		}
 		if !current {

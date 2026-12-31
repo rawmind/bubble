@@ -79,35 +79,111 @@ func TestBuildImage_AnUnfinishedBuildMakesTheOldMarkerStale(t *testing.T) {
 	require.True(t, isCurrent())
 }
 
+func TestBuildCommand_MayTakeLongerThanOtherCommands(t *testing.T) {
+	shrinkLimaTimeouts(t)
+	imageBuildTimeout = 20 * time.Second
+	stageFakeLimactl(t, "sleep 1\necho built")
+	_, err := runShellExec("vm0", "true")
+	require.ErrorContains(t, err, "did not finish within")
+	out, err := realRunBuildCommand("vm0", "true")
+	require.NoError(t, err)
+	require.Equal(t, "built\n", string(out))
+	require.Greater(t, sharedLockTimeout, buildLockTimeout, "a holder of the shared lock may wait for the build lock")
+}
+
+func stubImageBuilds(t *testing.T) *int {
+	t.Helper()
+	orig := runBuildImage
+	t.Cleanup(func() { runBuildImage = orig })
+	builds := new(int)
+	runBuildImage = func(string, config.Config) error {
+		*builds++
+		return nil
+	}
+	return builds
+}
+
+func stubImageInspect(t *testing.T, onInspect func(count int) (exists bool)) {
+	t.Helper()
+	orig := runShellExec
+	t.Cleanup(func() { runShellExec = orig })
+	count := 0
+	runShellExec = func(string, ...string) ([]byte, error) {
+		count++
+		if onInspect(count) {
+			return nil, nil
+		}
+		return []byte("no such image"), fakeExitError(1)
+	}
+}
+
 func TestEnsureShellImage_WaitsForALiveBuildInsteadOfStoppingIt(t *testing.T) {
 	shrinkWorkspaceLockTiming(t)
 	cfg := testConfig(t)
-	origExec, origBuild, origSink, origNotice := runShellExec, runBuildImage, warnSink, buildLockNotice
-	t.Cleanup(func() {
-		runShellExec, runBuildImage, warnSink, buildLockNotice = origExec, origBuild, origSink, origNotice
-	})
+	origSink, origNotice := warnSink, buildLockNotice
+	t.Cleanup(func() { warnSink, buildLockNotice = origSink, origNotice })
 	notices := &syncedBuffer{}
 	warnSink, buildLockNotice = notices, 0
+	builds := stubImageBuilds(t)
 
-	release, waited, err := acquireBuildLock(cfg)
+	release, err := acquireBuildLock(cfg)
 	require.NoError(t, err)
-	require.False(t, waited)
-	inspects := 0
-	runShellExec = func(string, ...string) ([]byte, error) {
-		inspects++
-		if inspects == 1 {
+	stubImageInspect(t, func(count int) bool {
+		if count == 1 {
 			time.AfterFunc(200*time.Millisecond, release)
-			return []byte("no such image"), fakeExitError(1)
 		}
+		return count > 1
+	})
+	require.NoError(t, ensureShellImage(testVMName, cfg))
+	require.Zero(t, *builds, "the other command already built the image")
+	require.Contains(t, notices.String(), "waiting for another bubble command that is building")
+}
+
+func TestEnsureShellImage_UsesABuildThatEndedJustBeforeTheLock(t *testing.T) {
+	cfg := testConfig(t)
+	builds := stubImageBuilds(t)
+	stubImageInspect(t, func(count int) bool { return count > 1 })
+	require.NoError(t, ensureShellImage(testVMName, cfg))
+	require.Zero(t, *builds)
+}
+
+func TestEnsureShellImage_RebuildsWhenTheOtherBuildDidNotFinish(t *testing.T) {
+	cfg := testConfig(t)
+	builds := stubImageBuilds(t)
+	stubImageInspect(t, func(count int) bool {
+		if count == 1 {
+			require.NoError(t, markBuildUnfinished(cfg))
+		}
+		return count > 1
+	})
+	require.NoError(t, ensureShellImage(testVMName, cfg))
+	require.Equal(t, 1, *builds, "the image exists but never passed its checks")
+}
+
+func TestEnsure_UsesTheImageThatAnotherCommandJustBuilt(t *testing.T) {
+	restoreEnsureVars(t)
+	shrinkWorkspaceLockTiming(t)
+	runList = func(string) ([]byte, error) { return []byte(`{"name":"x","status":"Running"}`), nil }
+	runShellExec = alwaysSucceedShell
+	stages := 0
+	runCopy = func(string, string) ([]byte, error) {
+		stages++
 		return nil, nil
 	}
-	runBuildImage = func(string, config.Config) error {
-		t.Error("the other command already built the image")
-		return nil
-	}
-	require.NoError(t, ensureShellImage(testVMName, cfg))
-	require.Equal(t, 2, inspects)
-	require.Contains(t, notices.String(), "waiting for another bubble command that is building")
+	cfg := ensureTestConfig(t)
+	release, err := acquireBuildLock(cfg)
+	require.NoError(t, err)
+	hash := markerHashFor(t, cfg)
+	written := make(chan error, 1)
+	time.AfterFunc(300*time.Millisecond, func() {
+		written <- errors.Join(
+			os.WriteFile(cfg.RunUserIDsCachePath(), []byte("1001:1001\n"), 0o644),
+			os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte(hash+"\n2026-01-01T00:00:00Z\n"), 0o644))
+		release()
+	})
+	require.NoError(t, Ensure("bubble-ensuretest-0000000000000000", cfg))
+	require.NoError(t, <-written)
+	require.Zero(t, stages, "the image was built twice")
 }
 
 func TestAcquireBuildLock_GivesUp(t *testing.T) {
@@ -116,10 +192,10 @@ func TestAcquireBuildLock_GivesUp(t *testing.T) {
 	orig := buildLockTimeout
 	t.Cleanup(func() { buildLockTimeout = orig })
 	buildLockTimeout = 50 * time.Millisecond
-	release, _, err := acquireBuildLock(cfg)
+	release, err := acquireBuildLock(cfg)
 	require.NoError(t, err)
 	defer release()
-	_, _, err = acquireBuildLock(cfg)
+	_, err = acquireBuildLock(cfg)
 	require.ErrorContains(t, err, "stop it and run this again")
 }
 

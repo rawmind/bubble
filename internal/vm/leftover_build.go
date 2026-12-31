@@ -15,7 +15,7 @@ import (
 const buildLockFileName = "build.lock"
 const unfinishedBuildFileName = "image-build-unfinished"
 
-var buildLockTimeout = 40 * time.Minute
+var buildLockTimeout = 2*imageBuildTimeout + 15*time.Minute
 var buildLockNotice = 2 * time.Second
 
 const stopLeftoverBuildScript = `dir=$1
@@ -71,31 +71,30 @@ func buildUnfinished(cfg config.Config) (bool, error) {
 	return err == nil, err
 }
 
-func acquireBuildLock(cfg config.Config) (release func(), waited bool, err error) {
+func acquireBuildLock(cfg config.Config) (release func(), err error) {
 	if err := os.MkdirAll(cfg.SandboxDir, 0o755); err != nil {
-		return nil, false, fmt.Errorf("bubble: error: could not create sandbox directory %q: %w", cfg.SandboxDir, err)
+		return nil, fmt.Errorf("bubble: error: could not create sandbox directory %q: %w", cfg.SandboxDir, err)
 	}
 	path := filepath.Join(cfg.SandboxDir, buildLockFileName)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return nil, false, fmt.Errorf("bubble: error: could not open image build lock file %q: %w", path, err)
+		return nil, fmt.Errorf("bubble: error: could not open image build lock file %q: %w", path, err)
 	}
 	started := time.Now()
 	announced := false
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return func() { _ = f.Close() }, waited, nil
+			return func() { _ = f.Close() }, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			f.Close()
-			return nil, false, fmt.Errorf("bubble: error: could not acquire image build lock %q: %w", path, err)
+			return nil, fmt.Errorf("bubble: error: could not acquire image build lock %q: %w", path, err)
 		}
-		waited = true
 		since := time.Since(started)
 		if since > buildLockTimeout {
 			f.Close()
-			return nil, true, fmt.Errorf("bubble: error: another bubble command has been building this project's sandbox image for more than %s (lock held on %q). If it is stuck, stop it and run this again", buildLockTimeout, path)
+			return nil, fmt.Errorf("bubble: error: another bubble command has been building this project's sandbox image for more than %s (lock held on %q). If it is stuck, stop it and run this again", buildLockTimeout, path)
 		}
 		if !announced && since > buildLockNotice {
 			announced = true

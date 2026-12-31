@@ -20,6 +20,7 @@ All notable changes to bubble are documented here. The format follows
 - After an image build was interrupted or took too long, it could go on in the VM and later replace the image
   of a newer build. bubble now stops such a build before it starts another, and builds the image again if the
   last build did not finish.
+- An image build step may now take 30 minutes instead of 8.
 
 ## [0.6.1] - 2026-12-30
 

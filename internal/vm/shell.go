@@ -814,12 +814,16 @@ func ensureShellImage(vmName string, cfg config.Config) error {
 		return err
 	}
 
-	release, waited, err := acquireBuildLock(cfg)
+	release, err := acquireBuildLock(cfg)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if waited {
+	unfinished, err := buildUnfinished(cfg)
+	if err != nil {
+		return fmt.Errorf("bubble: error: could not check whether the last image build finished: %w", err)
+	}
+	if !unfinished {
 		if exists, err = shellImageExists(vmName, cfg); err != nil || exists {
 			return err
 		}

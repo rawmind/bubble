@@ -17,7 +17,7 @@ const workspaceLockFileName = "workspace.lock"
 
 var workspaceLockTimeout = 2 * time.Minute
 var workspaceLockPoll = 200 * time.Millisecond
-var sharedLockTimeout = time.Hour
+var sharedLockTimeout = 2 * time.Hour
 var sharedLockNotice = 2 * time.Second
 
 func acquireSharedLock() (release func(), err error) {
