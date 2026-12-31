@@ -25,6 +25,7 @@ type workspaceOptions struct {
 	as            string
 	dockerfile    string
 	setDockerfile bool
+	setPresets    bool
 	shared        bool
 	allow         []string
 }
@@ -60,8 +61,11 @@ func newWorkspacesCreateCmd() *cobra.Command {
 the same setup from any folder. It takes the options of "bubble shell".
 
 If the main folder already has a sandbox, the file also gets its added repos, its
-folder name and its shared VM, and the presets and Dockerfile of its last image build.
---preset and -f replace those of the last build; -f "" leaves the Dockerfile out.
+folder name and its shared VM, and the presets and Dockerfile of its last finished image
+build. --preset and -f replace those of the last build; --preset "" and -f "" leave them out.
+
+Preset names are looked up in ~/.config/bubble/presets/ and the built-ins, never in the
+current folder.
 
 It starts nothing and never replaces a file.`,
 		Example: `  bubble workspaces create acme
@@ -70,6 +74,10 @@ It starts nothing and never replaces a file.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.setDockerfile = cmd.Flags().Changed("file")
+			opts.setPresets = cmd.Flags().Changed("preset")
+			if len(opts.presets) == 1 && strings.TrimSpace(opts.presets[0]) == "" {
+				opts.presets = nil
+			}
 			return createWorkspace(cmd.OutOrStdout(), cmd.ErrOrStderr(), args[0], opts)
 		},
 	}
@@ -106,6 +114,7 @@ func createWorkspace(out, notes io.Writer, name string, opts workspaceOptions) e
 	if err != nil {
 		return err
 	}
+	noteOtherSandbox(notes, w.Main)
 	var taken []string
 
 	if err := setWorkspaceRepos(&w, saved.repos, opts, cwd, home); err != nil {
@@ -117,6 +126,9 @@ func createWorkspace(out, notes io.Writer, name string, opts workspaceOptions) e
 	if len(saved.repos.Added) > 0 {
 		taken = append(taken, "its added repos")
 	}
+	if w.As != "" && opts.as == "" {
+		taken = append(taken, "its folder name")
+	}
 	w.Shared = opts.shared || saved.shared
 	if saved.shared {
 		taken = append(taken, "the shared VM")
@@ -127,7 +139,7 @@ func createWorkspace(out, notes io.Writer, name string, opts workspaceOptions) e
 		if w.Presets, err = presetsForWorkspace(opts.presets, cwd, home); err != nil {
 			return err
 		}
-	case len(saved.presets) > 0:
+	case !opts.setPresets && len(saved.presets) > 0:
 		if w.Presets, err = presetsOfLastBuild(saved.presets); err != nil {
 			return err
 		}
@@ -141,7 +153,7 @@ func createWorkspace(out, notes io.Writer, name string, opts workspaceOptions) e
 			return err
 		}
 	case !opts.setDockerfile && saved.dockerfile != "":
-		w.Dockerfile = saved.dockerfile
+		w.Dockerfile = filepath.Clean(saved.dockerfile)
 		if err := checkDockerfile("-f", w.Dockerfile); err != nil {
 			return fmt.Errorf("%w. The last image build used it; give another one with -f, or leave it out with -f \"\"", err)
 		}
@@ -178,6 +190,27 @@ func createWorkspace(out, notes io.Writer, name string, opts workspaceOptions) e
 	}
 	fmt.Fprintf(notes, "bubble: start it from any folder with `bubble shell --ws %s`\n", name)
 	return nil
+}
+
+func noteOtherSandbox(notes io.Writer, mainFolder string) {
+	target := resolvedHome(mainFolder)
+	if target == mainFolder || hasSandboxState(mainFolder) || !hasSandboxState(target) {
+		return
+	}
+	fmt.Fprintf(notes, "bubble: note: %q leads to %q, which has a sandbox under that path. This workspace gets a new one; to use the existing one, give --main %q\n", mainFolder, target, target)
+}
+
+func hasSandboxState(folder string) bool {
+	sandbox, err := naming.NameWithPostfix(folder)
+	if err != nil {
+		return false
+	}
+	cfg, err := newConfig(sandbox)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(cfg.SandboxDir)
+	return err == nil
 }
 
 type sandboxSetup struct {
@@ -248,7 +281,7 @@ func presetsForWorkspace(args []string, cwd, home string) ([]string, error) {
 		if !preset.IsSearchForm(ref) || ref == "" {
 			continue
 		}
-		if _, outside := preset.ResolveOutsideProject([]string{ref}); outside == nil {
+		if _, outside := resolveQuietly(ref); outside == nil {
 			continue
 		}
 		if inside, insideErr := resolvePresets(cwd, []string{ref}); insideErr == nil && len(inside) == 1 {
@@ -261,8 +294,11 @@ func presetsForWorkspace(args []string, cwd, home string) ([]string, error) {
 func presetsOfLastBuild(refs []string) ([]string, error) {
 	names := make([]string, len(refs))
 	for i, ref := range refs {
-		if _, err := preset.ResolveOutsideProject([]string{ref}); err != nil {
-			return nil, fmt.Errorf("bubble: error: the last image build used preset %q, which cannot be used now; give the presets with --preset: %w", ref, err)
+		if !preset.IsSearchForm(ref) {
+			ref = filepath.Clean(ref)
+		}
+		if _, err := resolveQuietly(ref); err != nil {
+			return nil, fmt.Errorf("bubble: error: the last image build used preset %q, which cannot be used now; give the presets with --preset, or leave them out with --preset \"\": %w", ref, err)
 		}
 		names[i] = userPresetName(ref)
 	}
@@ -272,12 +308,19 @@ func presetsOfLastBuild(refs []string) ([]string, error) {
 	return names, nil
 }
 
+func resolveQuietly(ref string) ([]preset.Preset, error) {
+	warnings := preset.WarningWriter
+	preset.WarningWriter = io.Discard
+	defer func() { preset.WarningWriter = warnings }()
+	return preset.ResolveOutsideProject([]string{ref})
+}
+
 func userPresetName(ref string) string {
 	if preset.IsSearchForm(ref) || !samePath(filepath.Dir(ref), preset.UserPresetDir()) {
 		return ref
 	}
 	name := strings.TrimSuffix(filepath.Base(ref), filepath.Ext(ref))
-	found, err := preset.ResolveOutsideProject([]string{name})
+	found, err := resolveQuietly(name)
 	if err != nil || !samePath(found[0].SourceRef(), ref) {
 		return ref
 	}
@@ -295,8 +338,8 @@ func warnPresetsInRepos(notes io.Writer, w workspace.Workspace) {
 		if preset.IsSearchForm(ref) {
 			continue
 		}
-		path := resolvedHome(ref)
-		if slices.ContainsFunc(folders, func(folder string) bool { return pathWithin(path, folder) }) {
+		target := resolvedHome(ref)
+		if slices.ContainsFunc(folders, func(folder string) bool { return pathWithin(ref, folder) || pathWithin(target, folder) }) {
 			fmt.Fprintf(notes, "bubble: warning: preset %q is inside a project that the agent can change; a patch you apply can change the preset, and --ws then installs it without asking. To prevent that, move it to %q\n", ref, preset.UserPresetDir())
 		}
 	}

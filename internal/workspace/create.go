@@ -12,6 +12,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+var errFileExists = errors.New("the file exists")
+var linkFile = os.Link
+
 type fileRepo struct {
 	Path     string `yaml:"path"`
 	Name     string `yaml:"name,omitempty"`
@@ -65,10 +68,10 @@ func Create(w Workspace) (file string, content []byte, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if !stored.sameSetup(w) {
-		return "", nil, couldNotWrite(w.Name, file, errors.New("a path or name contains characters that do not survive in the file"))
+	if setting := stored.differsFrom(w); setting != "" {
+		return "", nil, couldNotWrite(w.Name, file, fmt.Errorf("%s would not read back from the file as you gave it; use a plain full path or name", setting))
 	}
-	if err := writeNew(file, content); errors.Is(err, os.ErrExist) {
+	if err := writeNew(file, content); errors.Is(err, errFileExists) {
 		return "", nil, alreadyExists(w.Name, file)
 	} else if err != nil {
 		return "", nil, couldNotWrite(w.Name, file, err)
@@ -100,9 +103,24 @@ func (w Workspace) encode() ([]byte, error) {
 	return out.Bytes(), enc.Close()
 }
 
-func (w Workspace) sameSetup(o Workspace) bool {
-	return w.Main == o.Main && w.As == o.As && w.Shared == o.Shared && w.Dockerfile == o.Dockerfile &&
-		slices.Equal(w.Presets, o.Presets) && slices.Equal(w.Repos, o.Repos) && slices.Equal(w.Allow, o.Allow)
+func (w Workspace) differsFrom(o Workspace) string {
+	switch {
+	case w.Main != o.Main:
+		return "main"
+	case !slices.Equal(w.Presets, o.Presets):
+		return "presets"
+	case !slices.Equal(w.Repos, o.Repos):
+		return "repos"
+	case w.Dockerfile != o.Dockerfile:
+		return "dockerfile"
+	case !slices.Equal(w.Allow, o.Allow):
+		return "allow"
+	case w.As != o.As:
+		return "as"
+	case w.Shared != o.Shared:
+		return "shared"
+	}
+	return ""
 }
 
 func shortPath(home, p string) string {
@@ -129,7 +147,32 @@ func writeNew(file string, content []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Link(tmp.Name(), file)
+	err = linkFile(tmp.Name(), file)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, os.ErrExist) {
+		return errFileExists
+	}
+	return writeWithoutLink(file, content)
+}
+
+func writeWithoutLink(file string, content []byte) error {
+	out, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return errFileExists
+	}
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(content)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(file)
+	}
+	return err
 }
 
 func alreadyExists(name, file string) error {

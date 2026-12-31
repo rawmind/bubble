@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,7 +98,7 @@ shared: true
 }
 
 func TestWorkspacesCreateTakesOverTheSandbox(t *testing.T) {
-	home, _ := workspacesFixture(t)
+	home, starts := workspacesFixture(t)
 	app := filepath.Join(home, "app")
 	mine := savePresetFile(t, preset.UserPresetDir(), "mytool")
 	byPath := savePresetFile(t, filepath.Join(app, "tools"), "local")
@@ -127,13 +128,33 @@ dockerfile: ~/Dockerfile
 as: team/app
 shared: true
 `, out)
-	require.Contains(t, notes, "taking over its added repos, the shared VM, the presets of its last image build, the Dockerfile of its last image build")
+	require.Contains(t, notes, "taking over its added repos, its folder name, the shared VM, the presets of its last image build, the Dockerfile of its last image build")
 	require.Contains(t, notes, "app/tools/local.yaml\" is inside a project that the agent can change")
 	require.Contains(t, notes, "every site")
 
 	remove := func() {
 		require.NoError(t, os.Remove(filepath.Join(home, ".config", "bubble", "workspaces", "all.yaml")))
 	}
+	_, err = execRoot(t, []string{"shell", "--ws", "all"})
+	require.NoError(t, err)
+	got := (*starts)[0]
+	require.Equal(t, vm.SharedVMName, got.vmName)
+	require.Equal(t, "team/app", got.cfg.MainRepo)
+	require.Equal(t, []config.Repo{{Name: "lib", Path: filepath.Join(home, "lib"), Writable: true}, {Name: "docs", Path: filepath.Join(home, "docs")}}, got.cfg.AddedRepos)
+	require.Equal(t, dockerfile, got.cfg.DockerfilePath)
+	require.Len(t, got.cfg.Presets, 3)
+	require.Equal(t, []string{"claude-code", mine, byPath}, []string{got.cfg.Presets[0].SourceRef(), got.cfg.Presets[1].SourceRef(), got.cfg.Presets[2].SourceRef()})
+	remove()
+
+	marker(home+"/app//tools/../tools/local.yaml", home+"//Dockerfile")
+	out, _, err = runWorkspaces(t, "create", "all", "--main", "app")
+	require.NoError(t, err)
+	require.Contains(t, out, "  - ~/app/tools/local.yaml\n")
+	require.Contains(t, out, "dockerfile: ~/Dockerfile\n")
+	remove()
+	out, _, err = runWorkspaces(t, "create", "all", "--main", "app", "--preset", "")
+	require.NoError(t, err)
+	require.NotContains(t, out, "presets")
 	remove()
 	out, notes, err = runWorkspaces(t, "create", "all", "--main", "app", "--preset", "zsh", "-f", "")
 	require.NoError(t, err)
@@ -165,7 +186,7 @@ func TestWorkspacesCreateRefusals(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(home, "plain"), 0o755))
 	for want, args := range map[string][]string{
 		"never in a project folder; move the file there, or give it by path (--preset ./planted.yaml)": {"--preset", "claude-code", "--preset", "planted"},
-		"--preset argument 1 is empty": {"--preset", ""},
+		"--preset argument 1 is empty": {"--preset", "", "--preset", "zsh"},
 		"no-such":                      {"--preset", "no-such"},
 		"selected twice":               {"--preset", "zsh", "--preset", "zsh"},
 		`--allow https://x.org: "https://x.org" is`: {"--allow", "https://x.org"},
@@ -185,6 +206,36 @@ func TestWorkspacesCreateRefusals(t *testing.T) {
 	names, err := workspace.Names()
 	require.NoError(t, err)
 	require.Empty(t, names)
+}
+
+func TestWorkspacesCreateNotes(t *testing.T) {
+	home, _ := workspacesFixture(t)
+	app := filepath.Join(home, "app")
+	outside := savePresetFile(t, filepath.Join(home, "outside"), "tool")
+	require.NoError(t, os.Symlink(outside, filepath.Join(app, "tool.yaml")))
+	require.NoError(t, os.Symlink(app, filepath.Join(home, "applink")))
+	require.NoError(t, config.WriteRepos(sandboxConfig(t, app), config.Repos{Main: "app"}))
+
+	_, notes, err := runWorkspaces(t, "create", "linked", "--main", "../applink", "--preset", "./tool.yaml")
+	require.NoError(t, err)
+	require.Contains(t, notes, "tool.yaml\" is inside a project that the agent can change")
+	require.Contains(t, notes, "to use the existing one, give --main \""+app+"\"")
+	require.NotContains(t, notes, "taking over")
+}
+
+func TestWorkspacesCreateReadsPresetWarningsOnce(t *testing.T) {
+	home, _ := workspacesFixture(t)
+	mine := savePresetFile(t, preset.UserPresetDir(), "zsh")
+	cfg := sandboxConfig(t, filepath.Join(home, "app"))
+	require.NoError(t, os.MkdirAll(cfg.SandboxDir, 0o755))
+	require.NoError(t, os.WriteFile(cfg.ImageBuiltMarkerPath(), []byte("hash\ntime\n"+mine+"\n\n"), 0o644))
+	var warnings bytes.Buffer
+	orig := preset.WarningWriter
+	t.Cleanup(func() { preset.WarningWriter = orig })
+	preset.WarningWriter = &warnings
+	_, _, err := runWorkspaces(t, "create", "acme")
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(warnings.String(), "more than one place"))
 }
 
 func TestWorkspacesLs(t *testing.T) {

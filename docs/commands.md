@@ -167,14 +167,15 @@ replaces a file. See [Save your setup](workspaces.md#save-your-setup).
 | Option of `create` | Meaning |
 |---|---|
 | `--main <folder>` | The main project. Default: the current folder |
-| `--preset`, `--with`, `--as`, `-f`, `--shared` | As in [`bubble shell`](#bubble-shell) |
+| `--preset <name or path>` | A [preset](presets.md). Names come from your presets folder and the built-ins, never from the current folder |
+| `--with`, `--as`, `-f`, `--shared` | As in [`bubble shell`](#bubble-shell) |
 | `--allow <site>` | Limit the sandbox to [the sites you list](workspaces.md#allowed-sites). Repeat it for more |
 
 If the project already has a sandbox, `create` also takes:
 
 - its added repos, folder name and shared VM, always. `--with` adds to them.
-- the presets of its last image build, unless you give `--preset`.
-- the Dockerfile of its last image build, unless you give `-f`. Use `-f ""` for none.
+- the presets of its last finished image build, unless you give `--preset`. Use `--preset ""` for none.
+- the Dockerfile of its last finished image build, unless you give `-f`. Use `-f ""` for none.
 
 `ls` shows `invalid` for a file that bubble cannot use, with the reason below the table. `workspace` and `ws`
 are short for `workspaces`.

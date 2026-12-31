@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,7 +31,7 @@ func TestCreateWritesAFileThatLoadsAgain(t *testing.T) {
 
 	got, err := Load("acme")
 	require.NoError(t, err)
-	require.True(t, got.sameSetup(want), "%+v", got)
+	require.Empty(t, got.differsFrom(want), "%+v", got)
 	require.True(t, got.LimitSites)
 }
 
@@ -58,18 +59,18 @@ func TestCreateRefusesAndLeavesNothingBehind(t *testing.T) {
 		w    Workspace
 		want string
 	}{
-		"existing name":  {Workspace{Name: "taken", Main: lib}, "already exists"},
-		"broken file":    {Workspace{Name: "broken", Main: lib}, "already exists"},
-		"dangling link":  {Workspace{Name: "link", Main: lib}, "already exists"},
-		"used main":      {Workspace{Name: "new", Main: filepath.Join(home, "app")}, "already the main folder of workspace taken"},
-		"bad name":       {Workspace{Name: "../x", Main: lib}, "is not allowed"},
-		"home":           {Workspace{Name: "new", Main: home}, "is your home folder"},
-		"missing main":   {Workspace{Name: "new", Main: filepath.Join(home, "no")}, "does not exist"},
-		"settings":       {Workspace{Name: "new", Main: dir}, "holds bubble's own settings"},
-		"bad repo name":  {Workspace{Name: "new", Main: lib, Repos: []Repo{{Path: "/x", Name: "../y"}}}, "is not allowed"},
-		"relative path":  {Workspace{Name: "new", Main: lib, Dockerfile: "Dockerfile"}, "is not a full path"},
-		"unclean path":   {Workspace{Name: "new", Main: lib, Dockerfile: "/a/../b"}, "do not survive"},
-		"upper-case url": {Workspace{Name: "new", Main: lib, Allow: []string{"https://x.org"}}, "is not a site name"},
+		"existing name":   {Workspace{Name: "taken", Main: lib}, "already exists"},
+		"broken file":     {Workspace{Name: "broken", Main: lib}, "already exists"},
+		"dangling link":   {Workspace{Name: "link", Main: lib}, "already exists"},
+		"used main":       {Workspace{Name: "new", Main: filepath.Join(home, "app")}, "already the main folder of workspace taken"},
+		"bad name":        {Workspace{Name: "../x", Main: lib}, "is not allowed"},
+		"home":            {Workspace{Name: "new", Main: home}, "is your home folder"},
+		"missing main":    {Workspace{Name: "new", Main: filepath.Join(home, "no")}, "does not exist"},
+		"settings":        {Workspace{Name: "new", Main: dir}, "holds bubble's own settings"},
+		"bad repo name":   {Workspace{Name: "new", Main: lib, Repos: []Repo{{Path: "/x", Name: "../y"}}}, "is not allowed"},
+		"relative path":   {Workspace{Name: "new", Main: lib, Dockerfile: "Dockerfile"}, "is not a full path"},
+		"unclean path":    {Workspace{Name: "new", Main: lib, Dockerfile: "/a/../b"}, "dockerfile would not read back"},
+		"address as site": {Workspace{Name: "new", Main: lib, Allow: []string{"https://x.org"}}, "is not a site name"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Create(tc.w)
@@ -85,10 +86,36 @@ func TestCreateRefusesAndLeavesNothingBehind(t *testing.T) {
 }
 
 func TestWriteNewNeverReplacesAFile(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "x.yaml")
-	require.NoError(t, os.WriteFile(file, []byte("first"), 0o600))
-	require.ErrorIs(t, writeNew(file, []byte("second")), os.ErrExist)
-	got, err := os.ReadFile(file)
-	require.NoError(t, err)
-	require.Equal(t, "first", string(got))
+	t.Cleanup(func() { linkFile = os.Link })
+	for name, link := range map[string]func(string, string) error{
+		"links":    os.Link,
+		"no links": func(string, string) error { return syscall.EPERM },
+	} {
+		t.Run(name, func(t *testing.T) {
+			linkFile = link
+			dir := t.TempDir()
+			file := filepath.Join(dir, "x.yaml")
+			require.NoError(t, writeNew(file, []byte("first")))
+			require.ErrorIs(t, writeNew(file, []byte("second")), errFileExists)
+			got, err := os.ReadFile(file)
+			require.NoError(t, err)
+			require.Equal(t, "first", string(got))
+			info, err := os.Stat(file)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+		})
+	}
+}
+
+func TestCreateNamesABrokenSettingsFolder(t *testing.T) {
+	home := setup(t)
+	dir := filepath.Join(home, ".config", "bubble", "workspaces")
+	require.NoError(t, os.Remove(dir))
+	require.NoError(t, os.Symlink("/nowhere/at/all", dir))
+	_, _, err := Create(Workspace{Name: "acme", Main: filepath.Join(home, "app")})
+	require.ErrorContains(t, err, "could not write workspace acme")
+	require.NotContains(t, err.Error(), "already exists (")
 }
