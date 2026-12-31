@@ -25,7 +25,7 @@ bubble nests four layers, each one contained by the one above it:
 |   - `limactl` drives the VM below                               |
 |                                                                 |
 |   +---------------------------------------------------------+   |
-|   | Lima VM (Linux guest, vmType: vz)                       |   |
+|   | Lima VM (Linux guest)                                   |   |
 |   |   - containerd + nerdctl + gVisor installed here        |   |
 |   |   - VM-native credentials live here (see below)         |   |
 |   |                                                         |   |
@@ -52,9 +52,9 @@ shelling out to `limactl` directly (`internal/vm` drives `limactl shell <vm> -- 
 
 ### Lima VM
 
-A Linux VM managed through Lima's `limactl` CLI, running under the `vz` virtual-machine
-type on Apple Silicon. bubble generates and drives the VM configuration for you — you
-never hand-write Lima YAML. Inside the VM live the container toolchain (containerd +
+A Linux VM managed through Lima's `limactl` CLI. bubble does not set a virtual-machine
+type, so Lima uses its default for your Mac. bubble generates and drives the VM
+configuration for you — you never hand-write Lima YAML. Inside the VM live the container toolchain (containerd +
 nerdctl), the gVisor runtime (`runsc`), and the CNI plugins, all installed by bubble's
 one-time first-run provisioning. Every container operation bubble performs is a
 `sudo nerdctl ...` call executed *inside* this VM (for example the sandbox shell is
@@ -69,8 +69,8 @@ Every sandbox container runs under the gVisor `runsc` runtime with
 container bubble starts (`internal/vm/shell.go`, `internal/vm/jail.go`). gVisor gives
 the agent a user-space kernel: syscalls are serviced by gVisor rather than passed
 straight to the host kernel, and privilege escalation inside the container is blocked.
-On Apple Silicon the nested VM does not expose KVM, so gVisor runs in **ptrace mode** —
-fully functional for interactive AI-agent use, just slower than KVM-mode gVisor. gVisor
+On Apple Silicon the nested VM does not expose KVM, so gVisor runs without it —
+fully functional for interactive AI-agent use, just slower than gVisor with KVM. gVisor
 also blocks a handful of syscalls (raw sockets, FUSE, `ptrace`); Claude Code's normal
 assistant mode does not exercise them.
 

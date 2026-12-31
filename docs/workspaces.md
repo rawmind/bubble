@@ -24,7 +24,7 @@ save its setup under a name.
 Install tools you always need with a [preset](presets.md), so that they are there every time.
 
 Export the work you want to keep before you reset or destroy. `bubble destroy` also deletes the
-patches in bubble's own output folder.
+patches in bubble's own output folder. `bubble destroy --shared` keeps them.
 
 You can open several shells in one workspace. They share the same files, and nothing stops two agents
 from overwriting each other's changes.
@@ -113,6 +113,7 @@ bubble export --ws acme --apply
 
 **Good to know**
 
+- The file name must end in `.yaml`; bubble does not find `.yml`.
 - Paths start with `/` or `~/`.
 - It is the same sandbox that `bubble shell` uses in the `main` folder.
   Without `--ws`, bubble ignores the saved presets and Dockerfile, and rebuilds the image without them.
@@ -134,7 +135,7 @@ allow:
 ```
 
 - `github.com` allows only that name. `"*.npmjs.org"` allows every name below `npmjs.org`, but not
-  `npmjs.org` itself. `allow: []` blocks every site.
+  `npmjs.org` itself. `allow: []` blocks every site. The list can have up to 200 sites.
 - Claude Code needs `api.anthropic.com`. To log in with a Claude account, also add `claude.ai` and
   `platform.claude.com`, and keep them: the login is renewed there. Updates come from `downloads.claude.ai`.
 - Only HTTP on port 80 and HTTPS on port 443 get through, and only for programs that use the `HTTP_PROXY`

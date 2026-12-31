@@ -1,7 +1,7 @@
 # Presets
 
 A preset installs a tool in the sandbox and keeps its login and settings between sessions. Without a
-preset you get only git, curl, ripgrep, Node.js and a shell.
+preset you get only git, curl, ripgrep, Node.js, a shell and a few basic tools.
 
 ```
 bubble shell --preset claude-code --preset zsh

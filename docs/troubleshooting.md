@@ -31,7 +31,8 @@ You started the sandbox without its preset. Leave it and start again with, for e
 
 ### The preset's build failed
 
-The output is in `build.log`; `bubble status` shows its path. See
+The output is in `build.log`, in the folder that `bubble status` shows as `Sandbox dir`.
+`bubble status --log` prints it. See
 [When it fails](writing-presets.md#when-it-fails).
 
 ### The sandbox does not have my latest changes
@@ -280,13 +281,21 @@ older bubble.
 
 ### The project network could not be recreated
 
-An earlier `bubble compose down` left something behind. Use the fix that the message names:
+**What it means:** an earlier `bubble compose down` left a network bridge behind in the VM. The message names
+the bridge.
 
-- **Project in the shared VM:** run `bubble compose down` for this project, then try again. If that is not
-  enough, run `sudo nerdctl network rm <project>_default` inside the shared VM. Other projects are not
-  affected.
-- **Project with its own VM:** run `bubble destroy`, then start again. **This deletes the sandbox with
-  everything in it,** so export your work first.
+**Fix:** delete the bridge inside the VM, then try again. Nothing in the sandbox is lost, and other projects
+are not affected:
+
+```
+limactl shell <vm> -- sudo ip link delete <bridge>
+```
+
+`<vm>` is `bubble-shared` for a project in the shared VM. For a project with its own VM, `bubble status` shows
+the name.
+
+For a project with its own VM, `bubble destroy` also helps, but **it deletes the sandbox with everything in
+it.** Use it only if nothing else works, and export your work first.
 
 ## Known limits
 
