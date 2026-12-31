@@ -84,9 +84,9 @@ func stubComposeRsyncPush(t *testing.T, vmName string, order *[]string) {
 
 func stubComposeFiles(t *testing.T) {
 	t.Helper()
-	origLoad, origPaths, origStage, origVerify := loadComposeFile, refuseEscapingPaths, stageComposeFiles, verifyServicesSandboxed
+	origLoad, origPaths, origStage, origVerify := loadComposeFile, secureComposePaths, stageComposeFiles, verifyServicesSandboxed
 	t.Cleanup(func() {
-		loadComposeFile, refuseEscapingPaths, stageComposeFiles, verifyServicesSandboxed = origLoad, origPaths, origStage, origVerify
+		loadComposeFile, secureComposePaths, stageComposeFiles, verifyServicesSandboxed = origLoad, origPaths, origStage, origVerify
 	})
 	loadComposeFile = func(_ string, _ config.Config, projectDir, rel string) ([]byte, error) {
 		data, err := os.ReadFile(filepath.Join(projectDir, rel))
@@ -95,7 +95,17 @@ func stubComposeFiles(t *testing.T) {
 		}
 		return data, err
 	}
-	refuseEscapingPaths = func(string, string, string, []string) error { return nil }
+	secureComposePaths = func(_, _, _, _ string, doc composeDoc) (safeComposePaths, error) {
+		binds, envs := composeWorkspacePaths(doc)
+		paths := safeComposePaths{Binds: map[string]string{}, Envs: map[string]string{}}
+		for _, path := range binds {
+			paths.Binds[path] = "/pins/binds/" + filepath.Base(path)
+		}
+		for _, path := range envs {
+			paths.Envs[path] = "/pins/env/" + filepath.Base(path)
+		}
+		return paths, nil
+	}
 	stageComposeFiles = func(string, string, []byte, []byte) (string, string, func(), error) {
 		return "/run/bubble/stage/compose.yaml", "/run/bubble/stage/override.yaml", func() {}, nil
 	}
@@ -225,7 +235,7 @@ func TestComposeUp_ComposeArgvPinsProjectAndFile(t *testing.T) {
 		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/run/bubble/stage/compose.yaml",
 		"-f", "/run/bubble/stage/override.yaml",
-		"--project-directory", "/home/testuser/workspace",
+		"--project-directory", "/pins/env",
 		"up", "-d",
 	}
 	require.Equal(t, expected, composeArgs,
@@ -254,7 +264,7 @@ func TestComposeUp_NamedServicesAppendedAfterUpD(t *testing.T) {
 		"-p", network.ComposeProject(cfg.Name),
 		"-f", "/run/bubble/stage/compose.yaml",
 		"-f", "/run/bubble/stage/override.yaml",
-		"--project-directory", "/home/testuser/workspace",
+		"--project-directory", "/pins/env",
 		"up", "-d", "web", "api",
 	}
 	require.Equal(t, expected, composeArgs,

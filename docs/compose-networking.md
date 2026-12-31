@@ -60,8 +60,9 @@ refuses, so you can fix them all at once.
 - YAML tags such as `!!str`, and files with more than one YAML document, are refused.
 - Labels reserved for the container runtime and for bubble are refused.
 - Logging works only with `json-file`, `max-size` and `max-file`.
-- Paths are checked just before the start. An agent running at that moment could still swap a folder for a
-  link. If that matters to you, close its session before `bubble compose up`.
+- A service gets exactly the folder or file that bubble checked, even if the agent swaps it for a link later.
+  If you replace a mounted file or folder, run `bubble compose restart` so that the service sees the new one.
+- `external` of a volume must be `true` or `false`.
 
 </details>
 
@@ -72,5 +73,8 @@ those of the current project.
 
 Two things are shared, so they must be different in each project: **published ports** and
 **`container_name`**. bubble checks both before it starts, and tells you which project uses them.
+
+A project can use only its own volumes. If a volume name with `name:` or `external: true` belongs to another
+project, or was made by hand, bubble does not start the services.
 
 Problems? See [Troubleshooting](troubleshooting.md#compose).

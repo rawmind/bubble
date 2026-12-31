@@ -28,7 +28,7 @@ for attempt in 1 2 3 4 5; do
 done
 sudo nerdctl network prune -f >/dev/null
 sudo nerdctl volume ls -q | xargs -r sudo nerdctl volume rm -f >/dev/null
-sudo rm -rf "$HOME/workspace" "$HOME/.bubble-populated"
+sudo rm -rf "$HOME/workspace" "$HOME/.bubble-populated" /var/lib/bubble/compose
 test -z "$(sudo nerdctl ps -aq)$(sudo nerdctl volume ls -q)"
 echo EMPTIED`
 

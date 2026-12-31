@@ -28,6 +28,10 @@ func TestMain(m *testing.M) {
 	saveCopyListing = func(workspaceLock, string, config.Config, string, string) error { return nil }
 	stopLeftoverCopy = func(string, string) error { return nil }
 	stopLeftoverBuild = func(string, string) error { return nil }
+	settleComposePaths = func(string, string) error { return nil }
+	dropComposePaths = func(string, string) error { return nil }
+	refreshComposePaths = func(string, config.Config) error { return nil }
+	claimComposeVolumes = func(string, string, string, composeDoc) error { return nil }
 	warnMissingCopyRecords = func(io.Writer, config.Config) {}
 	if runtime.GOOS != "darwin" {
 		runSysctlMemsize = func() ([]byte, error) { return []byte("34359738368\n"), nil }

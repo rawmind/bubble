@@ -97,6 +97,7 @@ func TestComposeCheck_RefusesEscapes(t *testing.T) {
 		"driver_opts":           {service("tty: true") + "volumes: {vol: {driver_opts: {type: none, o: bind, device: /}}}\n", "driver_opts"},
 		"volume driver":         {service("tty: true") + "volumes: {vol: {driver: nfs}}\n", "nfs"},
 		"volume name path":      {service("tty: true") + "volumes: {vol: {name: /etc}}\n", "not a volume name"},
+		"volume external text":  {service("tty: true") + "volumes: {vol: {external: 'yes'}}\n", "not true or false"},
 		"volume name variable":  {service("tty: true") + "volumes: {vol: {name: '${N}'}}\n", "uses a variable"},
 		"second document":       {service("tty: true") + "---\nservices: {}\n", "more than one YAML document"},
 		"custom tag":            {service("tty: !reset null"), "YAML tag"},
@@ -158,7 +159,9 @@ volumes:
 
 func TestComposeWorkspacePaths(t *testing.T) {
 	doc := parseComposeDoc(t, "services:\n  db:\n    image: x\n    volumes: ['./data:/d', 'vol:/v']\n    env_file: [db.env]\n")
-	require.Equal(t, []string{"./data", ".env", "db.env"}, composeWorkspacePaths(doc))
+	binds, envs := composeWorkspacePaths(doc)
+	require.Equal(t, []string{"./data"}, binds)
+	require.Equal(t, []string{".env", "db.env"}, envs)
 }
 
 func TestComposeOverride_ConfinesEveryService(t *testing.T) {
@@ -196,9 +199,13 @@ func TestComposeUp_RunsTheCheckedFileOrNothing(t *testing.T) {
 		want    string
 		started bool
 	}{
-		"starts":        {body: body, started: true},
-		"refused file":  {body: "services: {web: {image: nginx, privileged: true}}\n", want: "privileged"},
-		"escaping path": {body: body, arrange: func() { refuseEscapingPaths = func(string, string, string, []string) error { return boom } }, want: "boom"},
+		"starts":       {body: body, started: true},
+		"refused file": {body: "services: {web: {image: nginx, privileged: true}}\n", want: "privileged"},
+		"escaping path": {body: body, want: "boom", arrange: func() {
+			secureComposePaths = func(string, string, string, string, composeDoc) (safeComposePaths, error) {
+				return safeComposePaths{}, boom
+			}
+		}},
 		"staging fails": {body: body, want: "boom", arrange: func() {
 			stageComposeFiles = func(string, string, []byte, []byte) (string, string, func(), error) { return "", "", nil, boom }
 		}},
@@ -259,28 +266,6 @@ func TestStagedComposeFiles_ArePrivateAndRemoved(t *testing.T) {
 	again, _, _, err := writeStagedComposeFiles("vm", "proj", nil, nil)
 	require.NoError(t, err)
 	require.NotEqual(t, compose, again)
-}
-
-func TestCheckWorkspacePaths(t *testing.T) {
-	orig := runShellOutput
-	t.Cleanup(func() { runShellOutput = orig })
-	for name, tc := range map[string]struct{ out, want string }{
-		"inside":        {"/h/ws\x00/h/ws/data\x00", ""},
-		"through link":  {"/h/ws\x00/etc\x00", "./data → leads outside"},
-		"name prefix":   {"/h/ws\x00/h/ws-other/data\x00", "leads outside"},
-		"missing entry": {"/h/ws\x00", "could not read"},
-		"banner":        {"hello\n/h/ws\x00/h/ws/data\x00", "could not read"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			runShellOutput = func(string, ...string) ([]byte, []byte, error) { return []byte(tc.out), nil, nil }
-			err := checkWorkspacePaths("vm", "/h/ws", "compose.yaml", []string{"./data"})
-			if tc.want == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, tc.want)
-		})
-	}
 }
 
 func TestCheckServicesSandboxed(t *testing.T) {

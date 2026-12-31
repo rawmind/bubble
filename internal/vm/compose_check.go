@@ -479,6 +479,9 @@ func checkComposeVolume(node yaml.Node) string {
 			return variableRefusal(value)
 		}
 	}
+	if external := volume.External; external.Kind != 0 && external.Value != "true" && external.Value != "false" {
+		return fmt.Sprintf("external: %s is not true or false", external.Value)
+	}
 	if problem := checkComposeLabels(volume.Labels); problem != "" {
 		return "labels " + problem
 	}
@@ -566,18 +569,18 @@ func checkComposeDocument(data []byte, baseDir string, checkExists bool, artifac
 	return nil
 }
 
-func composeWorkspacePaths(doc composeDoc) []string {
-	paths := map[string]bool{".env": true}
+func composeWorkspacePaths(doc composeDoc) (binds, envs []string) {
+	bindPaths, envPaths := map[string]bool{}, map[string]bool{".env": true}
 	for _, svc := range doc.Services {
 		for _, volume := range svc.Volumes {
 			if source, _ := composeVolumeMount(volume); source != "" {
-				paths[source] = true
+				bindPaths[source] = true
 			}
 		}
 		envFiles, _ := composeEnvFiles(svc.EnvFile)
 		for _, path := range envFiles {
-			paths[path] = true
+			envPaths[path] = true
 		}
 	}
-	return sortedKeys(paths)
+	return sortedKeys(bindPaths), sortedKeys(envPaths)
 }

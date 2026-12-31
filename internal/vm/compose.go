@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -509,11 +510,18 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	if err != nil {
 		return err
 	}
-	if err := refuseEscapingPaths(vmName, vmWorkspace, vmFile, composeWorkspacePaths(doc)); err != nil {
+	paths, err := secureComposePaths(vmName, proj, vmWorkspace, vmFile, doc)
+	if err != nil {
+		return err
+	}
+	if data, err = useSafeComposePaths(data, paths, vmFile); err != nil {
 		return err
 	}
 
 	if cfg.IsShared(vmName) {
+		if err := claimComposeVolumes(vmName, proj, vmFile, doc); err != nil {
+			return err
+		}
 		if err := preflightSharedPortCollision(vmName, cfg, doc, services); err != nil {
 			return err
 		}
@@ -545,7 +553,7 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	}
 
 	composeArgs := []string{"sudo", "nerdctl", "compose", "-p", proj, "-f", stagedFile, "-f", stagedOverride}
-	composeArgs = append(composeArgs, "--project-directory", vmWorkspace, "up", "-d")
+	composeArgs = append(composeArgs, "--project-directory", filepath.Dir(paths.Envs[".env"]), "up", "-d")
 	composeArgs = append(composeArgs, services...)
 
 	out, cerr := runComposeUp(vmName, composeArgs)
@@ -561,6 +569,9 @@ func ComposeUp(vmName string, cfg config.Config, projectDir, vmRelComposeFile st
 	}
 
 	if err := verifyServicesSandboxed(vmName, proj); err != nil {
+		return err
+	}
+	if err := settleComposePaths(vmName, proj); err != nil {
 		return err
 	}
 
@@ -599,6 +610,10 @@ func ComposeDown(vmName string, cfg config.Config, _, _ string, dropVolumes bool
 	}
 	if cerr != nil {
 		return subprocess.WrapExitError(fmt.Sprintf("Failed to tear compose stack down (see %s)", cfg.ComposeLogPath()), out, cerr)
+	}
+
+	if err := dropComposePaths(vmName, proj); err != nil {
+		slog.Warn("could not remove the mounts of the stopped stack", "err", err)
 	}
 
 	fmt.Fprintf(os.Stdout, "✓ stopped stack %s (see %s)\n", proj, cfg.ComposeLogPath())
@@ -667,6 +682,9 @@ func ComposeRestart(vmName string, cfg config.Config, _, service string) error {
 		return err
 	}
 	if err := requireComposeService(services, service); err != nil {
+		return err
+	}
+	if err := refreshComposePaths(vmName, cfg); err != nil {
 		return err
 	}
 	argv, cleanup, err := stageComposeStack(vmName, cfg, services, nil, service == "")
