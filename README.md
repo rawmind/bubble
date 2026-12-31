@@ -2,7 +2,7 @@
 
 **Run coding agents on your Mac without giving them your Mac.**
 
-<img width="50%" alt="Claude Code runs the tests and fixes a bug inside a bubble sandbox" src="https://github.com/rawmind/bubble/releases/download/v0.5.2/bubble-demo.gif">
+<img width="70%" alt="Claude Code runs the tests and fixes a bug inside a bubble sandbox" src="https://github.com/rawmind/bubble/releases/download/v0.5.2/bubble-demo.gif">
 
 bubble copies your project into a sandbox: a virtual machine with a locked-down container inside.
 The agent works there on the copy. Your files change only when you bring the work back.
