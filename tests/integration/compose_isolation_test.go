@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,18 +175,65 @@ func TestIntegration_ComposeUpAndDownAtOnce(t *testing.T) {
 	}
 	require.Positive(t, waited, "no attempt waited for the other command, so this proved nothing")
 
-	interrupted := exec.Command(bin, "compose", "up")
-	interrupted.Dir = proj
-	require.NoError(t, interrupted.Start())
-	time.Sleep(2500 * time.Millisecond)
-	require.NoError(t, interrupted.Process.Kill())
-	_ = interrupted.Wait()
-	out, err := runBubble(t, bin, proj, "compose", "down")
-	require.NoError(t, err, out)
 	up()
 	require.Eventually(t, func() bool {
 		return strings.Contains(serviceLogs(t, name, name, "web"), "inside")
 	}, time.Minute, time.Second, "the service must see the folder of the project")
+}
+
+func TestIntegration_ComposeDownEndsAnInterruptedUp(t *testing.T) {
+	requireRealVM(t)
+	bin := buildBinary(t)
+	proj := reusedProject(t)
+	name, err := naming.NameWithPostfix(proj)
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(proj, "d"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(proj, "d", "inside"), []byte("x\n"), 0o644))
+	body := "services:\n"
+	for i := range 15 {
+		body += fmt.Sprintf("  s%02d:\n    image: alpine:3\n    command: ['sh', '-c', 'ls /mnt; exec sleep 100000']\n    volumes: ['./d:/mnt']\n", i)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte(body), 0o644))
+	t.Cleanup(func() {
+		out, err := runBubble(t, bin, proj, "compose", "down")
+		t.Logf("teardown: compose down (%v): %s", err, strings.TrimSpace(out))
+	})
+	out, err := runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up", "s00")
+	require.NoError(t, err, out)
+	out, err = runBubble(t, bin, proj, "compose", "down")
+	require.NoError(t, err, out)
+
+	composeUp := func() bool {
+		found, _ := vmExec(t, name, "pgrep -f '^nerdctl compose -p .* up -d' || true")
+		return strings.TrimSpace(found) != ""
+	}
+	interrupted := exec.Command(bin, "compose", "up")
+	interrupted.Dir = proj
+	require.NoError(t, interrupted.Start())
+	seen := false
+	for deadline := time.Now().Add(time.Minute); !seen && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		seen = composeUp()
+	}
+	require.NoError(t, interrupted.Process.Kill())
+	_ = interrupted.Wait()
+	require.True(t, seen, "nerdctl compose up never ran")
+	require.True(t, composeUp(), "nerdctl ended with bubble, so this proved nothing")
+
+	out, err = runBubble(t, bin, proj, "compose", "down")
+	require.NoError(t, err, out)
+	require.False(t, composeUp(), "down left the interrupted up running")
+	time.Sleep(3 * time.Second)
+	left, err := vmExec(t, name, "sudo nerdctl ps -aq --filter label=com.docker.compose.project")
+	require.NoError(t, err, left)
+	require.Empty(t, strings.TrimSpace(left), "containers of the interrupted up are left")
+
+	out, err = runBubbleTimeout(t, bin, proj, shellTimeout, "compose", "up")
+	require.NoError(t, err, out)
+	for _, service := range []string{"s00", "s14"} {
+		require.Eventually(t, func() bool {
+			return strings.Contains(serviceLogs(t, name, name, service), "inside")
+		}, time.Minute, time.Second, "%s must see the folder of the project", service)
+	}
 }
 
 func TestIntegration_SharedVolumesStayApart(t *testing.T) {

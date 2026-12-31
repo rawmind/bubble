@@ -209,6 +209,37 @@ print("ok")
 	require.Equal(t, "ok", out)
 }
 
+func TestComposePathsProgram_StopLetsAStartedContainerFinish(t *testing.T) {
+	out := runComposePathsHarness(t, `
+clock, killed = [0.0], []
+label = "-l=com.docker.compose.project=proj"
+table = {1: (0, "1", ["init"]), 10: (1, "5", ["nerdctl", "compose", "-p", "proj", "up"]), 11: (10, "6", ["nerdctl", "run", label]), 12: (10, "7", ["nerdctl", "pull", "x"])}
+module["processes"] = lambda: {pid: p for pid, p in table.items() if pid != 11 or clock[0] < 3}
+def kill(pid):
+    killed.append((pid, clock[0] > module["GRACE"]))
+    table.pop(pid, None)
+    for child, (parent, start, argv) in list(table.items()):
+        if parent == pid:
+            table[child] = (1, start, argv)
+module["kill"] = kill
+class Clock:
+    monotonic = staticmethod(lambda: clock[0])
+    sleep = staticmethod(lambda s: clock.__setitem__(0, clock[0] + s))
+module["time"] = Clock
+module["stop"]("proj")
+assert killed == [(10, False), (12, True)], killed
+
+table[10] = (1, "8", ["nerdctl", "compose", "-p", "proj", "up"])
+module["kill"] = lambda pid: None
+try:
+    module["stop"]("proj")
+    print("gave up silently")
+except SystemExit as err:
+    print(err)
+`)
+	require.Equal(t, "still running: [10]", out)
+}
+
 func TestComposePathsProgram_FirstStartsInstallOneAtATime(t *testing.T) {
 	out := runComposePathsHarness(t, `
 active, most = 0, 0
